@@ -29,6 +29,9 @@ test("full tree, one joint branch per couple, grandchildren in close view", asyn
   page,
 }) => {
   await expect(page.locator(".node")).toHaveCount(14);
+  await expect(page.locator("header #breadth")).toBeVisible();
+  await expect(page.locator("header .zoom")).toBeVisible();
+  await expect(page.locator("header #compare")).toBeVisible();
   const joint = page.locator('g[data-parents="2"][data-children="3"]');
   await expect(joint).toHaveCount(1);
   await expect(joint.locator("path")).toHaveCount(5);

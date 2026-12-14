@@ -515,6 +515,16 @@ function tree() {
   const partners = edges
     .filter((l) => ["spouse", "divorce"].includes(l.kind))
     .map((l) => other(l, focus));
+  // Show the other parent of visible children, even without a recorded union.
+  for (const id of down.flatMap(parents)) {
+    if (
+      id !== focus &&
+      !partners.includes(id) &&
+      !up.includes(id) &&
+      !down.includes(id)
+    )
+      partners.push(id);
+  }
   const peers = edges
     .filter((l) => !parentLink(l) && !["spouse", "divorce"].includes(l.kind))
     .map((l) => other(l, focus));
@@ -887,7 +897,7 @@ function tree() {
   );
   $("#breadth").onclick = () => {
     wide = !wide;
-    tree();
+    render();
   };
   const width = right - left + gap;
   const z = Math.min(
@@ -947,7 +957,7 @@ function timeline() {
     "</div>";
   $("#scope").onclick = () => {
     all = !all;
-    timeline();
+    render();
   };
 }
 function atlas() {
@@ -959,7 +969,7 @@ function atlas() {
     '<div class="surface map"><div class="plot" style="left:50%;top:46%"></div></div>';
   $("#scope").onclick = () => {
     all = !all;
-    atlas();
+    render();
   };
   if (!entries.length) {
     $(".map").innerHTML =
@@ -1082,10 +1092,14 @@ function atlas() {
   });
 }
 function render() {
+  $("#controls").replaceChildren();
   for (const b of document.querySelectorAll("nav button"))
     b.setAttribute("aria-pressed", String(tab === b.dataset.tab));
   renderDetail();
   ({ tree, time: timeline, map: atlas })[tab]();
+  $("#controls").replaceChildren(
+    ...canvas.querySelectorAll("#breadth, #scope, .zoom"),
+  );
 }
 window.addEventListener("resize", () => {
   if (!dialog.open) render();
