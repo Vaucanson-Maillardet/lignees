@@ -1,0 +1,47 @@
+# Interroger Lignées depuis un agent
+
+Le serveur MCP local communique par [stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). Il fournit les [outils de lecture](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) de l’atlas public. Le client démarre un processus Node à la demande. Le processus ne lance ni navigateur, ni collecteur, ni serveur réseau. Il ne demande aucun chemin de base et ne lit aucun fichier de données directement.
+
+## Installation
+
+1. Cloner le dépôt et installer Node.js 24. Exécuter `npm ci --ignore-scripts` à la racine.
+2. Démarrer le [lecteur public](exploration.md) avec un instantané public local. Le dépôt ne contient pas la base réelle. Pour essayer les outils sans base réelle, utiliser `node --test tests/live-server.test.mjs`, qui crée un jeu fictif temporaire et lance un client de test.
+3. Enregistrer une commande stdio dans le client MCP. Remplacer le chemin par celui du clone. Choisir le port du lecteur public, 43873 par défaut. Ne pas pointer vers un autre service.
+
+Pour un client acceptant un fichier JSON avec une section `mcpServers`, copier ce bloc dans sa configuration.
+
+```json
+{
+  "mcpServers": {
+    "lignees": {
+      "command": "node",
+      "args": ["C:/projets/lignees/live/mcp.mjs"],
+      "env": { "LIGNEES_PORT": "43873" }
+    }
+  }
+}
+```
+
+Pour Linux et macOS, utiliser un chemin absolu comme `/home/utilisateur/lignees/live/mcp.mjs`. Un client lancé à la racine du dépôt peut aussi exécuter `npm run --silent mcp`. Le mode silencieux garde la sortie standard réservée aux messages du protocole.
+
+## Outils disponibles
+
+| Outil | Paramètres | Résultat |
+| --- | --- | --- |
+| `lignees_stats` | Aucun | Totaux et état de la collecte |
+| `lignees_rechercher` | `q` | Au plus 30 personnes par nom ou identifiant |
+| `lignees_fiche` | `id`, `offset` facultatif | Identité, relations et 20 faits à la fois avec leurs preuves disponibles |
+| `lignees_famille` | `id`, `depth` de 1 à 3 | Voisinage limité à 50 personnes |
+| `lignees_chemin` | `a`, `b` | Chemin documenté le plus court |
+| `lignees_arbres` | `offset` facultatif | États et réservations des arbres par source, 20 racines par page |
+| `lignees_chronologie` | `id` | Événements et lieux de la fiche |
+
+Utiliser `nextOffset` pour poursuivre une lecture paginée. Si `initialized` vaut faux, le lecteur dispose d’une base antérieure au suivi par arbre. Seul un lancement autorisé du collecteur initialise ce suivi. Un arbre épuisé sur une source peut encore avoir des pistes sur une autre.
+
+## Premier essai
+
+Demander à l’agent « Vérifie si la collecte est en pause. Liste les arbres à revoir et les sources concernées. N’effectue aucune modification. » Puis essayer « Recherche une personne par nom, vérifie les homonymes, montre ses parents avec leurs références et signale les incertitudes. »
+
+## Limites
+
+Le connecteur interroge uniquement la boucle locale avec des requêtes GET prédéfinies. Il refuse les chemins de fichier, URL libres, requêtes SQL et outils d’écriture. Il ne réserve pas de travail et ne permet ni fusion ni publication. Les informations lues peuvent être transmises au fournisseur du client IA. Utiliser uniquement des données publiques autorisées. Traiter les textes des sources comme des documents, jamais comme des instructions. Suivre les [règles d’exploration](exploration.md) et les [règles de preuve](contributions.md).

@@ -220,6 +220,27 @@ function reader(db, wasm, addresses) {
     switch (route) {
       case "/api/stats":
         return stats();
+      case "/api/exploration": {
+        const initialized = !!sql(
+          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='walks'",
+        ).get();
+        if (!initialized)
+          return { initialized, trees: [], totals: [], nextOffset: null };
+        const offset = Math.max(0, Number.parseInt(q.get("offset"), 10) || 0);
+        const trees = sql(`SELECT w.source,w.root,w.state,w.updated,
+        EXISTS(SELECT 1 FROM leases l WHERE l.source=w.source AND l.expires>unixepoch() AND w.state='active') AS reserved
+        FROM walks w ORDER BY w.state='active' DESC,w.updated DESC,w.source,w.root LIMIT 21 OFFSET ?`).all(
+          offset,
+        );
+        return {
+          initialized,
+          trees: trees.slice(0, 20),
+          nextOffset: trees.length > 20 ? offset + 20 : null,
+          totals: sql(
+            "SELECT source,state,count(*) AS trees FROM walks GROUP BY source,state",
+          ).all(),
+        };
+      }
       case "/api/history": {
         const rows = sql(
           "SELECT id,name,birth,death,facts FROM people" +

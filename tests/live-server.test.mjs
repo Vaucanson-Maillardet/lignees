@@ -1,3 +1,6 @@
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { traversal } from "../live/traversal.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -165,5 +168,75 @@ test(
     assert.equal(update.revision, 7);
     assert.deepEqual(update.changed.sort(), ["s2", "s3"]);
     await reader.cancel();
+  },
+);
+test(
+  "MCP stdio : initialisation, 7 lectures et refus des écritures",
+  { timeout: 15000 },
+  async (t) => {
+    const { port, db, get } = await fixture(t);
+    assert.equal((await get("exploration")).initialized, false);
+    const walk = traversal(db, "demo", "agent");
+    walk.next(() => "s1");
+    const child = spawn(
+      process.execPath,
+      [fileURLToPath(new URL("../live/mcp.mjs", import.meta.url))],
+      { env: { ...process.env, LIGNEES_PORT: String(port) } },
+    );
+    t.after(() => child.kill());
+    const finished = once(child, "close");
+    let output = "";
+    child.stdout.setEncoding("utf8").on("data", (s) => (output += s));
+    const send = (method, id, params) =>
+      child.stdin.write(
+        JSON.stringify({ jsonrpc: "2.0", method, id, params }) + "\n",
+      );
+    send("initialize", 1, {
+      protocolVersion: "2025-11-25",
+      clientInfo: { name: "test", version: "1" },
+      capabilities: {},
+    });
+    send("notifications/initialized");
+    send("tools/list", 2);
+    let id = 2;
+    for (const [tool, args] of Object.entries({
+      stats: {},
+      rechercher: { q: "etoile" },
+      fiche: { id: "s1" },
+      famille: { id: "s1" },
+      chemin: { a: "s1", b: "s3" },
+      arbres: {},
+      chronologie: { id: "s1" },
+      supprimer: { id: "s1" },
+    }))
+      send("tools/call", ++id, { name: "lignees_" + tool, arguments: args });
+    send("tools/call", ++id, {
+      name: "lignees_fiche",
+      arguments: { id: "s1", file: "private.db" },
+    });
+    child.stdin.end();
+    assert.equal((await finished)[0], 0);
+    const rows = output
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.equal(rows.length, 11);
+    assert.equal(rows[0].result.protocolVersion, "2025-11-25");
+    assert.equal(rows[1].result.tools.length, 7);
+    assert(rows[1].result.tools.every((t) => t.annotations.readOnlyHint));
+    const data = rows.slice(2, 9).map((r) => {
+      assert.equal(r.result.isError, false);
+      return JSON.parse(r.result.content[0].text);
+    });
+    assert.equal(data[0].people, 4);
+    assert.equal(data[1][0].id, "s1");
+    assert.equal(data[2].facts[0].source, "sourceA");
+    assert(data[3].people.length >= 2);
+    assert.equal(data[4].people.length, 2);
+    assert.equal(data[5].trees[0].reserved, 1);
+    assert.equal(data[6][0].date, "1810-06");
+    assert.equal(rows[9].error.code, -32602);
+    assert.equal(rows[10].error.code, -32602);
+    assert(!output.includes("secret"));
   },
 );

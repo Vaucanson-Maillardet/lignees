@@ -1,5 +1,7 @@
 # Lignées
 
+Pour connecter un agent IA au lecteur public, suivre le [guide du serveur MCP local](docs/mcp.md).
+
 Consulter le [guide du lecteur public et de l’exploration par source](docs/exploration.md) pour le parcours familial en profondeur, les limites de charge et la reprise.
 
 [![Compilation et tests](https://github.com/Vaucanson-Maillardet/lignees/actions/workflows/checks.yml/badge.svg)](https://github.com/Vaucanson-Maillardet/lignees/actions/workflows/checks.yml)

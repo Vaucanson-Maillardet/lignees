@@ -1,5 +1,7 @@
 # Contribuer à Lignées avec un agent
 
+Utiliser le [serveur MCP](docs/mcp.md) pour les consultations de l’atlas public. Ne jamais lui fournir une base privée.
+
 Lire et appliquer la [stratégie d’exploration et les limites de charge](docs/exploration.md). Respecter toute pause. Une demande de consultation ou de test ne déclenche aucune collecte.
 
 Ce dépôt public contient le code et une démonstration fictive. Travailler avec les données de `examples/` uniquement. Ne publier aucune identité réelle, adresse, relation, capture privée, archive ou URL sociale personnelle dans les tests, journaux, issues, commits ou PR.
