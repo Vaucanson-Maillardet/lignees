@@ -4,6 +4,45 @@ import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import { render } from "../scripts/build.mjs";
 import { compile } from "../scripts/compile.mjs";
+test("circle unrolls, keeps focus and folds back without losing people", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "Cercle" }).click();
+  const orbit = page.locator(".orbit");
+  await expect(orbit).toHaveAttribute("data-shape", "circle");
+  await expect(page.locator(".orbit-person")).toHaveCount(14);
+  await expect(page.locator(".bands path")).toHaveCount(5);
+  await page.locator('.orbit-person[aria-label="Lou Delmas"]').click();
+  await expect(page.locator("h1")).toHaveText("Lou Delmas");
+  await page.getByLabel("Zoomer", { exact: true }).click();
+  await expect(orbit).toHaveAttribute("data-shape", "arc");
+  await page.getByRole("button", { name: "Déplier" }).click();
+  await expect(orbit).toHaveAttribute("data-shape", "flat");
+  const y = await page
+    .locator(".orbit-person")
+    .evaluateAll((nodes) =>
+      nodes
+        .filter((n) =>
+          ["Iris Delmas", "Alix Delmas", "Lou Delmas"].includes(n.title),
+        )
+        .map((n) => n.getBoundingClientRect().y),
+    );
+  expect(new Set(y).size).toBe(1);
+  await page.getByLabel("Recentrer").click();
+  await expect(orbit).toHaveAttribute("data-shape", "circle");
+  await expect(page.locator(".orbit-person.selected")).toHaveCount(1);
+});
+test("families can be read separately without expanding the main drawing", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: /Les deux familles/ }).click();
+  await expect(page.locator(".families section")).toHaveCount(2);
+  await expect(page.locator(".families section").first()).toContainText(
+    "Lou Delmas",
+  );
+  await page.getByLabel("Fermer").click();
+  await expect(page.locator("h1")).toHaveText("Iris Delmas");
+});
 
 test("twins share a fork while the other child has a separate stem", async ({
   page,

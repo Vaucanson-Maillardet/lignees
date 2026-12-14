@@ -5,6 +5,8 @@ const canvas = $("#canvas"),
   aside = $("#detail"),
   dialog = $("#dialog");
 const strokes = {
+  circle:
+    "M12 2a10 10 0 1 1-10 10A10 10 0 0 1 12 2M12 6a6 6 0 1 1-6 6A6 6 0 0 1 12 6M12 10a2 2 0 1 1-2 2A2 2 0 0 1 12 10",
   tree: "M12 8v4M5 16v-4h14v4M8 3h8v5H8zM2 16h6v5H2zM16 16h6v5h-6z",
   time: "M12 3a9 9 0 1 1-9 9 9 9 0 0 1 9-9M12 7v5l4 2",
   map: "M3 5l6-2 6 3 6-2v15l-6 2-6-3-6 2zM9 3v15M15 6v15",
@@ -206,7 +208,72 @@ function renderDetail() {
       .join("") +
     "</div>" +
     (p.source ? "<footer>Identité · " + esc(p.source) + "</footer>" : "");
+  for (const edge of family(focus).filter((e) =>
+    ["spouse", "divorce"].includes(e.kind),
+  )) {
+    const partner = other(edge, focus);
+    const button = document.createElement("button");
+    button.className = "primary";
+    button.textContent = "Les deux familles · " + nameOf(partner);
+    button.onclick = () => compareFamilies(focus, partner);
+    aside.querySelector(".profile").after(button);
+  }
   aside.scrollTop = 0;
+}
+function compareFamilies(first, second) {
+  const parents = (id) =>
+    family(id)
+      .filter((e) => parentLink(e) && e.to === id)
+      .map((e) => e.from);
+  function side(id) {
+    const seen = new Set([id]),
+      siblings = new Set();
+    for (const parent of parents(id))
+      for (const e of family(parent)) {
+        if (parentLink(e) && e.from === parent && e.to !== id)
+          siblings.add(e.to);
+      }
+    for (const e of family(id))
+      if (["twin", "sibling"].includes(e.kind)) siblings.add(other(e, id));
+    let output = "<section><h2>" + label(id) + "</h2>";
+    let level = [id],
+      generation = 0;
+    while (level.length) {
+      level = [...new Set(level.flatMap(parents))].filter((p) => !seen.has(p));
+      if (!level.length) break;
+      level.forEach((p) => seen.add(p));
+      generation++;
+      const title =
+        generation === 1
+          ? "Parents"
+          : generation === 2
+            ? "Grands-parents"
+            : "Ascendance · " + generation;
+      const block =
+        "<h3>" + title + "</h3>" + level.map((p) => row(p)).join("");
+      output +=
+        generation > 2
+          ? "<details><summary>" +
+            title +
+            "</summary>" +
+            level.map((p) => row(p)).join("") +
+            "</details>"
+          : block;
+    }
+    if (!generation) output += '<p class="muted">Aucun parent visible.</p>';
+    if (siblings.size)
+      output +=
+        "<h3>Fratrie</h3>" +
+        [...siblings]
+          .sort(byAge)
+          .map((p) => row(p))
+          .join("");
+    return output + "</section>";
+  }
+  modal(
+    "Les deux familles",
+    '<div class="families">' + side(first) + side(second) + "</div>",
+  );
 }
 function modal(title, content) {
   dialog.innerHTML =
@@ -320,6 +387,11 @@ document.addEventListener("click", (e) => {
   if (!target) return;
   if (dialog.open) dialog.close();
   focus = Number(target.dataset.id);
+  if (tab === "circle" && canvas.selectCircle) {
+    canvas.selectCircle(focus, !target.classList.contains("orbit-person"));
+    renderDetail();
+    return;
+  }
   if (tab === "tree" && wide && target.classList.contains("node")) {
     $(".node.active")?.classList.remove("active");
     target.classList.add("active");
@@ -482,6 +554,16 @@ function completeRows(children) {
               branch.forEach((v) => placed.add(v));
             }
           }
+          if (
+            group.length === 1 &&
+            family(id).some(
+              (e) =>
+                ["spouse", "divorce"].includes(e.kind) &&
+                groups.get(root[other(e, id)])?.length > 1 &&
+                !placed.has(other(e, id)),
+            )
+          )
+            continue;
           const spouses = family(id)
             .filter((e) => ["spouse", "divorce"].includes(e.kind))
             .map((e) => other(e, id))
@@ -491,7 +573,8 @@ function completeRows(children) {
                 !placed.has(v) &&
                 groups.get(root[v])?.length === 1,
             );
-          if (row.length === 0) row.push(...spouses, id);
+          if ((group.length > 1 && id === group[0]) || row.length === 0)
+            row.push(...spouses, id);
           else row.push(id, ...spouses);
           for (const v of spouses) placed.add(v);
           placed.add(id);
@@ -583,10 +666,11 @@ function tree() {
       ),
     );
   }
-  if (wide) rows.splice(0, rows.length, ...completeRows(children));
+  if (wide || tab === "circle")
+    rows.splice(0, rows.length, ...completeRows(children));
   const points = new Map(),
     gap = 212,
-    pitch = wide ? 250 : 162;
+    pitch = wide || tab === "circle" ? 250 : 162;
   rows.forEach((row, i) =>
     row.forEach((id, j) =>
       points.set(id, [
@@ -703,10 +787,16 @@ function tree() {
     });
     incoming.forEach((l) => rendered.add(l));
   }
+  const junctions = new Map();
+  let bridgeLane = 0;
   for (const [key, { ids, kids, y }] of branches) {
     const [a, py] = points.get(ids[0]),
       b = points.get(ids.at(-1))[0],
       center = (a + b) / 2;
+    const bridge = Math.abs(a - b) > gap;
+    const origin = bridge
+      ? py + 65 + (bridgeLane++ % 3) * (pitch > 200 ? 16 : 4)
+      : py;
     const bar = y - pitch * 0.46;
     lines.push(
       '<g data-parents="' +
@@ -716,7 +806,12 @@ function tree() {
         '">',
     );
     if (ids.length === 2) {
-      path("M" + a + " " + py + " H" + b);
+      path(
+        bridge
+          ? "M" + a + " " + py + " V" + origin + " H" + b + " V" + py
+          : "M" + a + " " + py + " H" + b,
+      );
+      junctions.set(key, origin);
       couples.add(key);
     }
     const members = new Map(kids.map((k) => [k.child, k]));
@@ -756,7 +851,7 @@ function tree() {
       "M" +
         center +
         " " +
-        py +
+        origin +
         " V" +
         bar +
         " M" +
@@ -842,7 +937,9 @@ function tree() {
     const glyph = broken
       ? '<path d="M-5 -9A10 10 0 0 0 -5 9 M5 -9A10 10 0 0 1 5 9 M2 -12L-2 0H2L-2 12"/>'
       : '<circle r="9" cy="2"/><path d="M-5 -9L0 -14L5 -9L0 -6Z"/>';
-    const cy = Math.abs(x - u) > gap ? y + 57 : (y + v) / 2;
+    const cy =
+      junctions.get([l.from, l.to].sort((a, b) => a - b).join(",")) ??
+      (Math.abs(x - u) > gap ? y + 57 : (y + v) / 2);
     lines.push(
       '<g transform="translate(' +
         (x + u) / 2 +
@@ -859,6 +956,7 @@ function tree() {
         "</g></g>",
     );
   }
+  if (tab === "circle") return drawCircle(points, lines, rows, pitch, gap);
   const cards = [...points]
     .map(
       ([id, [x, y]]) =>
@@ -1096,9 +1194,10 @@ function render() {
   for (const b of document.querySelectorAll("nav button"))
     b.setAttribute("aria-pressed", String(tab === b.dataset.tab));
   renderDetail();
-  ({ tree, time: timeline, map: atlas })[tab]();
+  canvas.selectCircle = null;
+  ({ tree, circle: tree, time: timeline, map: atlas })[tab]();
   $("#controls").replaceChildren(
-    ...canvas.querySelectorAll("#breadth, #scope, .zoom"),
+    ...canvas.querySelectorAll("#breadth, #scope, .zoom, .circle-toggle"),
   );
 }
 window.addEventListener("resize", () => {

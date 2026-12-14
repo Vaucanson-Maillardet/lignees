@@ -5,6 +5,8 @@
 Explorer un graphe familial sur son ordinateur, sans compte ni serveur. Le lecteur tient dans un fichier HTML autonome. La démonstration du dépôt utilise une famille fictive.
 
 - **Arbre** — Sélectionner une carte pour explorer les générations qui l’entourent. Déplacer la vue au pointeur, zoomer ou rechercher une autre personne.
+- **Cercle** — Un anneau par génération, du centre vers le bord. Utiliser la molette, le pincement ou les boutons de zoom pour redresser progressivement les branches. Sélectionner une personne puis choisir « Déplier » pour lire sa branche à plat. « Recentrer » restaure le cercle. Les liens privés masqués comptent en distance de graphe.
+- **Les deux familles** — Depuis la fiche d’une personne mariée ou divorcée, ouvrir les deux ascendances et les fratries dans un panneau distinct. Les conjoints des aînés et des benjamins sont placés à l’extérieur quand l’ordre de naissance et les autres branches le permettent. Les unions éloignées passent sous les cartes. De grands graphes peuvent encore comporter des croisements.
 - **Chronologie et carte** — Passer d’une personne à la famille entière. Les dates partielles gardent leur précision initiale. Les résidences sans date restent visibles sans trajet inventé.
 - **Comparer** — Trouver un chemin comportant le moins de liens et calculer séparément le degré de filiation et les ascendants communs les plus proches.
 - **Visiteur** — Les cartes privées gardent leurs connexions. Les informations personnelles sont retirées du fichier avant ouverture.
