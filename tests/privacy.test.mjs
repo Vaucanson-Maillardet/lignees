@@ -1,0 +1,90 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { render, outside } from "../scripts/build.mjs";
+import { compile } from "../scripts/compile.mjs";
+import { project } from "../core/projection.mjs";
+import { makeGraph } from "../engine/graph.mjs";
+
+const demo = () => JSON.parse(readFileSync("examples/demo.json", "utf8"));
+const wasm = await compile();
+test("a masked person is still a traversable card, never a named relationship", () => {
+  const data = demo();
+  data.people[0].visibility = "private";
+  const view = project(data, "visitor");
+  assert.equal(view.people.length, data.people.length);
+  for (const p of view.people.filter((p) => p.masked)) {
+    assert.deepEqual(Object.keys(p), ["id", "masked"]);
+    assert.ok(view.links.some((l) => l.from === p.id || l.to === p.id));
+    for (const l of view.links.filter((l) => l.from === p.id || l.to === p.id))
+      (assert.deepEqual(Object.keys(l), ["from", "to", "kind"]),
+        assert.equal(l.kind, "link"));
+    assert.ok(!view.facts.some((f) => f.person === p.id));
+  }
+  const id = (name) => view.people.find((p) => p.name === name).id;
+  const graph = makeGraph(wasm, view.people, view.links);
+  assert.equal(graph.path(id("Léon Delmas"), id("Edgar Perret")).length, 3);
+  assert.equal(graph.kinship(id("Léon Delmas"), id("Edgar Perret")), null);
+});
+test("private data never reaches the visitor HTML, including metadata and free text", async () => {
+  const data = demo();
+  data.people[0].note = "FORBIDDEN-NOTE";
+  data.people[0].aliases = ["FORBIDDEN-ALIAS"];
+  data.sources[0].ref = "FORBIDDEN-SOURCE";
+  data.people.find((p) => p.id === "hidden1").birthName = "FORBIDDEN-BIRTH";
+  data.places.push({
+    id: "secretPlace",
+    label: "FORBIDDEN-PLACE",
+    lat: 66.12345,
+    lon: 12.34567,
+  });
+  data.facts.push({
+    person: "hidden2",
+    place: "secretPlace",
+    kind: "residence",
+    date: "1997-08-25",
+    source: "s1",
+  });
+  const html = await render(data, "visitor", wasm);
+  for (const secret of [
+    "FORBIDDEN",
+    "hidden1",
+    "Lys Perret",
+    "Abel Perret",
+    "secretPlace",
+    "1997-08-25",
+    "66.12345",
+    "1965-08",
+  ])
+    assert.ok(!html.includes(secret));
+  assert.ok(html.includes("Iris Delmas"));
+  assert.ok((await render(data, "owner", wasm)).includes("FORBIDDEN-PLACE"));
+});
+test("all private projection retains topology, including collapsed duplicate categories", () => {
+  const data = demo();
+  for (const p of data.people) p.visibility = "private";
+  data.sources[0].supports.push("twin");
+  data.links.push({ from: "ivan", to: "iris", kind: "twin", source: "s1" });
+  const view = project(data, "visitor");
+  assert.equal(view.links.length, data.links.length - 1);
+  assert.deepEqual(view.facts, []);
+  assert.ok(view.people.every((p) => p.masked));
+  assert.ok(view.links.every((l) => l.kind === "link" && l.from < l.to));
+  assert.throws(() => project(data, "unspecified"));
+});
+test("local builder rejects repository inputs or outputs", async () => {
+  await assert.rejects(outside("examples/demo.json"));
+  await assert.rejects(outside("example-private.html", true));
+  assert.equal(
+    await outside("../example.html", true),
+    resolve("../example.html"),
+  );
+});
+test("names embedded into the standalone reader stay data", async () => {
+  const data = demo();
+  data.people[0].name = "Été </script><b>Exemple</b>";
+  const html = await render(data, "owner", wasm);
+  assert.equal(html.split("</script>").length, 2);
+  assert.ok(!html.includes("<b>Exemple"));
+});

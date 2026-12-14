@@ -1,0 +1,416 @@
+{
+  "version": 1,
+  "people": [
+    {
+      "id": "iris",
+      "name": "Iris Delmas",
+      "visibility": "public",
+      "source": "s1"
+    },
+    {
+      "id": "leon",
+      "name": "Léon Delmas",
+      "visibility": "public",
+      "source": "s1"
+    },
+    {
+      "id": "aude",
+      "name": "Aude Delmas",
+      "birthName": "Sorel",
+      "visibility": "public",
+      "source": "s1"
+    },
+    {
+      "id": "lou",
+      "name": "Lou Delmas",
+      "visibility": "public",
+      "source": "s1"
+    },
+    {
+      "id": "alix",
+      "name": "Alix Delmas",
+      "visibility": "public",
+      "source": "s1"
+    },
+    {
+      "id": "ivan",
+      "name": "Ivan Perret",
+      "visibility": "public",
+      "source": "s1"
+    },
+    {
+      "id": "roseau",
+      "name": "Émile Delmas",
+      "visibility": "public",
+      "source": "s1"
+    },
+    {
+      "id": "suz",
+      "name": "Suzanne Avril",
+      "visibility": "public",
+      "source": "s1"
+    },
+    {
+      "id": "nils",
+      "name": "Nils Sorel",
+      "visibility": "public",
+      "source": "s1"
+    },
+    {
+      "id": "jade",
+      "name": "Jade Bernier",
+      "visibility": "public",
+      "source": "s1"
+    },
+    {
+      "id": "ed",
+      "name": "Edgar Perret",
+      "visibility": "public",
+      "source": "s1"
+    },
+    {
+      "id": "hidden1",
+      "name": "Lys Perret",
+      "visibility": "private",
+      "source": "s1"
+    },
+    {
+      "id": "hidden2",
+      "name": "Abel Perret",
+      "visibility": "private",
+      "source": "s1"
+    },
+    {
+      "id": "helo",
+      "name": "Héloïse Perret",
+      "visibility": "public",
+      "source": "s1"
+    }
+  ],
+  "places": [
+    {
+      "id": "port",
+      "label": "Brest",
+      "lat": 48.39,
+      "lon": -4.49
+    },
+    {
+      "id": "st",
+      "label": "Saint-Malo",
+      "lat": 48.65,
+      "lon": -2.026
+    },
+    {
+      "id": "ar",
+      "label": "Arras",
+      "lat": 50.29,
+      "lon": 2.78
+    },
+    {
+      "id": "tp",
+      "label": "Tours",
+      "lat": 47.394,
+      "lon": 0.68
+    },
+    {
+      "id": "ma",
+      "label": "Madrid",
+      "lat": 40.416,
+      "lon": -3.703
+    },
+    {
+      "id": "na",
+      "label": "Nantes",
+      "lat": 47.21,
+      "lon": -1.55
+    },
+    {
+      "id": "qc",
+      "label": "Québec",
+      "lat": 46.81,
+      "lon": -71.21
+    }
+  ],
+  "facts": [
+    {
+      "person": "iris",
+      "kind": "birth",
+      "date": "1908-03-19",
+      "place": "st",
+      "source": "s1"
+    },
+    {
+      "person": "iris",
+      "kind": "residence",
+      "date": "1931",
+      "place": "na",
+      "source": "s1"
+    },
+    {
+      "person": "iris",
+      "kind": "residence",
+      "date": "1946",
+      "place": "tp",
+      "source": "s1"
+    },
+    {
+      "person": "iris",
+      "kind": "death",
+      "date": "1982-02",
+      "place": "ar",
+      "source": "s1"
+    },
+    {
+      "person": "leon",
+      "kind": "birth",
+      "date": "1882-01",
+      "place": "port",
+      "source": "s1"
+    },
+    {
+      "person": "leon",
+      "kind": "death",
+      "date": "1960",
+      "place": "na",
+      "source": "s1"
+    },
+    {
+      "person": "aude",
+      "kind": "birth",
+      "date": "1885",
+      "place": "st",
+      "source": "s1"
+    },
+    {
+      "person": "aude",
+      "kind": "death",
+      "date": "1956",
+      "source": "s1"
+    },
+    {
+      "person": "alix",
+      "kind": "birth",
+      "date": "1911",
+      "place": "st",
+      "source": "s1"
+    },
+    {
+      "person": "lou",
+      "kind": "birth",
+      "date": "1904",
+      "place": "st",
+      "source": "s1"
+    },
+    {
+      "person": "lou",
+      "kind": "residence",
+      "date": "1950",
+      "place": "ma",
+      "source": "s1"
+    },
+    {
+      "person": "ivan",
+      "kind": "birth",
+      "date": "1901",
+      "place": "na",
+      "source": "s1"
+    },
+    {
+      "person": "roseau",
+      "kind": "birth",
+      "date": "1857",
+      "source": "s1"
+    },
+    {
+      "person": "suz",
+      "kind": "birth",
+      "date": "1859",
+      "source": "s1"
+    },
+    {
+      "person": "nils",
+      "kind": "birth",
+      "date": "1861",
+      "source": "s1"
+    },
+    {
+      "person": "jade",
+      "kind": "birth",
+      "date": "1862",
+      "source": "s1"
+    },
+    {
+      "person": "ed",
+      "kind": "birth",
+      "date": "1935",
+      "place": "na",
+      "source": "s1"
+    },
+    {
+      "person": "ed",
+      "kind": "residence",
+      "date": "1968",
+      "place": "qc",
+      "source": "s1"
+    },
+    {
+      "person": "hidden1",
+      "kind": "birth",
+      "date": "1965-08",
+      "place": "qc",
+      "source": "s1"
+    },
+    {
+      "person": "hidden2",
+      "kind": "birth",
+      "date": "1969",
+      "place": "qc",
+      "source": "s1"
+    },
+    {
+      "person": "helo",
+      "kind": "birth",
+      "date": "1938",
+      "place": "tp",
+      "source": "s1"
+    }
+  ],
+  "links": [
+    {
+      "from": "roseau",
+      "to": "leon",
+      "kind": "parent",
+      "source": "s1"
+    },
+    {
+      "from": "suz",
+      "to": "leon",
+      "kind": "parent",
+      "source": "s1"
+    },
+    {
+      "from": "nils",
+      "to": "aude",
+      "kind": "parent",
+      "source": "s1"
+    },
+    {
+      "from": "jade",
+      "to": "aude",
+      "kind": "parent",
+      "source": "s1"
+    },
+    {
+      "from": "leon",
+      "to": "iris",
+      "kind": "parent",
+      "source": "s1"
+    },
+    {
+      "from": "leon",
+      "to": "lou",
+      "kind": "parent",
+      "source": "s1"
+    },
+    {
+      "from": "leon",
+      "to": "alix",
+      "kind": "parent",
+      "source": "s1"
+    },
+    {
+      "from": "aude",
+      "to": "iris",
+      "kind": "parent",
+      "source": "s1"
+    },
+    {
+      "from": "aude",
+      "to": "lou",
+      "kind": "parent",
+      "source": "s1"
+    },
+    {
+      "from": "aude",
+      "to": "alix",
+      "kind": "parent",
+      "source": "s1"
+    },
+    {
+      "from": "iris",
+      "to": "ed",
+      "kind": "parent",
+      "source": "s1"
+    },
+    {
+      "from": "iris",
+      "to": "helo",
+      "kind": "parent",
+      "source": "s1"
+    },
+    {
+      "from": "ivan",
+      "to": "ed",
+      "kind": "parent",
+      "source": "s1"
+    },
+    {
+      "from": "ivan",
+      "to": "helo",
+      "kind": "parent",
+      "source": "s1"
+    },
+    {
+      "from": "ed",
+      "to": "hidden1",
+      "kind": "parent",
+      "source": "s1"
+    },
+    {
+      "from": "ed",
+      "to": "hidden2",
+      "kind": "parent",
+      "source": "s1"
+    },
+    {
+      "from": "leon",
+      "to": "aude",
+      "kind": "spouse",
+      "source": "s1"
+    },
+    {
+      "from": "iris",
+      "to": "ivan",
+      "kind": "spouse",
+      "source": "s1"
+    },
+    {
+      "from": "roseau",
+      "to": "suz",
+      "kind": "spouse",
+      "source": "s1"
+    },
+    {
+      "from": "nils",
+      "to": "jade",
+      "kind": "spouse",
+      "source": "s1"
+    }
+  ],
+  "sources": [
+    {
+      "id": "s1",
+      "kind": "testimony",
+      "ref": "Démonstration fictive",
+      "origin": "story-1",
+      "supports": [
+        "identity",
+        "birth",
+        "residence",
+        "death",
+        "parent",
+        "spouse"
+      ]
+    }
+  ]
+}

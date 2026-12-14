@@ -1,0 +1,680 @@
+const $ = (selector) => document.querySelector(selector);
+const { people, facts, links, mode } = data;
+const graph = makeGraph(wasm, people, links);
+const canvas = $("#canvas"),
+  aside = $("#detail"),
+  dialog = $("#dialog");
+const strokes = {
+  tree: "M12 8v4M5 16v-4h14v4M8 3h8v5H8zM2 16h6v5H2zM16 16h6v5h-6z",
+  time: "M12 3a9 9 0 1 1-9 9 9 9 0 0 1 9-9M12 7v5l4 2",
+  map: "M3 5l6-2 6 3 6-2v15l-6 2-6-3-6 2zM9 3v15M15 6v15",
+  lock: "M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3",
+  find: "M10 3a7 7 0 1 1-7 7 7 7 0 0 1 7-7M15 15l6 6",
+  compare: "M4 3h5v5H4zM15 16h5v5h-5zM6 9v5q0 4 4 4h3M16 5h4M18 3v4",
+  focus:
+    "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M12 9a3 3 0 1 1-3 3 3 3 0 0 1 3-3",
+  plus: "M5 12h14M12 5v14",
+  minus: "M5 12h14",
+  next: "M9 5l7 7-7 7",
+  close: "M5 5l14 14M5 19 19 5",
+  pin: "M12 22S4 14 4 10a8 8 0 0 1 16 0c0 4-8 12-8 12M12 7a3 3 0 1 1-3 3 3 3 0 0 1 3-3",
+  person: "M12 3a4 4 0 1 1-4 4 4 4 0 0 1 4-4M4 21v-2a8 5 0 1 1 16 0v2",
+  birth: "M12 2v20M3 7l18 10M3 17 21 7",
+  death: "M12 3v18M5 9h14",
+};
+function icon(key, w = 18) {
+  return (
+    '<svg aria-hidden="true" width="' +
+    w +
+    '" height="' +
+    w +
+    '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+    strokes[key] +
+    '"/></svg>'
+  );
+}
+const esc = (s) =>
+  String(s ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+const plain = (s) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+const nameOf = (id) =>
+  people[id].masked ? "Profil privé " + (id + 1) : people[id].name;
+const label = (id) => esc(nameOf(id));
+const events = (id) => facts.filter((f) => f.person === id);
+const kindText = {
+  birth: "Naissance",
+  death: "Décès",
+  residence: "Résidence",
+  current: "Résidence actuelle",
+};
+const other = (l, id) => (l.from === id ? l.to : l.from);
+const family = (id) => links.filter((l) => l.from === id || l.to === id);
+const parentLink = (l) => ["parent", "adoptive"].includes(l.kind);
+function relation(l, id) {
+  if (!l) return "Lien";
+  const text = parentLink(l)
+    ? (l.from === id ? "Enfant" : "Parent") +
+      (l.kind === "adoptive" ? " · adoption" : "")
+    : {
+        spouse: "Mariage",
+        twin: "Gémellité",
+        sibling: "Fratrie",
+        cousin: "Cousinage déclaré",
+        link: "Lien privé",
+      }[l.kind];
+  return text + (l.inferred ? " · à confirmer" : "");
+}
+function date(value) {
+  if (!value) return "Sans date";
+  if (value.length === 4) return value;
+  const [year, month, day] = value.split("-");
+  return [
+    day ? Number(day) : "",
+    "janvier février mars avril mai juin juillet août septembre octobre novembre décembre".split(
+      " ",
+    )[month - 1],
+    year,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+const birth = (id) => events(id).find((f) => f.kind === "birth")?.date;
+function lifespan(id) {
+  const b = birth(id)?.slice(0, 4),
+    d = events(id)
+      .find((f) => f.kind === "death")
+      ?.date?.slice(0, 4);
+  return people[id].masked
+    ? "Accès limité"
+    : [b, d].filter(Boolean).join(" – ") || "Dates inconnues";
+}
+function avatar(id) {
+  const text = people[id].masked
+    ? icon("lock", 16)
+    : esc(
+        nameOf(id)
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((s) => s[0])
+          .join("")
+          .toUpperCase(),
+      );
+  return '<span class="avatar tone' + (id % 4) + '">' + text + "</span>";
+}
+function row(id, sub = lifespan(id)) {
+  return (
+    '<button class="row" data-id="' +
+    id +
+    '">' +
+    avatar(id) +
+    '<span class="info">' +
+    label(id) +
+    "<small>" +
+    esc(sub) +
+    "</small></span>" +
+    icon("next", 15) +
+    "</button>"
+  );
+}
+const eventIcon = (f) =>
+  '<span class="eventIcon">' +
+  icon(["birth", "death"].includes(f.kind) ? f.kind : "pin", 17) +
+  "</span>";
+const sortByTime = (a, b) => (a.date || "z").localeCompare(b.date || "z");
+let focus = data.start,
+  tab = "tree",
+  all = false;
+function renderDetail() {
+  const p = people[focus];
+  const items = events(focus).sort(sortByTime);
+  const title = p.masked ? "Masqué" : p.private ? "Privé" : "Visible";
+  aside.innerHTML =
+    '<div class="split"><span class="eyebrow">Fiche individuelle</span><span class="badge">' +
+    icon(p.masked || p.private ? "lock" : "person", 14) +
+    title +
+    "</span></div>" +
+    '<div class="profile">' +
+    avatar(focus) +
+    "<h1>" +
+    label(focus) +
+    "</h1>" +
+    (p.birthName ? "<p>Nom de naissance · " + esc(p.birthName) + "</p>" : "") +
+    (p.masked ? "<p>Seules les connexions sont visibles.</p>" : "") +
+    (p.note ? "<p>" + esc(p.note) + "</p>" : "") +
+    "</div>" +
+    (items.length
+      ? '<div class="group"><h3>Repères de vie</h3>' +
+        items
+          .map(
+            (f) =>
+              '<div class="row">' +
+              eventIcon(f) +
+              '<span class="info">' +
+              kindText[f.kind] +
+              (f.date ? " · " + date(f.date) : "") +
+              (f.place ? "<small>" + esc(f.place.label) + "</small>" : "") +
+              "</span></div>",
+          )
+          .join("") +
+        "</div>"
+      : "") +
+    '<div class="group"><h3>Liens directs · ' +
+    family(focus).length +
+    "</h3>" +
+    family(focus)
+      .map((l) => row(other(l, focus), relation(l, focus)))
+      .join("") +
+    "</div>" +
+    (p.source ? "<footer>Identité · " + esc(p.source) + "</footer>" : "");
+  aside.scrollTop = 0;
+}
+function modal(title, content) {
+  dialog.innerHTML =
+    '<div class="split"><h2 id="modal-title">' +
+    title +
+    '</h2><button id="close" aria-label="Fermer">' +
+    icon("close") +
+    "</button></div>" +
+    content;
+  $("#close").onclick = () => dialog.close();
+  if (!dialog.open) dialog.showModal();
+}
+const ordered = people
+  .map((p) => p.id)
+  .sort((a, b) => nameOf(a).localeCompare(nameOf(b), "fr", { numeric: true }));
+$("#find").innerHTML =
+  icon("find") + "Chercher une personne<small>" + people.length + "</small>";
+$("#find").onclick = () => {
+  modal(
+    "Personnes",
+    '<input type="search" aria-label="Nom à chercher" placeholder="Nom, prénom, nom de naissance…"><div class="results"></div>',
+  );
+  const input = $("dialog input");
+  input.oninput = () => {
+    const match = ordered.filter((id) =>
+      plain(nameOf(id) + " " + (people[id].birthName || "")).includes(
+        plain(input.value),
+      ),
+    );
+    $(".results").innerHTML =
+      match.map((id) => row(id)).join("") ||
+      '<p class="empty">Aucune personne trouvée.</p>';
+  };
+  input.oninput();
+  input.focus();
+};
+$("#compare").innerHTML = icon("compare") + "Comparer";
+$("#compare").onclick = () => {
+  const select = (title, id, which) =>
+    "<label>" +
+    title +
+    '<select id="' +
+    which +
+    '">' +
+    ordered
+      .map(
+        (i) =>
+          '<option value="' +
+          i +
+          '"' +
+          (id === i ? " selected" : "") +
+          ">" +
+          label(i) +
+          "</option>",
+      )
+      .join("") +
+    "</select></label>";
+  modal(
+    "Lien entre deux personnes",
+    '<div class="choices">' +
+      select("Départ", focus, "start") +
+      select(
+        "Arrivée",
+        other(family(focus)[0] ?? { to: focus, from: focus }, focus),
+        "end",
+      ) +
+      '</div><div id="path" aria-live="polite"></div>',
+  );
+  function compare() {
+    const a = Number($("#start").value),
+      b = Number($("#end").value);
+    const path = graph.path(a, b),
+      kin = graph.kinship(a, b);
+    const count = path.length - 1;
+    const steps = path
+      .map((id, i) => {
+        const prev = path[i - 1];
+        const edge = family(id).find((l) => other(l, id) === prev);
+        return (
+          (i ? '<div class="step">' + relation(edge, prev) + "</div>" : "") +
+          row(id)
+        );
+      })
+      .join("");
+    $("#path").innerHTML = !path.length
+      ? "<p>Aucun chemin connu.</p>"
+      : a === b
+        ? "<p>Même personne · degré 0</p>"
+        : "<strong>Plus court chemin · " +
+          count +
+          " lien" +
+          (count === 1 ? "" : "s") +
+          "</strong><div>" +
+          steps +
+          "</div>" +
+          (kin
+            ? "<h3>Filiation · degré " +
+              kin.degree +
+              "</h3><p>Ascendance commune la plus proche · " +
+              kin.ancestors.map(label).join(", ") +
+              '</p><p class="muted">Calcul selon les filiations saisies, y compris celles à confirmer et les adoptions.</p>'
+            : '<p class="muted">Degré de filiation indéterminé sur les données visibles.</p>');
+  }
+  $("#start").onchange = $("#end").onchange = compare;
+  compare();
+};
+$("#status").innerHTML =
+  icon("lock", 16) + (mode === "owner" ? "Fichier privé" : "Vue visiteur");
+document.addEventListener("click", (e) => {
+  const target = e.target.closest("[data-id]");
+  if (!target) return;
+  if (dialog.open) dialog.close();
+  focus = Number(target.dataset.id);
+  if (tab === "map" && !events(focus).some((f) => f.place)) all = false;
+  render();
+  if (window.innerWidth <= 800) window.scrollTo(0, 0);
+});
+for (const button of document.querySelectorAll("nav button")) {
+  button.innerHTML = icon(button.dataset.tab) + button.textContent;
+  button.onclick = () => {
+    tab = button.dataset.tab;
+    render();
+  };
+}
+function installPan(surface, plot, startScale, resize) {
+  let x = 0,
+    y = 0,
+    z = startScale,
+    drag;
+  const zoom = document.createElement("div");
+  zoom.className = "zoom";
+  zoom.innerHTML =
+    '<button aria-label="Dézoomer">' +
+    icon("minus") +
+    '</button><span></span><button aria-label="Zoomer">' +
+    icon("plus") +
+    '</button><button aria-label="Recentrer">' +
+    icon("focus") +
+    "</button>";
+  canvas.append(zoom);
+  function paint() {
+    plot.style.transform =
+      "translate(" + x + "px," + y + "px) scale(" + z + ")";
+    zoom.querySelector("span").textContent = Math.round(100 * z) + " %";
+    if (resize) resize(z);
+  }
+  function change(factor) {
+    const next = Math.max(0.2, Math.min(resize ? 120 : 2.5, z * factor));
+    x *= next / z;
+    y *= next / z;
+    z = next;
+    paint();
+  }
+  const [minus, plus, reset] = zoom.querySelectorAll("button");
+  minus.onclick = () => change(0.82);
+  plus.onclick = () => change(1.25);
+  reset.onclick = () => {
+    x = y = 0;
+    z = startScale;
+    paint();
+  };
+  surface.onwheel = (e) => {
+    e.preventDefault();
+    change(e.deltaY < 0 ? 1.12 : 0.9);
+  };
+  surface.onpointerdown = (e) => {
+    if (e.target.closest("button")) return;
+    drag = [e.clientX - x, e.clientY - y];
+    surface.setPointerCapture(e.pointerId);
+    surface.classList.add("drag");
+  };
+  surface.onpointermove = (e) => {
+    if (drag) {
+      x = e.clientX - drag[0];
+      y = e.clientY - drag[1];
+      paint();
+    }
+  };
+  surface.onpointerup = surface.onpointercancel = () => {
+    drag = null;
+    surface.classList.remove("drag");
+  };
+  paint();
+}
+function tree() {
+  const edges = family(focus);
+  const parents = (id) =>
+    family(id)
+      .filter((l) => parentLink(l) && l.to === id)
+      .map((l) => l.from);
+  const children = (id) =>
+    family(id)
+      .filter((l) => parentLink(l) && l.from === id)
+      .map((l) => l.to);
+  const up = parents(focus),
+    down = children(focus);
+  const partners = edges
+    .filter((l) => l.kind === "spouse")
+    .map((l) => other(l, focus));
+  const peers = edges
+    .filter((l) => !parentLink(l) && l.kind !== "spouse")
+    .map((l) => other(l, focus));
+  const unique = (list) => [...new Set(list)];
+  const side = unique([...up.flatMap(children), ...peers]).filter(
+    (id) =>
+      id !== focus &&
+      !partners.includes(id) &&
+      !up.includes(id) &&
+      !down.includes(id),
+  );
+  const split = Math.ceil(side.length / 2);
+  const mid = [
+    ...side.slice(0, split),
+    focus,
+    ...partners,
+    ...side.slice(split),
+  ];
+  const rows = [
+    unique(up.flatMap(parents)),
+    unique(up),
+    mid,
+    unique(down),
+  ].filter((r) => r.length);
+  if (
+    !up.length &&
+    !down.length &&
+    mid.length > 2 &&
+    edges.every((e) => e.kind === "link")
+  ) {
+    rows.splice(0, 1, [focus], side);
+  }
+  const points = new Map(),
+    gap = 190,
+    pitch = 162;
+  rows.forEach((row, i) =>
+    row.forEach((id, j) =>
+      points.set(id, [
+        (j - (row.length - 1) / 2) * gap,
+        (i - (rows.length - 1) / 2) * pitch,
+      ]),
+    ),
+  );
+  const lines = [];
+  const path = (d, dashed = false, color = "#709585") =>
+    lines.push(
+      '<path fill="none" stroke="' +
+        color +
+        '" stroke-width="1.8" stroke-linejoin="round" ' +
+        (dashed ? 'stroke-dasharray="5 5"' : "") +
+        ' d="' +
+        d +
+        '"/>',
+    );
+  let lane = 0;
+  for (const l of links) {
+    if (!points.has(l.from) || !points.has(l.to)) continue;
+    const [x, y] = points.get(l.from),
+      [u, v] = points.get(l.to);
+    if (y !== v) {
+      const halfway = (y + v) / 2;
+      path(
+        "M" + x + " " + y + " V" + halfway + " H" + u + " V" + v,
+        l.inferred || l.kind === "adoptive",
+      );
+    } else {
+      if (
+        l.kind === "sibling" &&
+        parents(l.from).some((p) => parents(l.to).includes(p) && points.has(p))
+      )
+        continue;
+      if (Math.abs(u - x) <= gap && ["spouse", "twin"].includes(l.kind)) {
+        path("M" + x + " " + y + " H" + u, false, "#b17f54");
+      } else {
+        const height = y + 57 + (lane++ % 4) * 6;
+        path(
+          "M" + x + " " + y + " V" + height + " H" + u + " V" + v,
+          true,
+          "#8e7757",
+        );
+      }
+    }
+  }
+  const cards = [...points]
+    .map(
+      ([id, [x, y]]) =>
+        '<button class="node' +
+        (id === focus ? " active" : "") +
+        '" data-id="' +
+        id +
+        '" title="' +
+        label(id) +
+        '" style="left:' +
+        (x - 85) +
+        "px;top:" +
+        (y - 48) +
+        'px">' +
+        avatar(id) +
+        "<strong>" +
+        label(id) +
+        "</strong><small>" +
+        esc(lifespan(id)) +
+        "</small></button>",
+    )
+    .join("");
+  canvas.innerHTML =
+    '<div class="surface"><div class="plot" style="left:50%;top:46%"><svg width="1" height="1" aria-hidden="true">' +
+    lines.join("") +
+    "</svg>" +
+    cards +
+    "</div></div>" +
+    '<div class="legend"><span><i></i>Lien</span><span><i class="dashed"></i>Autre lien ou à confirmer</span></div>';
+  const width = Math.max(...rows.map((r) => r.length)) * gap;
+  const z = Math.min(
+    1.12,
+    (canvas.clientWidth - 18) / width,
+    (canvas.clientHeight - 85) / ((rows.length - 1) * pitch + 106),
+  );
+  const min =
+    canvas.clientWidth < 540
+      ? Math.min(0.78, (canvas.clientWidth - 12) / (3 * gap))
+      : 0.5;
+  const plot = $(".plot");
+  if (z < min)
+    plot.style.left = "calc(50% - " + points.get(focus)[0] * min + "px)";
+  installPan($(".surface"), plot, Math.max(min, z));
+}
+function scopeTitle() {
+  const title = all ? "Toute la famille" : label(focus);
+  return (
+    '<div class="view-head"><h2>' +
+    title +
+    '</h2><button id="scope">' +
+    icon(all ? "person" : "tree", 16) +
+    (all ? "Fiche seule" : "Toute la famille") +
+    "</button></div>"
+  );
+}
+function timeline() {
+  const entries = (all ? [...facts] : events(focus)).sort(sortByTime);
+  canvas.innerHTML =
+    scopeTitle() +
+    '<div class="timeline">' +
+    (entries
+      .map(
+        (f) =>
+          '<button class="row" data-id="' +
+          f.person +
+          '"><span class="when">' +
+          date(f.date) +
+          "</span>" +
+          eventIcon(f) +
+          '<span class="info">' +
+          kindText[f.kind] +
+          (f.place ? " · " + esc(f.place.label) : "") +
+          "<small>" +
+          label(f.person) +
+          "</small></span>" +
+          icon("next", 16) +
+          "</button>",
+      )
+      .join("") || '<p class="empty">Aucun événement visible.</p>') +
+    "</div>";
+  $("#scope").onclick = () => {
+    all = !all;
+    timeline();
+  };
+}
+function atlas() {
+  const entries = (all ? [...facts] : events(focus))
+    .filter((f) => f.place)
+    .sort(sortByTime);
+  canvas.innerHTML =
+    scopeTitle() +
+    '<div class="surface map"><div class="plot" style="left:50%;top:46%"></div></div>';
+  $("#scope").onclick = () => {
+    all = !all;
+    atlas();
+  };
+  if (!entries.length) {
+    $(".map").innerHTML =
+      '<p class="empty">Aucun lieu visible dans cette sélection.</p>';
+    return;
+  }
+  const plot = $(".plot"),
+    surface = $(".map");
+  const lat = (y) =>
+    (-180 / Math.PI) *
+    Math.log(
+      Math.tan(Math.PI / 4 + (Math.max(-80, Math.min(y, 80)) * Math.PI) / 360),
+    );
+  const x = entries.map((f) => f.place.lon),
+    y = entries.map((f) => lat(f.place.lat));
+  const center = (a) => (Math.min(...a) + Math.max(...a)) / 2;
+  const span = (a) => Math.max(4, Math.max(...a) - Math.min(...a));
+  const factor = Math.min(
+    (surface.clientWidth - 135) / span(x),
+    (surface.clientHeight - 124) / span(y),
+  );
+  const coord = (a, b) => [
+    ((a - center(x)) * factor).toFixed(2),
+    ((lat(b) - center(y)) * factor).toFixed(2),
+  ];
+  const rings = land
+    .map((r) => "M" + r.map(([a, b]) => coord(a, b).join(",")).join("L") + "Z")
+    .join("");
+  const lines = [];
+  const places = new Map();
+  let prev;
+  for (const f of entries) {
+    const { lon, lat: latitude, label: title } = f.place;
+    const pos = coord(lon, latitude);
+    const key = pos.join(",");
+    if (!places.has(key)) places.set(key, { title, pos, list: [] });
+    places.get(key).list.push(f);
+    if (!all && f.date && prev && prev.date.slice(0, 4) !== f.date.slice(0, 4))
+      lines.push("M" + prev.pos + "L" + pos);
+    prev = { date: f.date, pos };
+  }
+  plot.innerHTML =
+    '<svg width="1" height="1" aria-hidden="true"><path d="' +
+    rings +
+    '" fill="#fffdf3" stroke="#b4c6bc" stroke-width="1" vector-effect="non-scaling-stroke"/><path d="' +
+    lines.join("") +
+    '" fill="none" stroke="#9e6843" stroke-width="2" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/></svg>';
+  for (const {
+    title,
+    pos: [a, b],
+    list,
+  } of places.values()) {
+    const pin = document.createElement("button");
+    pin.className = "pin" + (a > 0 ? " west" : "");
+    pin.style.left = a + "px";
+    pin.style.top = b + "px";
+    pin.innerHTML =
+      (list.length > 1 ? list.length : icon("pin", 14)) +
+      "<b>" +
+      esc(title) +
+      "</b>";
+    pin.setAttribute("aria-label", title);
+    pin.onclick = () =>
+      modal(
+        esc(title),
+        list
+          .map((f) => row(f.person, kindText[f.kind] + " · " + date(f.date)))
+          .join(""),
+      );
+    plot.append(pin);
+  }
+  canvas.insertAdjacentHTML(
+    "beforeend",
+    '<div class="mapnote">' +
+      (lines.length ? "Étapes datées, trajet indicatif" : "Lieux documentés") +
+      " · Natural Earth</div>",
+  );
+  installPan(surface, plot, 1, (z) => {
+    const pins = [...plot.querySelectorAll(".pin")];
+    const used = pins.map((pin) => {
+      const x = parseFloat(pin.style.left) * z,
+        y = parseFloat(pin.style.top) * z;
+      return [x - 12, x + 12, y - 12, y + 12];
+    });
+    for (const pin of pins) {
+      pin.style.transform = "translate(-50%,-50%) scale(" + 1 / z + ")";
+      const text = pin.querySelector("b");
+      const px = parseFloat(pin.style.left) * z,
+        py = parseFloat(pin.style.top) * z;
+      const w = text.offsetWidth,
+        west = px > 0;
+      text.style.opacity = "0";
+      pin.title = text.textContent;
+      for (const [left, dy] of [
+        [west, 0],
+        [!west, 0],
+        [west, 23],
+        [!west, -23],
+        [west, -23],
+        [!west, 23],
+      ]) {
+        const x1 = left ? px - 15 - w : px + 15,
+          x2 = x1 + w,
+          y1 = py + dy - 11,
+          y2 = y1 + 22;
+        if (
+          x1 < -surface.clientWidth / 2 + 3 ||
+          x2 > surface.clientWidth / 2 - 3
+        )
+          continue;
+        if (used.some(([a, b, c, d]) => a < x2 && b > x1 && c < y2 && d > y1))
+          continue;
+        pin.classList.toggle("west", left);
+        text.style.transform = "translateY(" + dy + "px)";
+        text.style.opacity = "1";
+        used.push([x1, x2, y1, y2]);
+        break;
+      }
+    }
+  });
+}
+function render() {
+  for (const b of document.querySelectorAll("nav button"))
+    b.setAttribute("aria-pressed", String(tab === b.dataset.tab));
+  renderDetail();
+  ({ tree, time: timeline, map: atlas })[tab]();
+}
+window.addEventListener("resize", () => {
+  if (!dialog.open) render();
+});
+render();

@@ -1,0 +1,50 @@
+# Architecture locale
+
+Le modèle est un graphe. Une personne peut avoir plusieurs parents ou unions et apparaître dans plusieurs branches sans dupliquer sa fiche. L’arbre représente un voisinage autour de la sélection.
+
+```mermaid
+flowchart LR
+  A[Instantané JSON] --> V[Validation du graphe]
+  P[Proposition] --> R[Contrôle des preuves et des doublons]
+  V --> R
+  R --> D[Avis pour relecture]
+  V --> F[Projection propriétaire ou visiteur]
+  W[path.wat] --> C[Compilation WABT]
+  C --> H[Lecteur HTML hors ligne]
+  F --> H
+  M[Fond Natural Earth] --> H
+  H --> U[Arbre, chronologie, carte, comparaison]
+```
+
+## Format de données v1
+
+Le fichier contient `version: 1` et cinq listes. Les identifiants sont locaux et stables dans le fichier source. N’utiliser que des lettres ASCII, chiffres, tirets et caractères de soulignement. Longueur maximale de 80 caractères.
+
+| Liste | Champs |
+| --- | --- |
+| `people` | `id`, `name`, `visibility` explicite (`private` ou `public`), `source`. Options : `birthName`, `aliases`, `external` au format `registre:identifiant`, `note`. |
+| `places` | `id`, `label`, `lat`, `lon` en degrés décimaux. Préférer le centre de la commune à une adresse précise. |
+| `facts` | `person`, `kind`, `source`, `date` ou `place`. Types : `birth`, `death`, `residence`, `current`. Les résidences exigent un lieu. |
+| `links` | `from`, `to`, `kind`, `source`. Mettre `inferred: true` pour une déduction à confirmer. |
+| `sources` | `id`, `kind`, `ref`, `origin`, `supports` et [métadonnées de preuve](contributions.md). |
+
+Les liens `parent` et `adoptive` vont de l’adulte à l’enfant. Les liens `spouse`, `sibling`, `twin` et `cousin` sont symétriques. Un cousinage déclaré peut être enregistré en l’absence de filiation connue. Ne pas déduire une adoption d’un patronyme ou d’un lieu de naissance.
+
+Les dates suivent les formats `AAAA`, `AAAA-MM` ou `AAAA-MM-JJ` du calendrier grégorien. Une année incomplète est un intervalle, jamais un 1er janvier fictif. Le validateur refuse les références orphelines, liens en double, auto-relations, cycles de filiation, dates impossibles et décès nécessairement antérieurs à la naissance. Plusieurs faits sourcés peuvent coexister. La résolution des divergences reste humaine.
+
+## Calculs
+
+- `engine/graph.mjs` affecte un indice dense à chaque sommet et construit une liste d’adjacence compacte CSR. Les indices ne sont valides que dans ce lecteur.
+- `engine/path.wat` parcourt le graphe non pondéré en largeur, avec une file et un tableau de prédécesseurs. Les indices sont vérifiés par le code hôte. Le module ne fait aucun import. Coût maximal linéaire en sommets et arêtes. Un chemin minimal est retourné en cas d’égalité.
+- Le degré de filiation minimise la somme des deux distances vers un même ascendant, en incluant chaque personne à distance zéro. Il prend en compte les filiations adoptives et déduites. C’est une mesure descriptive du graphe. Un mariage ou un lien de fratrie direct raccourcit parfois le chemin sans modifier le degré. Un lien privé ne permet aucune déduction de filiation.
+- La carte utilise des lieux fournis localement et un fond de carte simplifié. Elle relie uniquement des étapes individuelles datées d’années différentes. Les traits sont indicatifs. La vue familiale affiche les lieux sans relier des personnes entre elles.
+
+## Frontière entre les deux éditions
+
+`core/projection.mjs` construit un objet neuf par liste blanche. Le lecteur propriétaire contient les noms, lieux, événements et notes utiles à la consultation. Le JSON source conserve aussi les références détaillées. Le mode visiteur renumérote et mélange les cartes, retire les sources et notes, remplace chaque personne privée par un indice et un état masqué, supprime ses faits et réduit ses connexions à des liens neutres sans direction. Plusieurs liens masqués entre une même paire donnent un trait unique.
+
+Le lecteur n’a ni compte ni mécanisme de révocation. Un fichier distribué reste lisible. Vérifier également les libellés des lieux et les noms publics avant de les inclure dans une édition visiteur. Une structure familiale peut être reconnaissable.
+
+## Évolution envisagée
+
+La version locale charge le graphe en mémoire. Elle ne prétend pas explorer des milliards d’identités dans le navigateur. Les prochains travaux seraient un journal de propositions versionnées, des revues humaines, des fusions réversibles, un index de recherche de candidats et un chargement par voisinage. La séparation entre le graphe validé et sa projection doit précéder toute API partagée.

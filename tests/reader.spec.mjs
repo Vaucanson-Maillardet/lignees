@@ -1,0 +1,75 @@
+import { test, expect } from "@playwright/test";
+import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
+
+test.beforeEach(async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  page.on("request", (req) => {
+    if (!req.url().startsWith("file:")) errors.push("Unexpected request");
+  });
+  await page.goto(pathToFileURL(resolve("dist/index.html")).href);
+  await expect(page.locator("h1")).toHaveText("Iris Delmas");
+  await expect(page.getByText("Vue visiteur")).toBeVisible();
+  expect(errors).toEqual([]);
+  expect(
+    await page.locator("body").evaluate((b) => b.scrollWidth <= b.clientWidth),
+  ).toBe(true);
+});
+test("navigate, zoom, reset and search by birth name", async ({ page }) => {
+  await expect(page.locator(".node.active")).toContainText("Iris Delmas");
+  const current = await page.locator(".zoom span").textContent();
+  await page.getByLabel("Zoomer", { exact: true }).click();
+  await expect(page.locator(".zoom span")).not.toHaveText(current);
+  await page.getByLabel("Recentrer").click();
+  await expect(page.locator(".zoom span")).toHaveText(current);
+  await page.getByLabel("Chercher une personne").click();
+  await page.getByLabel("Nom à chercher").fill("sorel");
+  await page
+    .locator("dialog")
+    .getByRole("button", { name: /Aude Delmas/ })
+    .click();
+  await expect(page.locator("h1")).toHaveText("Aude Delmas");
+  await expect(page.locator(".profile")).toContainText("Sorel");
+  await page
+    .locator("aside")
+    .getByRole("button", { name: /Iris Delmas/ })
+    .click();
+  await expect(page.locator("h1")).toHaveText("Iris Delmas");
+});
+test("timeline and geography work offline for one person and a group", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "Chronologie" }).click();
+  await expect(page.locator(".timeline .row")).toHaveCount(4);
+  await page.getByRole("button", { name: "Toute la famille" }).click();
+  await expect(page.locator(".timeline .row")).toHaveCount(19);
+  await page.getByRole("button", { name: "Carte", exact: true }).click();
+  await expect(page.locator(".pin")).toHaveCount(7);
+  await page.getByRole("button", { name: "Fiche seule" }).click();
+  await expect(page.locator(".pin")).toHaveCount(4);
+  await page.getByLabel("Nantes", { exact: true }).click();
+  await expect(page.locator("dialog")).toContainText("1931");
+});
+test("compare family and private nodes without exposing hidden details", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "Comparer" }).click();
+  await page.locator("#end").selectOption({ label: "Lou Delmas" });
+  await expect(page.locator("#path")).toContainText("degré 2");
+  await expect(page.locator("#path")).toContainText("2 liens");
+  await expect(page.locator("dialog")).not.toContainText("Lys Perret");
+  const hidden = await page
+    .locator("#end option")
+    .filter({ hasText: "Profil privé" })
+    .first()
+    .getAttribute("value");
+  await page.locator("#end").selectOption(hidden);
+  await expect(page.locator("#path")).toContainText("Lien privé");
+  await expect(page.locator("#path")).toContainText("indéterminé");
+  await page.locator("#path button").last().click();
+  await expect(page.locator("aside")).toContainText("Seules les connexions");
+  await expect(page.locator("aside")).not.toContainText("Repères de vie");
+  await page.getByRole("button", { name: "Carte", exact: true }).click();
+  await expect(page.locator(".map")).toContainText("Aucun lieu visible");
+});

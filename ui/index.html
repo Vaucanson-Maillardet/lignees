@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'"
+    />
+    <title>Lignées · Atlas familial</title>
+    <style>
+      /* STYLE */
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 40 40" width="38" height="38" aria-hidden="true">
+          <g
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.6"
+            stroke-linecap="round"
+          >
+            <path
+              d="M20 35V16M20 25C8 25 6 18 6 12C16 12 20 18 20 25ZM20 25C32 25 34 18 34 12C24 12 20 18 20 25ZM20 17Q12 10 20 4Q28 10 20 17ZM12 35H28"
+            />
+          </g></svg
+        >Lignées
+      </div>
+      <nav aria-label="Vues du graphe">
+        <button data-tab="tree">Arbre</button
+        ><button data-tab="time">Chronologie</button
+        ><button data-tab="map">Carte</button>
+      </nav>
+      <div id="status"></div>
+    </header>
+    <main>
+      <div id="workspace">
+        <div class="toolbar">
+          <button id="find" aria-label="Chercher une personne"></button>
+          <button id="compare">Comparer</button>
+        </div>
+        <section id="canvas" aria-label="Exploration"></section>
+      </div>
+      <aside id="detail" aria-label="Fiche de la personne"></aside>
+    </main>
+    <dialog id="dialog" aria-labelledby="modal-title"></dialog>
+    <noscript>Active JavaScript pour consulter ce fichier local.</noscript>
+    <!-- NOTICE -->
+    <script>
+      /* SCRIPT */
+    </script>
+  </body>
+</html>
