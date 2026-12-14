@@ -659,6 +659,7 @@ function tree() {
     const key = ids.join(",");
     if (!branches.has(key)) branches.set(key, { ids, kids: [], y });
     branches.get(key).kids.push({
+      child,
       x,
       dashed: incoming.some((l) => l.inferred || l.kind === "adoptive"),
     });
@@ -680,7 +681,39 @@ function tree() {
       path("M" + a + " " + py + " H" + b);
       couples.add(key);
     }
-    const xs = kids.map((k) => k.x);
+    const members = new Map(kids.map((k) => [k.child, k]));
+    const paired = new Set();
+    const xs = [];
+    for (const kid of kids) {
+      if (paired.has(kid.child)) continue;
+      const twin = family(kid.child).find(
+        (l) =>
+          l.kind === "twin" &&
+          members.has(other(l, kid.child)) &&
+          !paired.has(other(l, kid.child)),
+      );
+      if (!twin) {
+        xs.push(kid.x);
+        continue;
+      }
+      const sibling = members.get(other(twin, kid.child));
+      paired.add(kid.child);
+      paired.add(sibling.child);
+      rendered.add(twin);
+      const fork = (kid.x + sibling.x) / 2;
+      xs.push(fork);
+      const apex = bar + (y - 48 - bar) * 0.22;
+      lines.push(
+        '<g aria-label="Gémellité" role="img"><title>Gémellité</title>',
+      );
+      path("M" + fork + " " + bar + " V" + apex);
+      for (const arm of [kid, sibling])
+        path(
+          "M" + fork + " " + apex + " L" + arm.x + " " + (y - 48),
+          arm.dashed,
+        );
+      lines.push("</g>");
+    }
     path(
       "M" +
         center +
@@ -696,7 +729,8 @@ function tree() {
         Math.max(center, ...xs),
     );
     for (const kid of kids)
-      path("M" + kid.x + " " + bar + " V" + y, kid.dashed);
+      if (!paired.has(kid.child))
+        path("M" + kid.x + " " + bar + " V" + y, kid.dashed);
     lines.push("</g>");
   }
   let lane = 0;
@@ -724,9 +758,25 @@ function tree() {
         parents(l.from).some((p) => parents(l.to).includes(p) && points.has(p))
       )
         continue;
-      if (
+      if (l.kind === "twin") {
+        const fork = (x + u) / 2;
+        path(
+          "M" +
+            x +
+            " " +
+            (y - 48) +
+            " L" +
+            fork +
+            " " +
+            (y - 78) +
+            " L" +
+            u +
+            " " +
+            (y - 48),
+        );
+      } else if (
         Math.abs(u - x) <= gap &&
-        ["spouse", "divorce", "twin"].includes(l.kind)
+        ["spouse", "divorce"].includes(l.kind)
       ) {
         path("M" + x + " " + y + " H" + u, false, "#b17f54");
       } else {

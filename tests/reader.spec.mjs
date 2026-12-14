@@ -1,6 +1,29 @@
 import { test, expect } from "@playwright/test";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { render } from "../scripts/build.mjs";
+import { compile } from "../scripts/compile.mjs";
+
+test("twins share a fork while the other child has a separate stem", async ({
+  page,
+}) => {
+  const demo = JSON.parse(readFileSync("examples/demo.json", "utf8"));
+  demo.sources[0].supports.push("twin");
+  demo.links.push({ from: "iris", to: "alix", kind: "twin", source: "s1" });
+  demo.facts.find((f) => f.person === "alix" && f.kind === "birth").date =
+    "1908-03-19";
+  await page.goto("about:blank");
+  await page.setContent(await render(demo, "owner", await compile()));
+  const family = page.locator('g[data-children="3"]');
+  await expect(family.locator(":scope > path")).toHaveCount(3);
+  const paths = await family
+    .locator('g[aria-label="Gémellité"] path')
+    .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("d")));
+  expect(paths).toHaveLength(3);
+  expect(paths[1].split(" L")[0]).toBe(paths[2].split(" L")[0]);
+  expect(paths[1]).not.toBe(paths[2]);
+});
 
 test("full tree, one joint branch per couple, grandchildren in close view", async ({
   page,
