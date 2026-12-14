@@ -4,6 +4,17 @@ import { readFileSync } from "node:fs";
 import { interval, validate, checkSource } from "../core/model.mjs";
 import { review } from "../core/review.mjs";
 const demo = () => JSON.parse(readFileSync("examples/demo.json", "utf8"));
+test("confirmed death without a place or date does not invent an event date", () => {
+  const data = demo();
+  data.facts.push({
+    person: "ed",
+    kind: "death",
+    confirmed: true,
+    source: "s1",
+  });
+  validate(data);
+  assert.equal(data.facts.at(-1).date, undefined);
+});
 const link = (from, to, kind = "parent") => ({ from, to, kind, source: "s1" });
 test("historical precision and leap years", () => {
   assert.deepEqual(interval("1900"), [19000101, 19001231]);

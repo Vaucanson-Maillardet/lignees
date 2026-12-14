@@ -73,6 +73,7 @@ export function project(data, mode) {
     }
     if (owner)
       Object.assign(view, {
+        localId: p.id,
         note: p.note,
         source: sources.get(p.source).ref,
         private: p.visibility === "private",

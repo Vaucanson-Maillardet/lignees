@@ -1,5 +1,6 @@
 const $ = (selector) => document.querySelector(selector);
 const { people, facts, links, mode } = data;
+restoreProfiles();
 const graph = makeGraph(wasm, people, links);
 const canvas = $("#canvas"),
   aside = $("#detail"),
@@ -21,8 +22,9 @@ const strokes = {
   close: "M5 5l14 14M5 19 19 5",
   pin: "M12 22S4 14 4 10a8 8 0 0 1 16 0c0 4-8 12-8 12M12 7a3 3 0 1 1-3 3 3 3 0 0 1 3-3",
   person: "M12 3a4 4 0 1 1-4 4 4 4 0 0 1 4-4M4 21v-2a8 5 0 1 1 16 0v2",
-  birth: "M12 2v20M3 7l18 10M3 17 21 7",
-  death: "M12 3v18M5 9h14",
+  birth:
+    "M3 10h18v1a7 6 0 0 1-7 6h-4a7 6 0 0 1-7-6zM3 10V4a6 6 0 0 1 6 6M8 17l-2 3m10-3 2 3M2 19q10 5 20 0",
+  death: "M5 18V9a7 7 0 0 1 14 0v9M3 18h18v3H3zM9 10h6M12 7v7",
 };
 function icon(key, w = 18) {
   return (
@@ -103,7 +105,7 @@ for (const l of links)
         layoutDates.push({ person: id, kind: "birth", date });
     }
   }
-const byAge = birthOrder(people, [...facts, ...layoutDates]);
+let byAge = birthOrder(people, [...facts, ...layoutDates]);
 function groupLink(edge) {
   if (parentLink(edge)) return edge.to === focus ? 0 : 3;
   if (["spouse", "divorce"].includes(edge.kind)) return 1;
@@ -117,9 +119,18 @@ function lifespan(id) {
       ?.date?.slice(0, 4);
   return people[id].masked
     ? "Accès limité"
-    : [b, d].filter(Boolean).join(" – ") || "Dates inconnues";
+    : [
+        b,
+        d ? "† " + d : events(id).some((e) => e.kind === "death") ? "†" : null,
+      ]
+        .filter(Boolean)
+        .join(" – ") || "Dates inconnues";
 }
 function avatar(id) {
+  if (people[id].photo)
+    return (
+      '<span class="avatar"><img alt="" src="' + people[id].photo + '"></span>'
+    );
   const text = people[id].masked
     ? icon("lock", 16)
     : esc(
@@ -157,19 +168,28 @@ let focus = data.start,
   all = false;
 function renderDetail() {
   const p = people[focus];
-  const items = events(focus).sort(sortByTime);
+  const items = [...events(focus)].sort(sortByTime);
+  const vitals = items.filter((f) => ["birth", "death"].includes(f.kind));
+  const homes = items
+    .filter((f) => !vitals.includes(f))
+    .sort(
+      (a, b) => Number(b.kind === "current") - Number(a.kind === "current"),
+    );
   const title = p.masked ? "Masqué" : p.private ? "Privé" : "Visible";
   aside.innerHTML =
-    '<div class="split"><span class="eyebrow">Fiche individuelle</span><span class="badge">' +
+    '<div class="split"><span class="badge">' +
     icon(p.masked || p.private ? "lock" : "person", 14) +
     title +
-    "</span></div>" +
-    '<div class="profile">' +
+    "</span>" +
+    (mode === "owner" ? '<button id="editProfile">Modifier</button>' : "") +
+    "</div>" +
+    '<div class="profile"><div class="person-head">' +
     avatar(focus) +
-    "<h1>" +
+    "<div><h1>" +
     label(focus) +
     "</h1>" +
     (p.birthName ? "<p>Nom de naissance · " + esc(p.birthName) + "</p>" : "") +
+    "</div></div>" +
     (p.inherited
       ? "<p>Nom déduit " +
         (p.inherited === "father" ? "du père" : "de la mère") +
@@ -178,22 +198,44 @@ function renderDetail() {
     (p.masked ? "<p>Seules les connexions sont visibles.</p>" : "") +
     (p.note ? "<p>" + esc(p.note) + "</p>" : "") +
     "</div>" +
-    (items.length
+    (vitals.length
       ? '<div class="group"><h3>Repères de vie</h3>' +
-        items
+        vitals
           .map(
             (f) =>
               '<div class="row">' +
               eventIcon(f) +
               '<span class="info">' +
               kindText[f.kind] +
-              (f.date ? " · " + date(f.date) : "") +
+              (f.date
+                ? " · " + date(f.date)
+                : f.kind === "death"
+                  ? " · date inconnue"
+                  : "") +
               (f.place ? "<small>" + esc(f.place.label) + "</small>" : "") +
               "</span></div>",
           )
           .join("") +
         "</div>"
       : "") +
+    (homes.length
+      ? '<div class="group"><h3>Résidences</h3>' +
+        homes
+          .map(
+            (f) =>
+              '<div class="row">' +
+              eventIcon(f) +
+              '<span class="info">' +
+              esc(f.place.label) +
+              "<small>" +
+              (f.kind === "current" ? "Actuelle" : "Ancienne") +
+              (f.date ? " · " + date(f.date) : "") +
+              "</small></span></div>",
+          )
+          .join("") +
+        "</div>"
+      : "") +
+    profileExtras(p) +
     '<div class="group"><h3>Liens directs · ' +
     family(focus).length +
     "</h3>" +
@@ -208,6 +250,7 @@ function renderDetail() {
       .join("") +
     "</div>" +
     (p.source ? "<footer>Identité · " + esc(p.source) + "</footer>" : "");
+  if (mode === "owner") $("#editProfile").onclick = () => profileEditor(focus);
   for (const edge of family(focus).filter((e) =>
     ["spouse", "divorce"].includes(e.kind),
   )) {
@@ -429,7 +472,7 @@ function installPan(surface, plot, startScale, resize) {
     plot.style.transform =
       "translate(" + x + "px," + y + "px) scale(" + z + ")";
     zoom.querySelector("span").textContent = Math.round(100 * z) + " %";
-    if (resize) resize(z);
+    if (resize) resize(z, x, y);
     plot.classList.toggle("overview", !resize && z < 0.72);
   }
   function change(factor, event) {
@@ -445,6 +488,13 @@ function installPan(surface, plot, startScale, resize) {
     paint();
   }
   const [minus, plus, reset] = zoom.querySelectorAll("button");
+  if (resize)
+    surface.centerPlaces = (cx, cy, factor) => {
+      z = Math.min(120, z * factor);
+      x = -cx * z;
+      y = -cy * z;
+      paint();
+    };
   minus.onclick = () => change(0.82);
   plus.onclick = () => change(1.25);
   reset.onclick = () => {
@@ -609,7 +659,10 @@ function tree() {
       partners.push(id);
   }
   const peers = edges
-    .filter((l) => !parentLink(l) && !["spouse", "divorce"].includes(l.kind))
+    .filter(
+      (l) =>
+        !parentLink(l) && !["spouse", "divorce", "cousin"].includes(l.kind),
+    )
     .map((l) => other(l, focus));
   const unique = (list) => [...new Set(list)];
   const side = unique([...up.flatMap(children), ...peers]).filter(
@@ -730,13 +783,32 @@ function tree() {
       groups.get(key).members.push(id);
     }
     const units = [...groups.values()];
-    if (
-      ascending &&
-      row.every(
-        (id) => !family(id).some((e) => ["twin", "sibling"].includes(e.kind)),
-      )
-    )
-      units.sort((a, b) => a.target - b.target);
+    if (ascending) {
+      const byId = new Map(
+        units.flatMap((unit) => unit.members.map((id) => [id, unit])),
+      );
+      const visited = new Set();
+      for (const unit of units) {
+        if (visited.has(unit)) continue;
+        const kin = new Set([unit]);
+        for (const entry of kin) {
+          visited.add(entry);
+          for (const id of entry.members) {
+            for (const edge of family(id)) {
+              const next = byId.get(other(edge, id));
+              if (next && ["twin", "sibling"].includes(edge.kind))
+                kin.add(next);
+            }
+          }
+        }
+        const anchored = [...kin].filter((u) =>
+          u.members.some((id) => relatives(id).length),
+        );
+        const anchor = anchored[0] || unit;
+        for (const entry of kin) entry.order = anchor.target;
+      }
+      units.sort((a, b) => a.order - b.order);
+    }
     let right = -Infinity;
     for (const { members, target } of units) {
       const start = Math.max(
@@ -867,7 +939,63 @@ function tree() {
     lines.push("</g>");
   }
   let lane = 0;
+  const cousinHints = [];
+  function oldestVisible(id) {
+    const seen = new Set([id]),
+      tops = [];
+    for (const node of seen) {
+      const up = parents(node);
+      if (!up.length && node !== id && points.has(node))
+        tops.push(points.get(node));
+      up.forEach((v) => seen.add(v));
+    }
+    if (!tops.length) return null;
+    const y = Math.min(...tops.map((p) => p[1]));
+    const xs = tops.filter((p) => p[1] === y).map((p) => p[0]);
+    return {
+      y: y - 66,
+      left: Math.min(...xs) - 42,
+      right: Math.max(...xs) + 42,
+    };
+  }
   for (const l of links) {
+    if (l.kind === "cousin") {
+      if (
+        !points.has(l.from) ||
+        !points.has(l.to) ||
+        graph.kinship(l.from, l.to)
+      )
+        continue;
+      const a = oldestVisible(l.from),
+        b = oldestVisible(l.to);
+      if (!a || !b) continue;
+      const top = Math.min(a.y, b.y) - 52;
+      const mid = (s) => (s.left + s.right) / 2;
+      lines.push('<g data-cousin="unknown"><title>Parenté à préciser</title>');
+      for (const s of [a, b])
+        path(
+          "M" +
+            s.left +
+            " " +
+            (s.y + 12) +
+            " V" +
+            s.y +
+            " H" +
+            s.right +
+            " V" +
+            (s.y + 12),
+          false,
+          "#a76d1a",
+        );
+      path(
+        "M" + mid(a) + " " + a.y + " V" + top + " H" + mid(b) + " V" + b.y,
+        true,
+        "#a76d1a",
+      );
+      lines.push("</g>");
+      cousinHints.push("Parenté à préciser");
+      continue;
+    }
     if (
       rendered.has(l) ||
       (["spouse", "divorce"].includes(l.kind) &&
@@ -985,7 +1113,9 @@ function tree() {
     "</svg>" +
     cards +
     "</div></div>" +
-    '<div class="legend"><span><i></i>Lien</span><span><i class="dashed"></i>Autre lien ou à confirmer</span></div>';
+    (cousinHints.length
+      ? '<div class="legend"><span><i class="dashed" style="border-color:#a76d1a"></i>Parenté à préciser</span></div>'
+      : "");
   canvas.insertAdjacentHTML(
     "beforeend",
     '<button id="breadth" style="position:absolute;top:8px;left:15px;background:var(--paper);border:1px solid var(--stroke)">' +
@@ -1060,7 +1190,9 @@ function timeline() {
 }
 function atlas() {
   const entries = (all ? [...facts] : events(focus))
-    .filter((f) => f.place)
+    .filter(
+      (f) => Number.isFinite(f.place?.lat) && Number.isFinite(f.place?.lon),
+    )
     .sort(sortByTime);
   canvas.innerHTML =
     scopeTitle() +
@@ -1089,12 +1221,27 @@ function atlas() {
     (surface.clientWidth - 135) / span(x),
     (surface.clientHeight - 124) / span(y),
   );
+  const cx = center(x),
+    cy = center(y);
   const coord = (a, b) => [
-    ((a - center(x)) * factor).toFixed(2),
-    ((lat(b) - center(y)) * factor).toFixed(2),
+    ((a - cx) * factor).toFixed(2),
+    ((lat(b) - cy) * factor).toFixed(2),
   ];
   const rings = land
-    .map((r) => "M" + r.map(([a, b]) => coord(a, b).join(",")).join("L") + "Z")
+    .map((r) => {
+      let prev = r[0][0];
+      return (
+        "M" +
+        r
+          .map(([a, b]) => {
+            a += 360 * Math.round((prev - a) / 360);
+            prev = a;
+            return coord(a, b).join(",");
+          })
+          .join("L") +
+        "Z"
+      );
+    })
     .join("");
   const lines = [];
   const places = new Map();
@@ -1105,7 +1252,12 @@ function atlas() {
     const key = pos.join(",");
     if (!places.has(key)) places.set(key, { title, pos, list: [] });
     places.get(key).list.push(f);
-    if (!all && f.date && prev && prev.date.slice(0, 4) !== f.date.slice(0, 4))
+    if (
+      !all &&
+      f.date &&
+      prev?.date &&
+      prev.date.slice(0, 4) !== f.date.slice(0, 4)
+    )
       lines.push("M" + prev.pos + "L" + pos);
     prev = { date: f.date, pos };
   }
@@ -1145,14 +1297,64 @@ function atlas() {
       (lines.length ? "Étapes datées, trajet indicatif" : "Lieux documentés") +
       " · Natural Earth</div>",
   );
-  installPan(surface, plot, 1, (z) => {
+  installPan(surface, plot, 1, (z, dx, dy) => {
+    for (const cluster of plot.querySelectorAll(".cluster")) cluster.remove();
     const pins = [...plot.querySelectorAll(".pin")];
-    const used = pins.map((pin) => {
-      const x = parseFloat(pin.style.left) * z,
-        y = parseFloat(pin.style.top) * z;
-      return [x - 12, x + 12, y - 12, y + 12];
-    });
+    const groups = [];
     for (const pin of pins) {
+      pin.hidden = false;
+      const a = parseFloat(pin.style.left),
+        b = parseFloat(pin.style.top);
+      let group = groups.find((g) => Math.hypot(g.a - a, g.b - b) * z < 29);
+      if (!group) {
+        group = { a, b, members: [] };
+        groups.push(group);
+      }
+      group.members.push(pin);
+    }
+    for (const { a, b, members } of groups) {
+      if (members.length < 2) continue;
+      members.forEach((pin) => (pin.hidden = true));
+      const cluster = document.createElement("button");
+      cluster.className = "cluster";
+      cluster.textContent = members.length;
+      cluster.setAttribute("aria-label", members.length + " lieux proches");
+      cluster.style.cssText =
+        "left:" +
+        a +
+        "px;top:" +
+        b +
+        "px;transform:translate(-50%,-50%) scale(" +
+        1 / z +
+        ")";
+      cluster.onclick = () => {
+        modal("Lieux proches", '<div class="location-list"></div>');
+        for (const pin of members) {
+          const button = document.createElement("button");
+          button.className = "row";
+          button.textContent = pin.title || pin.getAttribute("aria-label");
+          button.onclick = () => {
+            surface.centerPlaces(
+              parseFloat(pin.style.left),
+              parseFloat(pin.style.top),
+              4,
+            );
+            pin.onclick();
+          };
+          $(".location-list").append(button);
+        }
+      };
+      plot.append(cluster);
+    }
+    const used = [...plot.querySelectorAll(".pin:not([hidden]),.cluster")].map(
+      (pin) => {
+        const x = parseFloat(pin.style.left) * z,
+          y = parseFloat(pin.style.top) * z;
+        return [x - 12, x + 12, y - 12, y + 12];
+      },
+    );
+    for (const pin of pins) {
+      if (pin.hidden) continue;
       pin.style.transform = "translate(-50%,-50%) scale(" + 1 / z + ")";
       const text = pin.querySelector("b");
       const px = parseFloat(pin.style.left) * z,
@@ -1174,8 +1376,10 @@ function atlas() {
           y1 = py + dy - 11,
           y2 = y1 + 22;
         if (
-          x1 < -surface.clientWidth / 2 + 3 ||
-          x2 > surface.clientWidth / 2 - 3
+          x1 + dx < -surface.clientWidth / 2 + 3 ||
+          x2 + dx > surface.clientWidth / 2 - 3 ||
+          y1 + dy < -surface.clientHeight * 0.46 ||
+          y2 + dy > surface.clientHeight * 0.54
         )
           continue;
         if (used.some(([a, b, c, d]) => a < x2 && b > x1 && c < y2 && d > y1))

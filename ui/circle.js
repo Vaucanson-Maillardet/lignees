@@ -3,6 +3,7 @@
 function drawCircle(points, lines, rows, pitch, gap) {
   const tau = 2 * Math.PI;
   const neutral = people.some((p) => p.masked);
+  const pending = lines.some((line) => line.includes("data-cousin"));
   const W = canvas.clientWidth,
     H = canvas.clientHeight;
   const radius = Math.min(W * 0.5 - 13, H * 0.5 - 25);
@@ -40,14 +41,7 @@ function drawCircle(points, lines, rows, pitch, gap) {
   }
   function coordinate(x, y) {
     const j = Math.max(0, Math.min(n - 1, y / pitch + (n - 1) / 2));
-    const a = Math.floor(j),
-      b = Math.ceil(j);
-    return [
-      x,
-      y,
-      tau *
-        ((1 - j + a) * bearing(rings[a], x) + (j - a) * bearing(rings[b], x)),
-    ];
+    return [x, y, tau * bearing(rings[Math.round(j)], x)];
   }
   const ticks = Array.from({ length: 181 }, (_, i) => (i / 180 - 0.5) * tau);
   canvas.innerHTML =
@@ -75,7 +69,9 @@ function drawCircle(points, lines, rows, pitch, gap) {
     '<div class="orbit-caption">' +
     (neutral
       ? "Anneaux par distance pour les liens masqués"
-      : "Du centre vers le bord · des ancêtres aux descendants") +
+      : pending
+        ? "Pointillés ocre · parenté à préciser"
+        : "Du centre vers le bord · des ancêtres aux descendants") +
     "</div>" +
     '<button class="circle-toggle">Déplier</button><div class="zoom"><button aria-label="Dézoomer">' +
     icon("minus") +
@@ -92,24 +88,51 @@ function drawCircle(points, lines, rows, pitch, gap) {
   const paths = [...surface.querySelectorAll(".wires path[stroke]")].map(
     (el) => {
       const tokens = el.getAttribute("d").match(/[MLHV]|-?[\d.]+/g);
+
+      // A horizontal segment follows a ring. Vertical segments stay on a
+      // single radius. A split between rings gets its own arc at the elbow.
       const coords = [];
       let x = 0,
-        y = 0;
+        y = 0,
+        last;
+      function arc(to) {
+        const [u, v, a] = last;
+        const count = Math.max(
+          1,
+          Math.ceil(Math.abs(to[2] - a) * 55),
+          Math.ceil(Math.abs(to[0] - u) / 10),
+        );
+        for (let i = 1; i <= count; i++)
+          coords.push([
+            "L",
+            [u + ((to[0] - u) * i) / count, v, a + ((to[2] - a) * i) / count],
+          ]);
+        last = to;
+      }
       for (let i = 0; i < tokens.length;) {
         const cmd = tokens[i++],
           u = x,
           v = y;
         if (cmd !== "V") x = Number(tokens[i++]);
         if (cmd !== "H") y = Number(tokens[i++]);
-        const count =
-          cmd === "M"
-            ? 1
-            : Math.max(3, Math.ceil(Math.hypot(x - u, y - v) / 20));
-        for (let k = 1; k <= count; k++)
-          coords.push([
-            cmd === "M" ? "M" : "L",
-            coordinate(u + ((x - u) * k) / count, v + ((y - v) * k) / count),
-          ]);
+        const end = coordinate(x, y);
+        if (cmd === "M") {
+          if (last && last[1] === y) arc(end);
+          else {
+            coords.push(["M", end]);
+            last = end;
+          }
+        } else if (cmd === "H") arc(end);
+        else if (cmd === "V") {
+          const childEnd = Math.abs(y - rings[0].y) % pitch === 0;
+          const angle = childEnd ? end[2] : last[2];
+          if (angle !== last[2]) arc([u, v, angle]);
+          last = [x, y, angle];
+          coords.push(["L", last]);
+        } else {
+          coords.push(["L", end]);
+          last = end;
+        }
       }
       return { el, coords };
     },

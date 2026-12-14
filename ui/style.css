@@ -1,3 +1,152 @@
+.person-head,
+.portrait-row,
+.saveBar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.person-head h1 {
+  font-size: 25px;
+  margin: 0;
+}
+.person-head .avatar {
+  margin: 0 !important;
+}
+.avatar img,
+#portrait img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+#editProfile,
+.photo-pick {
+  background: #e5eee7;
+  color: #165849;
+  font-size: 13px;
+  border-radius: 8px;
+  padding: 7px 12px;
+  cursor: pointer;
+}
+aside#detail {
+  padding-top: 16px;
+}
+aside#detail .profile {
+  padding: 14px 0 18px;
+}
+aside#detail .group {
+  padding: 14px 0;
+}
+aside#detail .group h3 {
+  margin-bottom: 6px;
+}
+aside#detail .row {
+  padding-block: 5px;
+}
+aside#detail .row .info small:empty {
+  display: none;
+}
+.extra,
+#edit details {
+  border-top: 1px solid var(--stroke);
+  padding: 12px 0;
+}
+.extra summary,
+#edit summary {
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 14px;
+}
+.extra p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  margin-top: 8px;
+}
+.extra b {
+  display: block;
+  color: var(--soft);
+  font-size: 12px;
+}
+#portrait {
+  display: grid;
+  place-items: center;
+  background: var(--pale);
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  flex: none;
+}
+.portrait-row {
+  margin: 16px 0;
+}
+.photo-pick input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.photo-pick:focus-within {
+  outline: 2px solid var(--pine);
+}
+#edit [hidden] {
+  display: none;
+}
+dialog:has(#edit) {
+  width: 610px;
+}
+.fieldgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.fieldgrid .long {
+  grid-column: 1/-1;
+}
+#edit input:not([type="file"]),
+#edit select,
+#edit textarea {
+  display: block;
+  width: 100%;
+  margin: 4px 0 0;
+  padding: 8px;
+  border: 1px solid #c8d6cc;
+  border-radius: 7px;
+  font:
+    400 14px "Segoe UI",
+    sans-serif;
+}
+#edit fieldset {
+  margin: 12px 0;
+  border: 1px solid var(--stroke);
+  border-radius: 10px;
+  min-width: 0;
+}
+#edit fieldset button {
+  font-size: 12px;
+  color: #974d24;
+}
+.saveBar {
+  justify-content: space-between;
+  position: sticky;
+  bottom: -23px;
+  background: var(--paper);
+  padding: 14px 0;
+  border-top: 1px solid var(--stroke);
+}
+.saveBar span {
+  color: #953d29;
+  font-size: 13px;
+}
+@media (max-width: 500px) {
+  .saveBar {
+    bottom: -16px;
+  }
+  .fieldgrid {
+    grid-template-columns: 1fr;
+  }
+}
 dialog:has(.families) {
   width: 740px;
 }
@@ -726,6 +875,24 @@ label {
   bottom: 0;
   background: #e4efee;
   border-top: 1px solid var(--stroke);
+}
+.pin[hidden] {
+  display: none;
+}
+.cluster {
+  position: absolute;
+  background: var(--pine);
+  color: white;
+  border-radius: 50%;
+  border: 2px solid white;
+  box-shadow: 0 0 0 5px #1658493d;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  z-index: 3;
+}
+.cluster:hover {
+  background: #974d24;
 }
 .pin {
   position: absolute;

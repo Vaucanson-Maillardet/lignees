@@ -164,7 +164,9 @@ export function validate(data) {
     );
     proves(f.source, f.kind);
     requireThat(
-      f.date !== undefined || f.place !== undefined,
+      f.date !== undefined ||
+        f.place !== undefined ||
+        (f.kind === "death" && f.confirmed === true),
       "Événement vide",
     );
     if (f.place !== undefined) requireThat(places.has(f.place), "Lieu inconnu");

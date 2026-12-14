@@ -4,6 +4,48 @@ import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import { render } from "../scripts/build.mjs";
 import { compile } from "../scripts/compile.mjs";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+
+test("private editor stores a portrait and life details locally, visitor remains separate", async ({
+  page,
+}) => {
+  const dir = await mkdtemp(resolve(tmpdir(), "lignees-ui-"));
+  try {
+    const sample = JSON.parse(readFileSync("examples/demo.json", "utf8"));
+    const file = resolve(dir, "personal.html");
+    await writeFile(file, await render(sample, "owner", await compile()));
+    await page.goto(pathToFileURL(file).href);
+    const image = await page.screenshot({
+      clip: { x: 0, y: 0, width: 56, height: 56 },
+    });
+    await page.getByRole("button", { name: "Modifier" }).click();
+    await page.locator("#photo").setInputFiles({
+      name: "portrait.png",
+      mimeType: "image/png",
+      buffer: image,
+    });
+    await expect(page.locator("#portrait img")).toBeVisible();
+    await page.getByLabel("Nom complet").fill("Iris Exemple");
+    await page.locator("summary").filter({ hasText: "Parcours" }).click();
+    await page.locator('[name="occupation"]').fill("Relieuse");
+    await page.getByRole("button", { name: "Enregistrer" }).click();
+    await expect(page.locator("h1")).toHaveText("Iris Exemple");
+    await page.reload();
+    await expect(page.locator(".profile .avatar img")).toBeVisible();
+    await expect(page.locator("aside")).toContainText("Relieuse");
+    await page.getByRole("button", { name: "Modifier" }).click();
+    await page.locator("#clearPhoto").click();
+    await page.getByRole("button", { name: "Enregistrer" }).click();
+    await page.reload();
+    await expect(page.locator(".profile .avatar img")).toHaveCount(0);
+    await page.goto(pathToFileURL(resolve("dist/index.html")).href);
+    await expect(page.locator("#editProfile")).toHaveCount(0);
+    await expect(page.locator("h1")).toHaveText("Iris Delmas");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 test("circle unrolls, keeps focus and folds back without losing people", async ({
   page,
 }) => {

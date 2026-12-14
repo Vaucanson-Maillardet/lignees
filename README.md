@@ -37,6 +37,10 @@ Pour utiliser Chrome déjà installé avec PowerShell, exécuter `$env:BROWSER_C
 
 ## Fichiers personnels
 
+Dans le lecteur propriétaire, choisir **Modifier** pour compléter une fiche, ajouter des événements ou choisir une photo JPEG, PNG ou WebP. Les portraits sont recadrés en carré de 320 pixels. Les ajouts sont conservés en clair dans le stockage local du navigateur pour ce chemin de fichier. Ils ne modifient pas le JSON source ni la vue visiteur. Ils peuvent disparaître si les données du navigateur sont effacées ou si le fichier est déplacé. Une liste d’événements modifiée localement remplace celle de la personne dans ce navigateur. Les coordonnées sont facultatives, mais seules les localités géolocalisées figurent sur la carte.
+
+Les repères rapprochés sont regroupés sur la carte. Ouvrir un groupe pour choisir une localité. Quand seul un cousinage est déclaré, un raccord ocre relie les branches ancestrales visibles. Il ne désigne aucun ancêtre commun en particulier.
+
 Créer un répertoire **en dehors du dépôt** pour le JSON personnel et les deux éditions HTML. Le format est illustré par [la démo](examples/demo.json) et expliqué dans [l’architecture](docs/architecture.md). Pour une personne réelle, commencer par `"visibility": "private"`.
 
 ```sh

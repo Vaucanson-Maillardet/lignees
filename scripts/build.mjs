@@ -57,6 +57,9 @@ export async function render(data, mode, wasm) {
       wasm.toString("base64") +
       '"), c=>c.charCodeAt(0));',
     await read("ui/circle.js"),
+    mode === "owner"
+      ? await read("ui/profile.js")
+      : "function restoreProfiles(){} function profileExtras(){return '';}",
     reader,
   ].join("\n");
   return template
