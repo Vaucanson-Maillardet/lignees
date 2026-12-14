@@ -2,6 +2,8 @@
 
 Le modèle est un graphe. Une personne peut avoir plusieurs parents ou unions et apparaître dans plusieurs branches sans dupliquer sa fiche. L’arbre représente un voisinage autour de la sélection.
 
+Les fratries se lisent de gauche à droite, de la personne la plus âgée à la plus jeune. La sélection ne change pas leur ordre relatif. Les enfants d’une personne suivent le même tri. Les dates partielles sont classées par année puis par mois et jour connus, à la fin de la période en cas de précision manquante. À date identique, la position reste stable dans le fichier, sans déduire d’ordre de naissance entre jumeaux. Les personnes sans date viennent en dernier. Les fiches masquées sont placées sans consulter leur date de naissance.
+
 ```mermaid
 flowchart LR
   A[Instantané JSON] --> V[Validation du graphe]

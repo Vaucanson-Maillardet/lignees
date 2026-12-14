@@ -1,3 +1,21 @@
+// Only projected facts may participate in layout. Hidden birthdays are absent.
+// Sort dated records before undated ones. Equal dates keep the local card order.
+export function birthOrder(people, facts) {
+  const keys = new Map(people.map(({ id }, i) => [id, { key: "", i }]));
+  for (const { person, kind, date } of facts) {
+    if (kind !== "birth" || !date) continue;
+    const record = keys.get(person);
+    if (!record.key) record.key = date;
+  }
+  const rank = (date) =>
+    date ? date + "-99-99".slice(0, 10 - date.length) : "9999-99-99";
+  return (a, b) => {
+    const x = keys.get(a),
+      y = keys.get(b);
+    return rank(x.key).localeCompare(rank(y.key)) || x.i - y.i;
+  };
+}
+
 // This file is also embedded in the offline reader. No network or filesystem.
 export function makeGraph(bytes, people, links) {
   const { memory, search } = new WebAssembly.Instance(

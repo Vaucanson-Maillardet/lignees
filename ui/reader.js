@@ -82,6 +82,13 @@ function date(value) {
     .join(" ");
 }
 const birth = (id) => events(id).find((f) => f.kind === "birth")?.date;
+const byAge = birthOrder(people, facts);
+function groupLink(edge) {
+  if (parentLink(edge)) return edge.to === focus ? 0 : 3;
+  if (edge.kind === "spouse") return 1;
+  if (["sibling", "twin"].includes(edge.kind)) return 2;
+  return 4;
+}
 function lifespan(id) {
   const b = birth(id)?.slice(0, 4),
     d = events(id)
@@ -165,6 +172,11 @@ function renderDetail() {
     family(focus).length +
     "</h3>" +
     family(focus)
+      .sort(
+        (a, b) =>
+          groupLink(a) - groupLink(b) ||
+          byAge(other(a, focus), other(b, focus)),
+      )
       .map((l) => row(other(l, focus), relation(l, focus)))
       .join("") +
     "</div>" +
@@ -380,18 +392,21 @@ function tree() {
       !up.includes(id) &&
       !down.includes(id),
   );
-  const split = Math.ceil(side.length / 2);
-  const mid = [
-    ...side.slice(0, split),
-    focus,
-    ...partners,
-    ...side.slice(split),
-  ];
+  const siblings = new Set([
+    ...up.flatMap(children),
+    ...edges
+      .filter((l) => ["sibling", "twin"].includes(l.kind))
+      .map((l) => other(l, focus)),
+  ]);
+  const mid = [focus, ...side.filter((id) => siblings.has(id))].sort(byAge);
+  const anchor = mid.indexOf(focus);
+  mid.splice(anchor === 0 ? 0 : anchor + 1, 0, ...partners);
+  mid.push(...side.filter((id) => !siblings.has(id)));
   const rows = [
     unique(up.flatMap(parents)),
     unique(up),
     mid,
-    unique(down),
+    unique(down).sort(byAge),
   ].filter((r) => r.length);
   if (
     !up.length &&
@@ -399,7 +414,14 @@ function tree() {
     mid.length > 2 &&
     edges.every((e) => e.kind === "link")
   ) {
-    rows.splice(0, 1, [focus], side);
+    const split = side.length > 3 ? Math.ceil(side.length / 2) : 0;
+    rows.splice(
+      0,
+      1,
+      ...[side.slice(0, split), [focus], side.slice(split)].filter(
+        (r) => r.length,
+      ),
+    );
   }
   const points = new Map(),
     gap = 190,

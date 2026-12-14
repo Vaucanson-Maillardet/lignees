@@ -2,6 +2,31 @@ import { test, expect } from "@playwright/test";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 
+test("sibling cards stay left-to-right from oldest to youngest after refocusing", async ({
+  page,
+}) => {
+  for (const person of [
+    "Iris Delmas",
+    "Alix Delmas",
+    "Lou Delmas",
+    "Léon Delmas",
+    "Aude Delmas",
+  ]) {
+    await page.getByLabel("Chercher une personne").click();
+    await page.getByLabel("Nom à chercher").fill(person);
+    await page.locator("dialog .results button").first().click();
+    await expect(page.locator("h1")).toHaveText(person);
+    const cards = await Promise.all(
+      ["Lou Delmas", "Iris Delmas", "Alix Delmas"].map((name) =>
+        page.locator(".node").filter({ hasText: name }).boundingBox(),
+      ),
+    );
+    expect(cards[0].x).toBeLessThan(cards[1].x);
+    expect(cards[1].x).toBeLessThan(cards[2].x);
+    expect(cards[0].y).toEqual(cards[2].y);
+  }
+});
+
 test.beforeEach(async ({ page }) => {
   const errors = [];
   page.on("pageerror", (err) => errors.push(err.message));
