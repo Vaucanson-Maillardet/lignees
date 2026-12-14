@@ -91,7 +91,17 @@ function date(value) {
     .join(" ");
 }
 const birth = (id) => events(id).find((f) => f.kind === "birth")?.date;
-const byAge = birthOrder(people, facts);
+// Keep twins together for layout only. Never copy a date into the other profile.
+const layoutDates = [];
+for (const l of links)
+  if (l.kind === "twin") {
+    for (const id of [l.from, l.to]) {
+      const date = birth(other(l, id));
+      if (date && !birth(id))
+        layoutDates.push({ person: id, kind: "birth", date });
+    }
+  }
+const byAge = birthOrder(people, [...facts, ...layoutDates]);
 function groupLink(edge) {
   if (parentLink(edge)) return edge.to === focus ? 0 : 3;
   if (["spouse", "divorce"].includes(edge.kind)) return 1;
@@ -452,8 +462,26 @@ function completeRows(children) {
         row = [],
         placed = new Set();
       for (const group of groups.values()) {
-        for (const id of group.sort(byAge)) {
+        group.sort(byAge);
+        for (const id of group) {
           if (placed.has(id)) continue;
+          if (id === group[0] && group.length > 1) {
+            for (const link of family(id).filter((e) => e.kind === "spouse")) {
+              const mate = other(link, id),
+                branch = groups.get(root[mate]);
+              if (
+                !branch ||
+                branch === group ||
+                branch.length < 2 ||
+                branch.some((v) => placed.has(v))
+              )
+                continue;
+              branch.sort(byAge);
+              if (branch.at(-1) !== mate && birth(mate)) continue;
+              row.push(...branch.filter((v) => v !== mate), mate);
+              branch.forEach((v) => placed.add(v));
+            }
+          }
           const spouses = family(id)
             .filter((e) => ["spouse", "divorce"].includes(e.kind))
             .map((e) => other(e, id))
