@@ -1,6 +1,8 @@
 # Architecture locale
 
-Le modèle est un graphe. Une personne peut avoir plusieurs parents ou unions et apparaître dans plusieurs branches sans dupliquer sa fiche. L’arbre représente un voisinage autour de la sélection.
+Le modèle est un graphe. La vue initiale affiche tout le fichier. « Voir les proches » conserve toutes les générations de descendants. Les enfants ayant les mêmes parents visibles partagent une seule branche qui part du milieu du trait entre les deux parents. Cette jonction ne présume aucun mariage. Les liens privés restent neutres.
+
+Pour compléter un prénom seul, renseigner `role` sur les liens de filiation, avec `father` ou `mother`. Le lecteur privilégie le patronyme du père puis celui de la mère, parmi les données visibles. Il signale les déductions sans réécrire les identités. Utiliser `givenOnly: true` pour un prénom composé sans patronyme et `familyName` pour préciser un nom de famille composé.
 
 Les fratries se lisent de gauche à droite, de la personne la plus âgée à la plus jeune. La sélection ne change pas leur ordre relatif. Les enfants d’une personne suivent le même tri. Les dates partielles sont classées par année puis par mois et jour connus, à la fin de la période en cas de précision manquante. À date identique, la position reste stable dans le fichier, sans déduire d’ordre de naissance entre jumeaux. Les personnes sans date viennent en dernier. Les fiches masquées sont placées sans consulter leur date de naissance.
 
@@ -19,6 +21,8 @@ flowchart LR
 ```
 
 ## Format de données v1
+
+Une bague signale un mariage déclaré (`spouse`), une bague brisée un divorce (`divorce`). Une seule de ces situations peut être renseignée par paire. La jonction des parents est centrée au-dessus de leurs enfants, indépendamment du statut matrimonial. Pour un prénom composé, les espaces entre prénoms deviennent des traits d’union quand le patronyme est délimité par `familyName` ou quand `givenOnly` est vrai.
 
 Le fichier contient `version: 1` et cinq listes. Les identifiants sont locaux et stables dans le fichier source. N’utiliser que des lettres ASCII, chiffres, tirets et caractères de soulignement. Longueur maximale de 80 caractères.
 

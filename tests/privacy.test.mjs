@@ -9,6 +9,39 @@ import { makeGraph } from "../engine/graph.mjs";
 
 const demo = () => JSON.parse(readFileSync("examples/demo.json", "utf8"));
 const wasm = await compile();
+test("compound first names and divorce are displayed only with visible endpoints", () => {
+  const data = demo();
+  Object.assign(data.people[0], {
+    name: "Anne Louise Delmas",
+    familyName: "Delmas",
+  });
+  const pair = data.links.find((l) => l.kind === "spouse" && l.from === "iris");
+  pair.kind = "divorce";
+  data.sources[0].supports.push("divorce");
+  const view = project(data, "owner");
+  assert.equal(view.people[0].name, "Anne-Louise Delmas");
+  assert.ok(view.links.some((l) => l.kind === "divorce"));
+  data.people[0].visibility = "private";
+  assert.ok(!project(data, "visitor").links.some((l) => l.kind === "divorce"));
+});
+test("surname preference and masking leave the source untouched", () => {
+  const data = demo();
+  data.people[0].name = "Iris";
+  const mother = data.people.find((p) => p.id === "aude");
+  mother.name = "Aude Sorel";
+  for (const l of data.links.filter((l) => l.to === "iris"))
+    l.role = l.from === "leon" ? "father" : "mother";
+  const first = (mode) =>
+    project(data, mode).people.find((p) => p.name?.startsWith("Iris"));
+  assert.equal(first("owner").name, "Iris Delmas");
+  data.people.find((p) => p.id === "leon").visibility = "private";
+  assert.equal(first("visitor").name, "Iris Sorel");
+  mother.visibility = "private";
+  assert.equal(first("visitor").name, "Iris");
+  assert.equal(data.people[0].name, "Iris");
+  data.people[0].name = "Iris Avril";
+  assert.equal(first("owner").name, "Iris Avril");
+});
 test("a masked person is still a traversable card, never a named relationship", () => {
   const data = demo();
   data.people[0].visibility = "private";

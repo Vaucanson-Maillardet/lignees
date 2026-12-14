@@ -43,7 +43,9 @@ const plain = (s) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 const nameOf = (id) =>
   people[id].masked ? "Profil privé " + (id + 1) : people[id].name;
 const label = (id) => esc(nameOf(id));
-const events = (id) => facts.filter((f) => f.person === id);
+const eventsById = people.map(() => []);
+for (const fact of facts) eventsById[fact.person].push(fact);
+const events = (id) => eventsById[id];
 const kindText = {
   birth: "Naissance",
   death: "Décès",
@@ -51,7 +53,13 @@ const kindText = {
   current: "Résidence actuelle",
 };
 const other = (l, id) => (l.from === id ? l.to : l.from);
-const family = (id) => links.filter((l) => l.from === id || l.to === id);
+const neighbors = people.map(() => []);
+for (const edge of links) {
+  neighbors[edge.from].push(edge);
+  neighbors[edge.to].push(edge);
+}
+const family = (id) => neighbors[id];
+let wide = true;
 const parentLink = (l) => ["parent", "adoptive"].includes(l.kind);
 function relation(l, id) {
   if (!l) return "Lien";
@@ -60,6 +68,7 @@ function relation(l, id) {
       (l.kind === "adoptive" ? " · adoption" : "")
     : {
         spouse: "Mariage",
+        divorce: "Divorce",
         twin: "Gémellité",
         sibling: "Fratrie",
         cousin: "Cousinage déclaré",
@@ -85,7 +94,7 @@ const birth = (id) => events(id).find((f) => f.kind === "birth")?.date;
 const byAge = birthOrder(people, facts);
 function groupLink(edge) {
   if (parentLink(edge)) return edge.to === focus ? 0 : 3;
-  if (edge.kind === "spouse") return 1;
+  if (["spouse", "divorce"].includes(edge.kind)) return 1;
   if (["sibling", "twin"].includes(edge.kind)) return 2;
   return 4;
 }
@@ -149,6 +158,11 @@ function renderDetail() {
     label(focus) +
     "</h1>" +
     (p.birthName ? "<p>Nom de naissance · " + esc(p.birthName) + "</p>" : "") +
+    (p.inherited
+      ? "<p>Nom déduit " +
+        (p.inherited === "father" ? "du père" : "de la mère") +
+        " · à confirmer</p>"
+      : "") +
     (p.masked ? "<p>Seules les connexions sont visibles.</p>" : "") +
     (p.note ? "<p>" + esc(p.note) + "</p>" : "") +
     "</div>" +
@@ -172,6 +186,7 @@ function renderDetail() {
     family(focus).length +
     "</h3>" +
     family(focus)
+      .slice()
       .sort(
         (a, b) =>
           groupLink(a) - groupLink(b) ||
@@ -295,6 +310,12 @@ document.addEventListener("click", (e) => {
   if (!target) return;
   if (dialog.open) dialog.close();
   focus = Number(target.dataset.id);
+  if (tab === "tree" && wide && target.classList.contains("node")) {
+    $(".node.active")?.classList.remove("active");
+    target.classList.add("active");
+    renderDetail();
+    return;
+  }
   if (tab === "map" && !events(focus).some((f) => f.place)) all = false;
   render();
   if (window.innerWidth <= 800) window.scrollTo(0, 0);
@@ -327,11 +348,17 @@ function installPan(surface, plot, startScale, resize) {
       "translate(" + x + "px," + y + "px) scale(" + z + ")";
     zoom.querySelector("span").textContent = Math.round(100 * z) + " %";
     if (resize) resize(z);
+    plot.classList.toggle("overview", !resize && z < 0.72);
   }
-  function change(factor) {
-    const next = Math.max(0.2, Math.min(resize ? 120 : 2.5, z * factor));
-    x *= next / z;
-    y *= next / z;
+  function change(factor, event) {
+    const next = Math.max(
+      Math.min(startScale, 0.15),
+      Math.min(resize ? 120 : 2.5, z * factor),
+    );
+    const bounds = plot.getBoundingClientRect();
+    const ratio = next / z;
+    x = event ? x + (event.clientX - bounds.left) * (1 - ratio) : x * ratio;
+    y = event ? y + (event.clientY - bounds.top) * (1 - ratio) : y * ratio;
     z = next;
     paint();
   }
@@ -345,7 +372,7 @@ function installPan(surface, plot, startScale, resize) {
   };
   surface.onwheel = (e) => {
     e.preventDefault();
-    change(e.deltaY < 0 ? 1.12 : 0.9);
+    change(e.deltaY < 0 ? 1.12 : 0.9, e);
   };
   surface.onpointerdown = (e) => {
     if (e.target.closest("button")) return;
@@ -366,6 +393,85 @@ function installPan(surface, plot, startScale, resize) {
   };
   paint();
 }
+// Keep the same layout when a different person is selected. Neutral connections
+// in the visitor edition describe graph distance, never inferred parenthood.
+function completeRows(children) {
+  const depth = new Map(),
+    buckets = new Map();
+  for (const start of [data.start, ...people.map((p) => p.id)]) {
+    if (depth.has(start)) continue;
+    depth.set(start, 0);
+    const queue = [start];
+    for (const id of queue) {
+      for (const edge of family(id)) {
+        const next = other(edge, id);
+        if (depth.has(next)) continue;
+        const delta = parentLink(edge)
+          ? edge.from === id
+            ? 1
+            : -1
+          : edge.kind === "link"
+            ? 1
+            : 0;
+        depth.set(next, depth.get(id) + delta);
+        queue.push(next);
+      }
+    }
+  }
+  const root = people.map((p) => p.id);
+  function group(i) {
+    while (root[i] !== i) {
+      root[i] = root[root[i]];
+      i = root[i];
+    }
+    return i;
+  }
+  function join(a, b) {
+    const x = group(a),
+      y = group(b);
+    root[Math.max(x, y)] = Math.min(x, y);
+  }
+  for (const { id } of people) {
+    const kids = children(id);
+    for (const kid of kids) join(kids[0], kid);
+  }
+  for (const edge of links)
+    if (["sibling", "twin"].includes(edge.kind)) join(edge.from, edge.to);
+  for (const { id } of people) {
+    const level = depth.get(id);
+    if (!buckets.has(level)) buckets.set(level, new Map());
+    const groups = buckets.get(level),
+      key = group(id);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(id);
+  }
+  return [...buckets.keys()]
+    .sort((a, b) => a - b)
+    .map((level) => {
+      const groups = buckets.get(level),
+        row = [],
+        placed = new Set();
+      for (const group of groups.values()) {
+        for (const id of group.sort(byAge)) {
+          if (placed.has(id)) continue;
+          const spouses = family(id)
+            .filter((e) => ["spouse", "divorce"].includes(e.kind))
+            .map((e) => other(e, id))
+            .filter(
+              (v) =>
+                depth.get(v) === level &&
+                !placed.has(v) &&
+                groups.get(root[v])?.length === 1,
+            );
+          if (row.length === 0) row.push(...spouses, id);
+          else row.push(id, ...spouses);
+          for (const v of spouses) placed.add(v);
+          placed.add(id);
+        }
+      }
+      return row;
+    });
+}
 function tree() {
   const edges = family(focus);
   const parents = (id) =>
@@ -379,10 +485,10 @@ function tree() {
   const up = parents(focus),
     down = children(focus);
   const partners = edges
-    .filter((l) => l.kind === "spouse")
+    .filter((l) => ["spouse", "divorce"].includes(l.kind))
     .map((l) => other(l, focus));
   const peers = edges
-    .filter((l) => !parentLink(l) && l.kind !== "spouse")
+    .filter((l) => !parentLink(l) && !["spouse", "divorce"].includes(l.kind))
     .map((l) => other(l, focus));
   const unique = (list) => [...new Set(list)];
   const side = unique([...up.flatMap(children), ...peers]).filter(
@@ -408,6 +514,22 @@ function tree() {
     mid,
     unique(down).sort(byAge),
   ].filter((r) => r.length);
+  if (!wide) {
+    const seen = new Set(rows.flat());
+    let generation = unique(down).sort(byAge);
+    while (generation.length) {
+      const next = [];
+      for (const id of generation)
+        for (const child of children(id).sort(byAge)) {
+          if (!seen.has(child)) {
+            next.push(child);
+            seen.add(child);
+          }
+        }
+      if (next.length) rows.push(next);
+      generation = next;
+    }
+  }
   if (
     !up.length &&
     !down.length &&
@@ -423,9 +545,10 @@ function tree() {
       ),
     );
   }
+  if (wide) rows.splice(0, rows.length, ...completeRows(children));
   const points = new Map(),
-    gap = 190,
-    pitch = 162;
+    gap = 212,
+    pitch = wide ? 250 : 162;
   rows.forEach((row, i) =>
     row.forEach((id, j) =>
       points.set(id, [
@@ -434,6 +557,82 @@ function tree() {
       ]),
     ),
   );
+
+  // Move couples as units. Align the midpoint of their gap with the span of their children.
+  const longest = Math.max(...rows.map((r) => r.length));
+  const center = rows.findIndex((r) => r.length === longest);
+  // Reserve space above short sibling groups for both parents.
+  const spans = new Map();
+  rows[center].forEach((id, i) => {
+    const pair = unique(parents(id).filter((v) => points.has(v))).sort(
+      (a, b) => a - b,
+    );
+    if (!pair.length) return;
+    const key = pair.join(",");
+    if (!spans.has(key))
+      spans.set(key, { start: i, end: i, count: pair.length });
+    spans.get(key).end = i;
+  });
+  let endOfParents = -Infinity,
+    extra = 0;
+  const shifts = new Map();
+  for (const { start, end, count } of spans.values()) {
+    const left = (start + end - count + 1) / 2 + extra;
+    const shift = Math.max(0, endOfParents + 1 - left);
+    shifts.set(start, shift);
+    extra += shift;
+    endOfParents = left + shift + count - 1;
+  }
+  let padding = 0;
+  rows[center].forEach((id, i) => {
+    padding += shifts.get(i) || 0;
+    points.get(id)[0] += padding * gap;
+  });
+  const position = (id) => points.get(id)[0];
+  const middle = (ids) => {
+    const xs = ids.map(position);
+    return (Math.min(...xs) + Math.max(...xs)) / 2;
+  };
+  function align(row, relatives, ascending) {
+    const groups = new Map();
+    for (const id of row) {
+      const rel = unique(relatives(id).filter((v) => points.has(v))).sort(
+        (a, b) => a - b,
+      );
+      const key = rel.length ? rel.join(",") : "single-" + id;
+      if (!groups.has(key))
+        groups.set(key, {
+          members: [],
+          target: rel.length ? middle(rel) : position(id),
+        });
+      groups.get(key).members.push(id);
+    }
+    const units = [...groups.values()];
+    if (
+      ascending &&
+      row.every(
+        (id) => !family(id).some((e) => ["twin", "sibling"].includes(e.kind)),
+      )
+    )
+      units.sort((a, b) => a.target - b.target);
+    let right = -Infinity;
+    for (const { members, target } of units) {
+      const start = Math.max(
+        right + gap,
+        target - ((members.length - 1) * gap) / 2,
+      );
+      members.forEach((v, i) => {
+        points.get(v)[0] = start + i * gap;
+      });
+      right = position(members.at(-1));
+    }
+  }
+  for (let i = center - 1; i >= 0; i--) align(rows[i], children, true);
+  for (let i = center + 1; i < rows.length; i++) align(rows[i], parents, false);
+  const xsAll = [...points.values()].map((p) => p[0]);
+  const left = Math.min(...xsAll),
+    right = Math.max(...xsAll);
+  for (const p of points.values()) p[0] -= (left + right) / 2;
   const lines = [];
   const path = (d, dashed = false, color = "#709585") =>
     lines.push(
@@ -445,13 +644,76 @@ function tree() {
         d +
         '"/>',
     );
+  // One junction per visible parent set. The joining line denotes co-parenthood.
+  const branches = new Map(),
+    rendered = new Set(),
+    couples = new Set();
+  for (const [child, [x, y]] of points) {
+    const incoming = family(child).filter(
+      (l) => parentLink(l) && l.to === child && points.has(l.from),
+    );
+    if (!incoming.length) continue;
+    const ids = unique(incoming.map((l) => l.from)).sort((a, b) => a - b);
+    if (ids.length > 2 || ids.some((i) => points.get(i)[1] !== y - pitch))
+      continue;
+    const key = ids.join(",");
+    if (!branches.has(key)) branches.set(key, { ids, kids: [], y });
+    branches.get(key).kids.push({
+      x,
+      dashed: incoming.some((l) => l.inferred || l.kind === "adoptive"),
+    });
+    incoming.forEach((l) => rendered.add(l));
+  }
+  for (const [key, { ids, kids, y }] of branches) {
+    const [a, py] = points.get(ids[0]),
+      b = points.get(ids.at(-1))[0],
+      center = (a + b) / 2;
+    const bar = y - pitch * 0.46;
+    lines.push(
+      '<g data-parents="' +
+        ids.length +
+        '" data-children="' +
+        kids.length +
+        '">',
+    );
+    if (ids.length === 2) {
+      path("M" + a + " " + py + " H" + b);
+      couples.add(key);
+    }
+    const xs = kids.map((k) => k.x);
+    path(
+      "M" +
+        center +
+        " " +
+        py +
+        " V" +
+        bar +
+        " M" +
+        Math.min(center, ...xs) +
+        " " +
+        bar +
+        " H" +
+        Math.max(center, ...xs),
+    );
+    for (const kid of kids)
+      path("M" + kid.x + " " + bar + " V" + y, kid.dashed);
+    lines.push("</g>");
+  }
   let lane = 0;
   for (const l of links) {
+    if (
+      rendered.has(l) ||
+      (["spouse", "divorce"].includes(l.kind) &&
+        couples.has([l.from, l.to].sort((a, b) => a - b).join(",")))
+    )
+      continue;
     if (!points.has(l.from) || !points.has(l.to)) continue;
     const [x, y] = points.get(l.from),
       [u, v] = points.get(l.to);
     if (y !== v) {
-      const halfway = (y + v) / 2;
+      const halfway =
+        (y + v) / 2 +
+        (parentLink(l) ? ((Math.abs(x) % 475) / 475 - 0.5) * 40 : 0);
       path(
         "M" + x + " " + y + " V" + halfway + " H" + u + " V" + v,
         l.inferred || l.kind === "adoptive",
@@ -462,7 +724,10 @@ function tree() {
         parents(l.from).some((p) => parents(l.to).includes(p) && points.has(p))
       )
         continue;
-      if (Math.abs(u - x) <= gap && ["spouse", "twin"].includes(l.kind)) {
+      if (
+        Math.abs(u - x) <= gap &&
+        ["spouse", "divorce", "twin"].includes(l.kind)
+      ) {
         path("M" + x + " " + y + " H" + u, false, "#b17f54");
       } else {
         const height = y + 57 + (lane++ % 4) * 6;
@@ -473,6 +738,38 @@ function tree() {
         );
       }
     }
+  }
+
+  for (const l of links) {
+    if (
+      !["spouse", "divorce"].includes(l.kind) ||
+      !points.has(l.from) ||
+      !points.has(l.to)
+    )
+      continue;
+    const [x, y] = points.get(l.from),
+      [u, v] = points.get(l.to);
+    const broken = l.kind === "divorce";
+    const title = broken ? "Divorce" : "Mariage";
+    const glyph = broken
+      ? '<path d="M-5 -9A10 10 0 0 0 -5 9 M5 -9A10 10 0 0 1 5 9 M2 -12L-2 0H2L-2 12"/>'
+      : '<circle r="9" cy="2"/><path d="M-5 -9L0 -14L5 -9L0 -6Z"/>';
+    const cy = Math.abs(x - u) > gap ? y + 57 : (y + v) / 2;
+    lines.push(
+      '<g transform="translate(' +
+        (x + u) / 2 +
+        " " +
+        cy +
+        ')" role="img" aria-label="' +
+        title +
+        '"><title>' +
+        title +
+        '</title><circle r="17" fill="#fffdf5"/><g fill="none" stroke="' +
+        (broken ? "#a44737" : "#a76d1a") +
+        '" stroke-width="2.8" stroke-linejoin="round">' +
+        glyph +
+        "</g></g>",
+    );
   }
   const cards = [...points]
     .map(
@@ -503,20 +800,36 @@ function tree() {
     cards +
     "</div></div>" +
     '<div class="legend"><span><i></i>Lien</span><span><i class="dashed"></i>Autre lien ou à confirmer</span></div>';
-  const width = Math.max(...rows.map((r) => r.length)) * gap;
+  canvas.insertAdjacentHTML(
+    "beforeend",
+    '<button id="breadth" style="position:absolute;top:8px;left:15px;background:var(--paper);border:1px solid var(--stroke)">' +
+      icon(wide ? "focus" : "tree", 16) +
+      (wide ? "Voir les proches" : "Tout l’arbre · " + people.length) +
+      "</button>",
+  );
+  $("#breadth").onclick = () => {
+    wide = !wide;
+    tree();
+  };
+  const width = right - left + gap;
   const z = Math.min(
     1.12,
     (canvas.clientWidth - 18) / width,
-    (canvas.clientHeight - 85) / ((rows.length - 1) * pitch + 106),
+    (canvas.clientHeight - 135) / ((rows.length - 1) * pitch + 106),
   );
   const min =
     canvas.clientWidth < 540
       ? Math.min(0.78, (canvas.clientWidth - 12) / (3 * gap))
       : 0.5;
   const plot = $(".plot");
-  if (z < min)
+  if (wide) plot.style.top = "49%";
+  if (!wide && z < min && !down.length)
     plot.style.left = "calc(50% - " + points.get(focus)[0] * min + "px)";
-  installPan($(".surface"), plot, Math.max(min, z));
+  installPan(
+    $(".surface"),
+    plot,
+    wide || down.length ? Math.max(0.01, z) : Math.max(min, z),
+  );
 }
 function scopeTitle() {
   const title = all ? "Toute la famille" : label(focus);

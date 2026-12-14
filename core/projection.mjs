@@ -21,9 +21,56 @@ export function project(data, mode) {
   );
   const places = new Map(data.places.map((p) => [p.id, p]));
   const sources = new Map(data.sources.map((s) => [s.id, s]));
+  // Resolve only within the visible graph. Never infer a role from a first name.
+  const records = new Map(data.people.map((p) => [p.id, p]));
+  const lineage = new Map();
+  for (const l of data.links)
+    if (l.role && visible.has(l.from) && visible.has(l.to)) {
+      if (!lineage.has(l.to)) lineage.set(l.to, []);
+      lineage.get(l.to).push(l);
+    }
+  const cache = new Map();
+  function surname(p) {
+    if (cache.has(p.id)) return cache.get(p.id);
+    const single = p.givenOnly ?? !p.name.trim().includes(" ");
+    const explicit =
+      p.familyName ||
+      (!single ? p.name.trim().split(/\s+/).at(-1) : p.birthName);
+    if (explicit) return { value: explicit };
+    for (const role of ["father", "mother"]) {
+      const candidates = new Set(
+        (lineage.get(p.id) || [])
+          .filter((l) => l.role === role)
+          .map((l) => surname(records.get(l.from)).value)
+          .filter(Boolean),
+      );
+      if (candidates.size > 1) break;
+      if (candidates.size === 1) {
+        const answer = { value: [...candidates][0], role };
+        cache.set(p.id, answer);
+        return answer;
+      }
+    }
+    cache.set(p.id, {});
+    return {};
+  }
   const people = ordered.map((p, id) => {
     if (!visible.has(p.id)) return { id, masked: true };
     const view = { id, name: p.name, birthName: p.birthName };
+    const given = p.givenOnly
+      ? p.name
+      : p.familyName && p.name.endsWith(" " + p.familyName)
+        ? p.name.slice(0, -p.familyName.length - 1)
+        : "";
+    if (given)
+      view.name =
+        given.trim().replace(/\s+/gu, "-") +
+        (p.givenOnly ? "" : " " + p.familyName);
+    const result = surname(p);
+    if (result.role) {
+      view.name += " " + result.value;
+      view.inherited = result.role;
+    }
     if (owner)
       Object.assign(view, {
         note: p.note,

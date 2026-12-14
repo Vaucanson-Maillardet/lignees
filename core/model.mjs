@@ -36,6 +36,7 @@ const relationKinds = [
   "parent",
   "adoptive",
   "spouse",
+  "divorce",
   "twin",
   "sibling",
   "cousin",
@@ -87,6 +88,10 @@ export function checkSource(s) {
 }
 export function checkIdentity(p) {
   requireThat(text(p.name) && fold(p.name), "Nom absent");
+  if (p.familyName !== undefined)
+    requireThat(text(p.familyName), "Patronyme invalide");
+  if (p.givenOnly !== undefined)
+    requireThat(typeof p.givenOnly === "boolean", "Prénom seul invalide");
   if (p.birthName !== undefined)
     requireThat(text(p.birthName), "Nom de naissance absent");
   if (p.aliases !== undefined)
@@ -194,8 +199,13 @@ export function validate(data) {
     );
     proves(l.source, kind);
     const directed = ["parent", "adoptive"].includes(kind);
+    if (l.role !== undefined)
+      requireThat(
+        directed && ["father", "mother"].includes(l.role),
+        "Rôle parental invalide",
+      );
     const pair = directed ? [from, to] : [from, to].sort();
-    const key = [kind, ...pair].join(":");
+    const key = [kind === "divorce" ? "spouse" : kind, ...pair].join(":");
     requireThat(!links.has(key), "Lien répété");
     links.add(key);
     if (directed) {

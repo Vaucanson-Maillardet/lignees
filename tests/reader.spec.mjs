@@ -2,6 +2,27 @@ import { test, expect } from "@playwright/test";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 
+test("full tree, one joint branch per couple, grandchildren in close view", async ({
+  page,
+}) => {
+  await expect(page.locator(".node")).toHaveCount(14);
+  const joint = page.locator('g[data-parents="2"][data-children="3"]');
+  await expect(joint).toHaveCount(1);
+  await expect(joint.locator("path")).toHaveCount(5);
+  await expect(page.locator('svg [aria-label="Mariage"]')).toHaveCount(4);
+  await page.locator(".node").filter({ hasText: "Léon Delmas" }).click();
+  await expect(page.locator(".node")).toHaveCount(14);
+  await page.getByRole("button", { name: "Voir les proches" }).click();
+  await expect(
+    page.locator(".node").filter({ hasText: "Edgar Perret" }),
+  ).toHaveCount(1);
+  await expect(
+    page.locator(".node").filter({ hasText: "Héloïse Perret" }),
+  ).toHaveCount(1);
+  await page.getByRole("button", { name: /Tout l’arbre/ }).click();
+  await expect(page.locator(".node")).toHaveCount(14);
+});
+
 test("sibling cards stay left-to-right from oldest to youngest after refocusing", async ({
   page,
 }) => {

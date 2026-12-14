@@ -1,3 +1,17 @@
+.overview .node .avatar,
+.overview .node small {
+  display: none;
+}
+.overview .node strong {
+  font-size: 23px;
+  line-height: 1.08;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-height: 3.24em;
+}
+.overview .node {
+  border-width: 2px;
+}
 :root {
   font:
     15px/1.48 "Segoe UI",
