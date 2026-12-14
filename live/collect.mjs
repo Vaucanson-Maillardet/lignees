@@ -1,0 +1,414 @@
+import { traversal, familyOrder } from "./traversal.mjs";
+import { randomUUID } from "node:crypto";
+import { cpus, freemem, totalmem, setPriority, constants } from "node:os";
+import { consistentDate } from "./date.mjs";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
+import { setTimeout as wait } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+const fields = {
+  P569: ["birth", "Naissance"],
+  P570: ["death", "Décès"],
+  P19: ["birthPlace", "Lieu de naissance"],
+  P20: ["deathPlace", "Lieu de décès"],
+  P551: ["residence", "Résidence"],
+  P119: ["burial", "Sépulture"],
+  P106: ["occupation", "Profession"],
+  P27: ["country", "Citoyenneté"],
+  P69: ["education", "Formation"],
+  P227: ["gnd", "GND"],
+  P735: ["given", "Prénom"],
+  P734: ["family", "Patronyme"],
+  P1477: ["birthName", "Nom de naissance"],
+  P18: ["commons", "Référence Commons"],
+  P21: ["gender", "Genre"],
+  P39: ["office", "Fonction"],
+  P937: ["workPlace", "Lieu de travail"],
+  P1412: ["language", "Langue"],
+  P742: ["alias", "Pseudonyme"],
+  P509: ["cause", "Cause du décès"],
+};
+const family = {
+  P22: ["parent", "father"],
+  P25: ["parent", "mother"],
+  P40: ["parent", null],
+  P26: ["spouse", null],
+  P3373: ["sibling", null],
+};
+const val = (c) => c?.datavalue?.value;
+const active = (c) => c.rank !== "deprecated";
+const claim = (c) => val(c.mainsnak);
+const name = (e) =>
+  e.labels?.fr?.value ||
+  e.labels?.en?.value ||
+  Object.values(e.labels || {})[0]?.value;
+const iso = (v) =>
+  v?.time
+    ?.split("T")[0]
+    .replace(/^\+/, "")
+    .split("T")[0]
+    .slice(0, v.precision >= 11 ? undefined : v.precision === 10 ? -3 : -6);
+const normalize = (s) =>
+  s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+const seeds =
+  "Q8023 Q7186 Q937 Q7259 Q1001 Q11575 Q762 Q1339 Q5593 Q9441 Q9458 Q76 Q38111 Q8016 Q254 Q5582 Q1043 Q5816 Q1047 Q692 Q868 Q859 Q3044 Q35332 Q43616 Q7231 Q12706 Q1394 Q1048 Q1035 Q1022 Q1282 Q11641 Q40662 Q360 Q91 Q288 Q303 Q103 Q1511 Q7207 Q9049 Q8682 Q7184 Q19660 Q7187 Q658 Q7243 Q5879 Q170581".split(
+    " ",
+  );
+export function init(file) {
+  const db = new DatabaseSync(file);
+  db.exec(
+    readFileSync(new URL("schema.sql", import.meta.url), "utf8") +
+      `
+CREATE TABLE IF NOT EXISTS uses(target text,person text,primary key(target,person));
+CREATE TABLE IF NOT EXISTS authority(code text primary key,id text);
+INSERT OR IGNORE INTO queue(id,priority) VALUES('Q9682',0);`,
+  );
+  return db;
+}
+function meta(db, k, v) {
+  db.prepare("insert or replace into meta values(?,?)").run(k, String(v));
+}
+function add(db, id, p, origin) {
+  if (!/^Q[1-9]\d*$/.test(id)) return;
+  if (
+    !db
+      .prepare("insert or ignore into queue(id,priority,origin) values(?,?,?)")
+      .run(id, p, origin).changes
+  ) {
+    db.prepare(
+      "update queue set priority=min(priority,?) where id=? and state='pending'",
+    ).run(p, id);
+    db.exec(
+      "insert into meta values('duplicates','1') on conflict(key) do update set value=value+1",
+    );
+  }
+}
+export function ingest(db, e) {
+  const id = e.id,
+    cs = e.claims || {},
+    source = "https://www.wikidata.org/w/index.php?oldid=" + e.lastrevid;
+  const run = (q, ...args) => db.prepare(q).run(...args);
+  run("update queue set state='done' where id=?", id);
+  const values = (p) => (cs[p] || []).filter(active).map(claim).filter(Boolean);
+  if (!values("P31").some((x) => x.id === "Q5")) return;
+  const refs = new Map();
+  for (const [p, arr] of Object.entries(cs))
+    for (const c of arr) {
+      for (const snaks of [
+        c.qualifiers,
+        ...(c.references || []).map((r) => r.snaks),
+      ]) {
+        for (const list of Object.values(snaks || {}))
+          for (const snak of list) {
+            const ref = val(snak)?.id;
+            if (ref && ref !== id && !refs.has(ref)) refs.set(ref, 9);
+          }
+      }
+      const q = claim(c)?.id;
+      if (q && q !== id)
+        refs.set(
+          q,
+          Math.min(
+            refs.get(q) ?? 9,
+            family[p]
+              ? 1
+              : /^P(451|1066|802|737|184|185|1038|3342|802|8000|451|1327|1775)$/.test(
+                    p,
+                  )
+                ? 2
+                : 9,
+          ),
+        );
+    }
+  for (const [q, p] of refs) add(db, q, p, id);
+  const dates = (p) => [...new Set(values(p).map(iso).filter(Boolean))];
+  const births = dates("P569"),
+    deaths = dates("P570");
+  const birth = consistentDate(births),
+    death = consistentDate(deaths);
+  if (
+    !name(e) ||
+    !e.lastrevid ||
+    !deaths.length ||
+    db.prepare("select 1 from people where id=?").get(id)
+  )
+    return;
+  const normalized = normalize(name(e)),
+    fingerprint = normalized + "|" + (birth || death || "");
+  const gnd = values("P227");
+  if (
+    db.prepare("select 1 from people where fingerprint=?").get(fingerprint) ||
+    gnd.some((x) => db.prepare("select 1 from authority where code=?").get(x))
+  ) {
+    run("insert or ignore into review values(?,'identity',?)", id, source);
+    return;
+  }
+  const facts = [];
+  for (const [p, arr] of Object.entries(cs)) {
+    if (!fields[p] && !family[p]) continue;
+    for (const c of arr) {
+      const v = claim(c);
+      if (!v || !c.id) continue;
+      const target = v.id,
+        qualifiers = {};
+      for (const [key, list] of Object.entries(c.qualifiers || {}))
+        qualifiers[key] = list.map(val).filter(Boolean);
+      const proof = {
+        source: source + "#" + c.id,
+        rank: c.rank,
+        property: p,
+        refs: c.references?.map((r) => r.hash),
+        qualifiers: Object.keys(qualifiers).length ? qualifiers : undefined,
+      };
+      if (family[p]) {
+        if (!target || target === id) continue;
+        let [kind, role] = family[p],
+          a = id,
+          b = target;
+        if (role || (kind !== "parent" && a > b)) [a, b] = [b, a];
+        if (!active(c) || qualifiers.P1480) {
+          run(
+            "insert or ignore into review values(?,?,?)",
+            id,
+            c.id,
+            proof.source,
+          );
+          continue;
+        }
+        if (
+          kind === "spouse" &&
+          qualifiers.P1534?.some((x) => x.id === "Q93190")
+        )
+          kind = "divorce";
+        run(
+          "insert or ignore into edges values(?,?,?,?,?,?)",
+          a,
+          b,
+          kind,
+          role,
+          proof.source,
+          JSON.stringify(proof),
+        );
+        continue;
+      }
+      const [kind, label] = fields[p];
+      const value =
+        target || iso(v) || v.text || (typeof v === "string" ? v : null);
+      if (!value) continue;
+      facts.push({
+        kind,
+        label,
+        value,
+        target,
+        ...proof,
+        date: iso(v) || iso(qualifiers.P580?.[0]),
+        end: iso(qualifiers.P582?.[0]),
+        time: v.time ? v : undefined,
+      });
+      if (target) {
+        run("insert or ignore into uses values(?,?)", target, id);
+        run(
+          "insert or ignore into needs select ?,? where not exists(select 1 from labels where id=?)",
+          target,
+          Number(["P19", "P20", "P551", "P119", "P937"].includes(p)),
+          target,
+        );
+      }
+    }
+  }
+  run(
+    "insert into people(id,name,normalized,birth,death,description,source,facts,fingerprint) values(?,?,?,?,?,?,?,?,?)",
+    id,
+    name(e),
+    normalized,
+    birth,
+    death,
+    e.descriptions?.fr?.value || e.descriptions?.en?.value || "",
+    source,
+    JSON.stringify(facts),
+    fingerprint,
+  );
+  for (const code of gnd)
+    run("insert or ignore into authority values(?,?)", code, id);
+  for (const row of db
+    .prepare(
+      "select edges.* from edges join people x on x.id=a join people y on y.id=b where a=? or b=?",
+    )
+    .all(id, id)) {
+    const { a, b, kind, role, source: url, evidence } = row;
+    run(
+      "insert into links values(?,?,?,?,?,json_array(json(?))) on conflict(a,b,kind) do update set role=coalesce(links.role,excluded.role), evidence=json_insert(links.evidence,'$[#]',json(?))",
+      a,
+      b,
+      kind,
+      role,
+      url,
+      evidence,
+      evidence,
+    );
+    run("delete from edges where source=?", url);
+    run("insert into changes(id) values(?)", a === id ? b : a);
+  }
+  run("insert into changes(id) values(?)", id);
+  return true;
+}
+export function plan(db, owner = randomUUID()) {
+  const source = "wikidata";
+  const walk = traversal(db, source, owner);
+  const start =
+    db.prepare(`select q.id from queue q where (q.state='pending' or exists(select 1 from people p where p.id=q.id))
+and not exists(select 1 from visited v where v.source=? and v.id=q.id)
+order by case when q.id='Q9682' then -1 when exists(select 1 from people p where p.id=q.id) then 0 else 1 end,q.priority,q.rowid limit 1`);
+  const state = db.prepare("select state from queue where id=?");
+  const review = db.prepare("select 1 from review where id=? limit 1");
+  function advance(row, extra = []) {
+    const status = state.get(row.id)?.state;
+    walk.finish(
+      row,
+      [...familyOrder(db, row.id), ...extra],
+      status === "done" && !review.get(row.id) ? "done" : "review",
+    );
+  }
+  function next() {
+    for (let i = 0; i < 32; i++) {
+      const row = walk.next(() => start.get(source)?.id);
+      if (!row) return null;
+      const status = state.get(row.id)?.state;
+      if (!status) add(db, row.id, 1, row.root);
+      if (!status || status === "pending") return row;
+      advance(row);
+    }
+    return false;
+  }
+  return { next, advance, release: walk.release };
+}
+export function overloaded(busy, available, total) {
+  return busy > 0.65 || available < Math.max(total * 0.15, 1024 ** 3);
+}
+function cpu() {
+  return cpus().reduce(
+    ([idle, total], { times }) => [
+      idle + times.idle,
+      total + Object.values(times).reduce((a, b) => a + b, 0),
+    ],
+    [0, 0],
+  );
+}
+async function collect(file) {
+  try {
+    setPriority(0, constants.priority.PRIORITY_BELOW_NORMAL);
+  } catch {}
+  const db = init(file);
+  const count = () => db.prepare("select count(*) n from people").get().n;
+  const work = plan(db);
+  let delay = 15000,
+    last = cpu();
+  try {
+    while (count() < 10000) {
+      if (
+        count() &&
+        !db.prepare("select 1 from meta where key='seeds'").get()
+      ) {
+        for (const q of seeds) add(db, q, 0, "world");
+        meta(db, "seeds", 1);
+      }
+      await wait(1000);
+      const cur = cpu(),
+        busy = 1 - (cur[0] - last[0]) / Math.max(1, cur[1] - last[1]);
+      last = cur;
+      if (overloaded(busy, freemem(), totalmem())) {
+        await wait(15000);
+        continue;
+      }
+      db.exec("begin immediate");
+      let task;
+      try {
+        task = work.next();
+        db.exec("commit");
+      } catch (e) {
+        db.exec("rollback");
+        throw e;
+      }
+      if (task === false) continue;
+      if (!task) {
+        meta(db, "status", "File parcourue");
+        return;
+      }
+      const ids = [task.id];
+      let entities;
+      try {
+        const url = new URL("https://www.wikidata.org/w/api.php");
+        url.search = new URLSearchParams({
+          action: "wbgetentities",
+          format: "json",
+          props: "info|labels|descriptions|claims",
+          ids: ids.join("|"),
+          languages: "fr|en|de|es|it|ja|zh|ar|ru|pt|nl",
+          maxlag: 5,
+        });
+        const r = await fetch(url, {
+          headers: {
+            "User-Agent":
+              "Lignees/0.1 (https://github.com/Vaucanson-Maillardet/lignees)",
+          },
+          signal: AbortSignal.timeout(90000),
+        });
+        if (!r.ok) {
+          delay = Math.max(
+            delay,
+            1000 * Number(r.headers.get("retry-after") || 0) || 0,
+          );
+          throw Error(r.status);
+        }
+        const body = await r.json();
+        if (!body.entities) throw Error(body.error?.code);
+        entities = body.entities;
+        delay = 15000;
+      } catch (err) {
+        console.error(err.message);
+        meta(db, "status", "Nouvelle tentative Wikidata");
+        await wait(delay);
+        delay = Math.min(300000, delay * 2);
+        continue;
+      }
+      db.exec("begin immediate");
+      try {
+        let n = count();
+        for (const id of ids) {
+          if (n >= 10000) break;
+          const e = entities[id];
+          if (!e || e.id !== id) {
+            if (e?.id) add(db, e.id, 1, id);
+            db.prepare("update queue set state='unresolved' where id=?").run(
+              id,
+            );
+            work.advance(task, e?.id ? [e.id] : []);
+            continue;
+          }
+          if (ingest(db, e)) n++;
+          const familyRefs = ["P22", "P25", "P40", "P3373", "P26"].flatMap(
+            (prop) =>
+              (e.claims?.[prop] || [])
+                .filter(active)
+                .map((c) => claim(c)?.id)
+                .filter((x) => /^Q[1-9]\d*$/.test(x)),
+          );
+          work.advance(task, familyRefs);
+        }
+        meta(db, "status", "Exploration Wikidata");
+        db.exec("commit");
+        console.log(n);
+      } catch (e) {
+        db.exec("rollback");
+        throw e;
+      }
+      await wait(11000);
+    }
+    meta(db, "status", "Seuil de 10 000 fiches à vérifier");
+  } finally {
+    work.release();
+    db.close();
+  }
+}
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)
+  await collect(process.argv[2]);

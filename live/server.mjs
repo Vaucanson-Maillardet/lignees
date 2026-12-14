@@ -1,0 +1,499 @@
+import { consistentDate } from "./date.mjs";
+import { createServer } from "node:http";
+import { readFile, stat } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { feature } from "topojson-client";
+import { compile } from "../scripts/compile.mjs";
+import { makeGraph } from "../engine/graph.mjs";
+
+async function world() {
+  const data = JSON.parse(
+    await readFile(
+      new URL(
+        "../node_modules/world-atlas/countries-50m.json",
+        import.meta.url,
+      ),
+    ),
+  );
+  return JSON.stringify(
+    feature(data, data.objects.countries).features.flatMap(
+      ({ geometry: { coordinates: c, type } }) =>
+        type === "Polygon" ? c : c.flat(),
+    ),
+    (_, x) => (typeof x === "number" ? Math.round(x * 100) / 100 : x),
+  );
+}
+
+const fields = "id,name,birth,death,description";
+const edges = 'a as "from",b as "to",kind,role,source';
+const opposite = (e, id) => (e.from === id ? e.to : e.from);
+const places = ["birthPlace", "deathPlace", "residence", "burial"];
+const normalize = (s) =>
+  s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+function reader(db, wasm, addresses) {
+  function location(target, label) {
+    const data = addresses[target] || {};
+    const parts = [label, data.region, data.country].filter(Boolean);
+    return [...new Set(parts)].join(", ");
+  }
+  function priority(f) {
+    const data = addresses[f.target] || {};
+    return (
+      (f.rank === "deprecated" ? -100 : f.rank === "preferred" ? 10 : 0) +
+      (data.address ? 2 : 0) +
+      (data.region ? 1 : 0)
+    );
+  }
+  const cache = new Map();
+  function sql(query) {
+    if (!cache.has(query)) cache.set(query, db.prepare(query));
+    return cache.get(query);
+  }
+  function resolveDates(row) {
+    if (!row || (row.birth && row.death)) return row;
+    const facts = JSON.parse(
+      row.facts ?? sql("SELECT facts FROM people WHERE id=?").get(row.id).facts,
+    );
+    for (const kind of ["birth", "death"]) {
+      row[kind] ??= consistentDate(
+        facts
+          .filter(
+            (f) =>
+              f.kind === kind &&
+              f.rank !== "deprecated" &&
+              f.time?.precision >= 9,
+          )
+          .map((f) => f.date),
+      );
+    }
+    return row;
+  }
+  const person = (id) =>
+    resolveDates(sql("SELECT " + fields + " FROM people WHERE id=?").get(id));
+  const near = (id) =>
+    sql("SELECT " + edges + " FROM links WHERE a=? OR b=?").all(id, id);
+  const revision = () =>
+    sql("SELECT coalesce(max(seq),0) n FROM changes").get().n;
+  const count = (query) => sql("SELECT count(*) n FROM " + query).get().n;
+  function stats() {
+    const meta = Object.fromEntries(
+      sql("SELECT key,value FROM meta")
+        .all()
+        .map((row) => [row.key, row.value]),
+    );
+    const people = count("people");
+    return {
+      people,
+      links: count("links"),
+      sources: people + count("labels") + Number(meta.extraSources || 0),
+      duplicates: Number(meta.duplicates || 0),
+      queue: count("queue WHERE state='pending'"),
+      last:
+        sql("SELECT id,name FROM people ORDER BY rowid DESC LIMIT 1").get() ??
+        null,
+      rate: count("people WHERE created>unixepoch()-60"),
+      revision: revision(),
+      status: meta.status || "En attente",
+      target: Number(meta.target || 10000),
+    };
+  }
+  function graph(id, depth, limit) {
+    const seen = new Map(),
+      links = [];
+    if (person(id)) seen.set(id, 0);
+    let truncated = false;
+    for (const [key, d] of seen) {
+      for (const edge of near(key)) {
+        const other = opposite(edge, key);
+        if (!seen.has(other)) {
+          if (d >= depth || seen.size >= limit) {
+            truncated = true;
+            continue;
+          }
+          seen.set(other, d + 1);
+        }
+        if (edge.from === key) links.push(edge);
+      }
+    }
+    return { people: Array.from(seen.keys(), person), links, truncated };
+  }
+  function detail(id) {
+    const row = sql(
+      "SELECT " + fields + ",source,facts FROM people WHERE id=?",
+    ).get(id);
+    if (!row) return null;
+    const facts = JSON.parse(row.facts);
+    for (const f of facts) {
+      if (!f.target) continue;
+      const label = sql(
+        "SELECT label,lat,lon,source FROM labels WHERE id=?",
+      ).get(f.target);
+      if (label) {
+        f.value = label.label || f.value;
+        f.labelSource = label.source;
+        if (places.includes(f.kind))
+          f.place = {
+            ...label,
+            label: location(f.target, label.label),
+            address: addresses[f.target]?.address,
+          };
+      } else f.value = person(f.target)?.name || f.value;
+    }
+    for (const kind of ["birthPlace", "deathPlace"]) {
+      const options = facts
+        .filter((f) => f.kind === kind)
+        .sort((a, b) => priority(b) - priority(a));
+      options.forEach((f, i) => {
+        f.alternative = i > 0;
+        f.multiple = options.length > 1;
+      });
+    }
+    return {
+      ...resolveDates(row),
+      facts,
+      links: near(id).map((e) => ({ ...e, other: person(opposite(e, id)) })),
+    };
+  }
+  let index, version;
+  function path(a, b) {
+    if (!person(a) || !person(b))
+      return { people: [], links: [], kinship: null };
+    const rev = revision();
+    if (version !== rev) {
+      index = makeGraph(
+        wasm,
+        sql("SELECT id FROM people").all(),
+        sql('SELECT a as "from",b as "to",kind FROM links').all(),
+      );
+      version = rev;
+    }
+    const ids = index.path(a, b);
+    return {
+      people: ids.map(person),
+      links: ids
+        .slice(1)
+        .map((id, i) => near(id).find((e) => opposite(e, id) === ids[i])),
+      kinship: index.kinship(a, b),
+    };
+  }
+  let latestMap, mapVersion;
+  function map(id) {
+    const rev = revision();
+    if (!id && rev === mapVersion) return latestMap;
+    const rows =
+      sql(`SELECT p.id,p.name,l.lat,l.lon,l.label,l.id target,f.value->>'rank' rank,f.value->>'kind' kind,
+  coalesce(f.value->>'date',case f.value->>'kind' when 'birthPlace' then p.birth when 'deathPlace' then p.death end) date,l.source placeSource,f.value->>'source' source
+  FROM people p CROSS JOIN json_each(p.facts) f JOIN labels l ON l.id=(f.value->>'target')
+  WHERE ${id ? "p.id=? AND " : ""}l.lat BETWEEN -90 AND 90 AND l.lon BETWEEN -180 AND 180
+  AND (f.value->>'kind') IN ('birthPlace','deathPlace','residence','burial')
+  ORDER BY p.rowid DESC`).all(...(id ? [id] : []));
+    const unique = new Map();
+    for (const [i, r] of rows.entries()) {
+      const key = ["birthPlace", "deathPlace"].includes(r.kind)
+        ? r.id + r.kind
+        : i;
+      if (!unique.has(key) || priority(r) > priority(unique.get(key)))
+        unique.set(key, r);
+    }
+    const result = [...unique.values()].map((r) => ({
+      ...r,
+      label: location(r.target, r.label),
+    }));
+    if (!id) {
+      latestMap = result;
+      mapVersion = rev;
+    }
+    return result;
+  }
+  function api(route, q) {
+    const id = q.get("id");
+    const bounded = (key, max, n) =>
+      Math.max(1, Math.min(max, Number.parseInt(q.get(key), 10) || n));
+    switch (route) {
+      case "/api/stats":
+        return stats();
+      case "/api/history": {
+        const rows = sql(
+          "SELECT id,name,birth,death,facts FROM people" +
+            (id ? " WHERE id=?" : ""),
+        ).iterate(...(id ? [id] : []));
+        const entries = [];
+        for (const row of rows) {
+          const { name, id: personId, birth, death } = resolveDates(row);
+          const facts = JSON.parse(row.facts);
+          function add(kind, date, f) {
+            const label = f?.target
+              ? sql("SELECT label FROM labels WHERE id=?").get(f.target)?.label
+              : f?.place?.label;
+            if (!date && !label) return;
+            entries.push({
+              name,
+              id: personId,
+              kind,
+              date: date || null,
+              label: label ? location(f.target, label) : "",
+            });
+          }
+          for (const [kind, date] of [
+            ["birthPlace", birth],
+            ["deathPlace", death],
+          ]) {
+            const f = facts
+              .filter((f) => f.kind === kind && f.rank !== "deprecated")
+              .sort((a, b) => priority(b) - priority(a))[0];
+            add(kind, date || f?.date, f);
+          }
+          for (const f of facts)
+            if (
+              ["burial", "residence"].includes(f.kind) &&
+              f.rank !== "deprecated"
+            )
+              add(f.kind, f.date, f);
+        }
+        return entries;
+      }
+      case "/api/forest":
+        return {
+          people: sql("SELECT id,name,birth,death FROM people ORDER BY rowid")
+            .all()
+            .map(resolveDates),
+          links: sql('SELECT a as "from",b as "to",kind,role FROM links').all(),
+        };
+      case "/api/catalog":
+        return sql(
+          "SELECT " +
+            fields +
+            ", NOT EXISTS(SELECT 1 FROM links WHERE a=people.id OR b=people.id) AS isolated FROM people ORDER BY normalized,id",
+        )
+          .all()
+          .map(resolveDates);
+      case "/api/person":
+        return detail(id);
+      case "/api/graph":
+        return graph(id, bounded("depth", 12, 2), bounded("limit", 500, 100));
+      case "/api/map":
+        return map(id);
+      case "/api/path":
+        return path(q.get("a"), q.get("b"));
+      case "/api/search": {
+        const term = normalize((q.get("q") || "").slice(0, 160));
+        if (!term)
+          return sql(
+            "SELECT " + fields + " FROM people ORDER BY rowid DESC LIMIT 30",
+          ).all();
+        // Scan only the name index, then look up at most 30 full rows.
+        return sql(
+          "SELECT " +
+            fields +
+            ` FROM people WHERE id=? OR rowid IN
+            (SELECT rowid FROM people INDEXED BY person_name
+             WHERE instr(normalized,?)>0 ORDER BY normalized=? DESC,normalized LIMIT 30)
+            ORDER BY id=? DESC, normalized=? DESC,normalized LIMIT 30`,
+        ).all(term.toUpperCase(), term, term, term.toUpperCase(), term);
+      }
+    }
+  }
+  function batch(since) {
+    const current = stats();
+    const changed =
+      since == null
+        ? []
+        : sql("SELECT DISTINCT id FROM changes WHERE seq>? AND seq<=?")
+            .all(since, current.revision)
+            .map((r) => r.id);
+    return { ...current, changed };
+  }
+  return { api, batch };
+}
+
+export async function liveServer(filename, interval = 900) {
+  const [wasm, atlas, notice] = await Promise.all([
+    compile(),
+    world(),
+    readFile(
+      new URL("../node_modules/world-atlas/LICENSE", import.meta.url),
+      "utf8",
+    ),
+  ]);
+  const db = new DatabaseSync(filename, { readOnly: true });
+  db.exec("PRAGMA busy_timeout=1000");
+  const addresses = await readFile(filename + ".addresses.json", "utf8")
+    .then(JSON.parse)
+    .catch(() => ({}));
+  const { api, batch } = reader(db, wasm, addresses);
+  function snapshot(fn) {
+    db.exec("BEGIN");
+    try {
+      return fn();
+    } finally {
+      db.exec("ROLLBACK");
+    }
+  }
+  const clients = new Set();
+  let latest,
+    signature,
+    priorVersion,
+    lastSample = 0;
+  const changesVersion = db.prepare("PRAGMA data_version");
+  function tick() {
+    if (!clients.size) return;
+    try {
+      const version = changesVersion.get().data_version;
+      if (priorVersion === version && Date.now() - lastSample < 15000) return;
+      const event = snapshot(() => batch(latest));
+      priorVersion = version;
+      lastSample = Date.now();
+      const { changed, ...stats } = event;
+      const next = JSON.stringify(stats);
+      if (signature === next) return;
+      signature = next;
+      latest = event.revision;
+      const frame =
+        "id: " + latest + "\ndata: " + JSON.stringify(event) + "\n\n";
+      for (const client of clients) {
+        // A large replay is valid. Only disconnect a persistently blocked reader.
+        if (client.writableLength > 1024 * 1024) client.destroy();
+        else client.write(frame);
+      }
+    } catch (error) {
+      console.error(error.code);
+    }
+  }
+  const timer = setInterval(tick, interval).unref();
+  const assets = new Map([
+    ["/", "text/html"],
+    ["/index.html", "text/html"],
+    ["/app.js", "text/javascript"],
+    ["/style.css", "text/css"],
+  ]);
+  const server = createServer(async (req, res) => {
+    const send = (code, data = "", type = "application/json") => {
+      res.writeHead(code, { "Content-Type": type + "; charset=utf-8" });
+      res.end(data);
+    };
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    try {
+      const host = "127.0.0.1:" + req.socket.localPort;
+      if (
+        req.headers.host !== host ||
+        (req.headers.origin && req.headers.origin !== "http://" + host)
+      )
+        return send(403);
+      if (req.method !== "GET") return send(405);
+      const { pathname: route, searchParams: q } = new URL(
+        req.url,
+        "http://" + host,
+      );
+      if (route === "/api/ui" || route === "/reader.mjs") {
+        const files = [
+          "../ui/geometry.js",
+          "./web/forest.js",
+          "./web/app.js",
+          "./web/style.css",
+          "./web/index.html",
+        ].map((p) => new URL(p, import.meta.url));
+        if (route === "/api/ui") {
+          const version = (await Promise.all(files.map((f) => stat(f))))
+            .map((s) => s.mtimeMs)
+            .join("-");
+          return send(200, JSON.stringify({ version }));
+        }
+        const scripts = await Promise.all(
+          files.slice(0, 3).map((f) => readFile(f, "utf8")),
+        );
+        return send(
+          200,
+          "export function mount(){\n" + scripts.join("\n") + "\n}",
+          "text/javascript",
+        );
+      }
+      if (route === "/geometry.js")
+        return send(
+          200,
+          await readFile(new URL("../ui/geometry.js", import.meta.url), "utf8"),
+          "text/javascript",
+        );
+      if (route === "/forest.js")
+        return send(
+          200,
+          await readFile(new URL("./web/forest.js", import.meta.url), "utf8"),
+          "text/javascript",
+        );
+      if (assets.has(route)) {
+        const content = await readFile(
+          new URL(
+            "./web" + (route === "/" ? "/index.html" : route),
+            import.meta.url,
+          ),
+          "utf8",
+        );
+        const type = assets.get(route);
+        return send(
+          200,
+          type === "text/html"
+            ? content + "\n<!-- world-atlas\n" + notice + "-->"
+            : content,
+          type,
+        );
+      }
+      if (route === "/world.json") return send(200, atlas);
+      if (route === "/api/events") {
+        const since = Number(req.headers["last-event-id"]);
+        const event = snapshot(() =>
+          batch(Number.isSafeInteger(since) ? since : null),
+        );
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          Connection: "keep-alive",
+        });
+        res.write(
+          "id: " + event.revision + "\ndata: " + JSON.stringify(event) + "\n\n",
+        );
+        if (!clients.size) {
+          latest = event.revision;
+          const { changed, ...stats } = event;
+          signature = JSON.stringify(stats);
+        }
+        clients.add(res);
+        res.once("close", () => clients.delete(res));
+        return;
+      }
+      const result = snapshot(() => api(route, q));
+      return result == null
+        ? send(404, "null")
+        : send(200, JSON.stringify(result));
+    } catch (error) {
+      if (error.code === "ENOENT") return send(404);
+      console.error(error.code);
+      send(500, "null");
+    }
+  });
+  server.once("close", () => {
+    clearInterval(timer);
+    db.close();
+  });
+  return server;
+}
+
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  if (!process.argv[2])
+    throw Error("Usage : node live/server.mjs chemin-base-publique");
+  const server = await liveServer(process.argv[2]);
+  server.listen(43873, "127.0.0.1", () =>
+    console.log("http://127.0.0.1:43873/"),
+  );
+}

@@ -1,0 +1,74 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { init, plan, overloaded } from "../live/collect.mjs";
+test("Charge CPU, réserve absolue et relative de mémoire", () => {
+  const gb = 1024 ** 3;
+  assert.equal(overloaded(0.2, 4 * gb, 16 * gb), false);
+  assert.equal(overloaded(0.7, 4 * gb, 16 * gb), true);
+  assert.equal(overloaded(0.2, 0.8 * gb, 4 * gb), true);
+  assert.equal(overloaded(0.2, 2 * gb, 16 * gb), true);
+});
+import { traversal } from "../live/traversal.mjs";
+test("Ancêtres avant descendants, retour arrière, reprise et arbres indépendants", () => {
+  const db = init(":memory:");
+  db.exec("DELETE FROM queue");
+  for (const id of ["Q11", "Q12", "Q13", "Q14", "Q15", "Q16"])
+    db.prepare("insert into queue(id,priority) values(?,1)").run(id);
+  for (const [a, b] of [
+    ["Q12", "Q11"],
+    ["Q13", "Q11"],
+    ["Q14", "Q12"],
+    ["Q11", "Q15"],
+  ])
+    db.prepare("insert into edges(a,b,kind,source) values(?,?,'parent',?)").run(
+      a,
+      b,
+      a + b,
+    );
+  let work = plan(db, "first");
+  const order = [];
+  for (let i = 0; i < 6; i++) {
+    const item = work.next();
+    if (i === 2) {
+      assert.throws(() => plan(db, "other").next(), /réservée/);
+      work.release();
+      work = plan(db, "other");
+      assert.equal(work.next().seq, item.seq);
+    }
+    order.push(item.id);
+    db.prepare("update queue set state='done' where id=?").run(item.id);
+    work.advance(item);
+  }
+  assert.deepEqual(order, ["Q11", "Q12", "Q14", "Q13", "Q15", "Q16"]);
+  assert.equal(work.next(), null);
+  assert.equal(
+    db.prepare("select count(*) n from walks where state='exhausted'").get().n,
+    2,
+  );
+  db.close();
+});
+test("Cycle, source indépendante, réservation expirée et branche à revoir", () => {
+  const db = init(":memory:");
+  const a = traversal(db, "alpha", "a"),
+    b = traversal(db, "alpha", "b"),
+    c = traversal(db, "beta", "c");
+  const row = a.next(() => "root", 100);
+  assert.equal(c.next(() => "root", 100).id, "root");
+  const resume = b.next(() => null, 281);
+  assert.throws(() => a.finish(row, []), /perdue/);
+  b.finish(resume, ["child", "child"]);
+  b.finish(
+    b.next(() => null, 282),
+    ["root"],
+    "review",
+  );
+  assert.equal(
+    b.next(() => null, 283),
+    null,
+  );
+  assert.equal(
+    db.prepare("select state from walks where source='alpha'").get().state,
+    "review",
+  );
+  db.close();
+});

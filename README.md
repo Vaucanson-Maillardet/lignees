@@ -1,5 +1,7 @@
 # Lignées
 
+Consulter le [guide du lecteur public et de l’exploration par source](docs/exploration.md) pour le parcours familial en profondeur, les limites de charge et la reprise.
+
 [![Compilation et tests](https://github.com/Vaucanson-Maillardet/lignees/actions/workflows/checks.yml/badge.svg)](https://github.com/Vaucanson-Maillardet/lignees/actions/workflows/checks.yml)
 
 Explorer un graphe familial sur son ordinateur, sans compte ni serveur. Le lecteur tient dans un fichier HTML autonome. La démonstration du dépôt utilise une famille fictive.

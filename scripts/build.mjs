@@ -56,6 +56,7 @@ export async function render(data, mode, wasm) {
     'const wasm=Uint8Array.from(atob("' +
       wasm.toString("base64") +
       '"), c=>c.charCodeAt(0));',
+    await read("ui/geometry.js"),
     await read("ui/circle.js"),
     mode === "owner"
       ? await read("ui/profile.js")
