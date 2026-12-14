@@ -767,6 +767,25 @@ function clearBranch(model, id) {
   let best = layout(picked);
   const mustRoute = picked.size > 1 && !valid(best, picked.size);
   if (mustRoute) best = layout(picked, true);
+  const compact =
+    mustRoute &&
+    best.components.some((c) =>
+      c.nodes.some((n) =>
+        n.p.hiddenIds?.some(
+          (q) =>
+            core.has(q) &&
+            edges
+              .get(n.p.id)
+              .some((e) => isParent(e) && e.from === n.p.id && e.to === q),
+        ),
+      ),
+    )
+      ? compactDescendants(id, people, edges, core, spouse)
+      : null;
+  if (compact) {
+    best = compact;
+    for (const n of best.components[0].nodes) picked.add(n.p.id);
+  }
   function preserved(proposed) {
     const linksOf = (g) => {
       const nodes = new Map(g.components[0].nodes.map((n) => [n.p.id, n.p]));
@@ -825,7 +844,7 @@ function clearBranch(model, id) {
     return true;
   }
   // Bound speculative layouts only. All mandatory relatives were placed above.
-  let budget = 60;
+  let budget = compact ? 0 : 60;
   function test(ids) {
     if (!ids.length || budget <= 0) return;
     if (ids.length > 12) {
@@ -1074,7 +1093,11 @@ function tree() {
   const aspect = width / Math.max(1, height - 52);
   const layout = focused ? localLayout : landscape;
   highlightLineage(layout, graph, selected);
-  if (tab === "circle") return radial(layout);
+  if (tab === "circle") {
+    radial(layout);
+    showDeferred(layout);
+    return;
+  }
   if (!packed || packed.source !== layout || (fit && aspect !== ratio)) {
     packed = packForest(layout, aspect);
     packed.source = layout;
@@ -1166,6 +1189,7 @@ function tree() {
       " · " +
       loose.length +
       " fiches libres en ocre";
+  showDeferred(layout);
   action(zoomToSelection ? "Tout l’arbre" : "Voir les proches", () => {
     zoomToSelection = !zoomToSelection;
     fit = true;
@@ -1250,4 +1274,230 @@ function alignPedigree(nodes, edges, focus) {
     const slots = rest.map((n) => n.x).sort((a, b) => a - b);
     rest.forEach((n, i) => (n.x = slots[i]));
   }
+}
+
+// Build the visible family from its descendants upward. Reserve only the
+// space occupied at each generation (not a rectangle for a whole branch).
+function compactDescendants(id, people, edges, core, spouse) {
+  const down = new Set([id]),
+    owner = new Map(),
+    families = new Map();
+  const kidsOf = (p) => [
+    ...new Set(
+      edges
+        .get(p)
+        .filter((e) => isParent(e) && e.from === p)
+        .map((e) => e.to),
+    ),
+  ];
+  for (const p of down)
+    for (const child of kidsOf(p))
+      if (!down.has(child)) {
+        down.add(child);
+        owner.set(child, p);
+        if (!families.has(p)) families.set(p, []);
+        families.get(p).push(child);
+      }
+  if (down.size < 2) return;
+  const used = new Set(core),
+    mate = new Map();
+  for (const p of down) {
+    const partners = new Set();
+    for (const child of families.get(p) || [])
+      for (const e of edges.get(child)) {
+        if (isParent(e) && e.to === child && e.from !== p) partners.add(e.from);
+      }
+    if (!partners.size)
+      for (const e of edges.get(p))
+        if (spouse(e)) partners.add(e.from === p ? e.to : e.from);
+    const other = [...partners].find((q) => !used.has(q));
+    if (other) {
+      mate.set(p, other);
+      used.add(other);
+    }
+  }
+  const compareAge = (a, b) => {
+    const x = people.get(a).birth || "999999",
+      y = people.get(b).birth || "999999";
+    return (
+      parseInt(x, 10) - parseInt(y, 10) ||
+      x.padEnd(10, "9").localeCompare(y.padEnd(10, "9")) ||
+      a.localeCompare(b)
+    );
+  };
+  const plans = new Map();
+  const step = 212;
+  for (const p of [...down].reverse()) {
+    const kids = (families.get(p) || []).sort(compareAge);
+    const left = [],
+      right = [],
+      children = [];
+    for (const child of kids) {
+      const sub = plans.get(child);
+      let delta = 0;
+      for (let i = 0; i < sub.left.length && i < right.length; i++)
+        delta = Math.max(delta, right[i] + step - sub.left[i]);
+      children.push({ child, delta });
+      for (let i = 0; i < sub.left.length; i++) {
+        left[i] = Math.min(left[i] ?? Infinity, delta + sub.left[i]);
+        right[i] = Math.max(right[i] ?? -Infinity, delta + sub.right[i]);
+      }
+    }
+    const siblings = families.get(owner.get(p));
+    const side = mate.has(p)
+      ? siblings?.length > 1 && siblings[0] === p
+        ? -step
+        : step
+      : 0;
+    const center = children.length
+      ? (children[0].delta + children.at(-1).delta) / 2
+      : 0;
+    const shift = side / 2 - center;
+    for (const c of children) c.delta += shift;
+    plans.set(p, {
+      children,
+      side,
+      left: [Math.min(0, side), ...left.map((x) => x + shift)],
+      right: [Math.max(0, side), ...right.map((x) => x + shift)],
+    });
+  }
+  const nodes = [],
+    add = (p, x, y) => nodes.push({ p: people.get(p), x, y });
+  const todo = [{ p: id, x: 0, y: 0 }];
+  for (const { p, x, y } of todo) {
+    add(p, x, y);
+    const { children, side } = plans.get(p);
+    if (side) add(mate.get(p), x + side, y);
+    for (const { child, delta } of children)
+      todo.push({ p: child, x: x + delta, y: y + 250 });
+  }
+  const upper = [...core].filter((p) => !down.has(p));
+  if (upper.length) {
+    const set = new Set([id, ...upper]);
+    const above = forestLayout(
+      {
+        people: [...set].map((p) => people.get(p)),
+        links: [...set].flatMap((p) =>
+          edges.get(p).filter((e) => e.from === p && set.has(e.to)),
+        ),
+      },
+      true,
+      true,
+    );
+    const comp = above.components[0],
+      root = comp?.nodes.find((n) => n.p.id === id);
+    if (!root || comp.nodes.length !== set.size) return;
+    for (const n of comp.nodes)
+      if (n !== root) {
+        let x = n.x - root.x,
+          y = n.y - root.y;
+        if (y > 0) return;
+        if (!y && x > 0 && mate.has(id)) x += step;
+        add(n.p.id, x, y);
+      }
+  }
+  const at = new Map(nodes.map((n) => [n.p.id, n]));
+  const links = [...used].flatMap((p) =>
+    edges.get(p).filter((e) => e.from === p && used.has(e.to)),
+  );
+  const rendered = links.filter(
+    (e) =>
+      !isParent(e) ||
+      !owner.has(e.to) ||
+      owner.get(e.to) === e.from ||
+      mate.get(owner.get(e.to)) === e.from,
+  );
+  const minY = Math.min(...nodes.map((n) => n.y)),
+    maxY = Math.max(...nodes.map((n) => n.y));
+  const minX = Math.min(...nodes.map((n) => n.x)),
+    maxX = Math.max(...nodes.map((n) => n.x));
+  for (const n of nodes) {
+    n.x -= (minX + maxX) / 2;
+    n.y -= (minY + maxY) / 2;
+  }
+  const svg = routeOverview(nodes, rendered, id);
+  if (!clearDrawing({ nodes, svg })) return;
+  const seen = new Set([id]);
+  for (const p of seen)
+    for (const e of edges.get(p)) {
+      if (
+        !rendered.includes(e) ||
+        (!isParent(e) && !spouse(e) && e.kind !== "sibling")
+      )
+        continue;
+      const q = e.from === p ? e.to : e.from;
+      if (!at.get(p).p.hiddenIds?.includes(q)) seen.add(q);
+    }
+  if (seen.size !== nodes.length) return;
+  const deferred = links.filter(
+    (e) =>
+      isParent(e) &&
+      (!rendered.includes(e) || at.get(e.from).p.hiddenIds?.includes(e.to)),
+  );
+  return {
+    components: [
+      {
+        nodes,
+        svg,
+        w: maxX - minX + 340,
+        h: maxY - minY + 245,
+        levels: (maxY - minY) / 250 + 1,
+      },
+    ],
+    loose: [],
+    deferred,
+  };
+}
+
+function showDeferred(layout) {
+  const pending = layout.deferred;
+  if (!pending?.length) return;
+  const b = document.createElement("button");
+  b.id = "relatedFamilies";
+  b.textContent =
+    pending.length === 1
+      ? "Voir la filiation complémentaire"
+      : "Voir les " + pending.length + " filiations complémentaires";
+  b.onclick = () => {
+    const groups = new Map();
+    for (const { to } of pending) {
+      const ps = [
+        ...new Set(
+          graph.links
+            .filter((e) => isParent(e) && e.to === to)
+            .map((e) => e.from),
+        ),
+      ].sort();
+      const key = ps.join(":");
+      if (!groups.has(key)) groups.set(key, { ps, children: new Set() });
+      groups.get(key).children.add(to);
+    }
+    const html = [...groups.values()]
+      .map(({ ps, children }) => {
+        const ids = new Set([...ps, ...children]);
+        const people = graph.people.filter((p) => ids.has(p.id));
+        const links = graph.links.filter((e) =>
+          isParent(e)
+            ? ps.includes(e.from) && children.has(e.to)
+            : ["spouse", "divorce"].includes(e.kind) &&
+              ps.includes(e.from) &&
+              ps.includes(e.to),
+        );
+        return (
+          "<h3>" +
+          ps
+            .map((id) => esc(people.find((p) => p.id === id).name))
+            .join(" et ") +
+          "</h3>" +
+          comparisonTree({ people, links }, ps[0], ps[1])
+        );
+      })
+      .join("");
+    modal(
+      "Filiations complémentaires",
+      "<p>Ces liens sont présentés séparément pour éviter les croisements dans l’arbre.</p>" +
+        html,
+    );
+  };
+  $("#caption").append(b);
 }

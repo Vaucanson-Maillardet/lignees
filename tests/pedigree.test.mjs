@@ -74,3 +74,36 @@ test("Un ancêtre à deux profondeurs ne coupe pas les branches des grands-paren
     ),
   );
 });
+test("Deux branches avec neuf enfants communs restent reliées au foyer initial", () => {
+  const people = Array.from({ length: 17 }, (_, i) => ({
+    id: String(i),
+    name: "Exemple " + i,
+    birth: String(1700 + i),
+  }));
+  const links = [
+    [0, 1],
+    [0, 2],
+    [0, 3],
+    [1, 4],
+    [2, 5],
+    [3, 6],
+    [5, 7],
+    ...Array.from({ length: 9 }, (_, i) => [
+      [4, i + 8],
+      [6, i + 8],
+    ]).flat(),
+  ].map(([a, b]) => ({ from: String(a), to: String(b), kind: "parent" }));
+  const layout = clearBranch({ people, links }, "0");
+  const c = layout.components[0];
+  assert.equal(c.nodes.length, people.length);
+  assert(clearDrawing(c));
+  for (const n of c.nodes)
+    if (n.p.id !== "0") {
+      assert(
+        c.svg.includes("M" + n.x + " " + (n.y - 125) + " V" + n.y + '"'),
+        n.p.id,
+      );
+    }
+  assert.equal(layout.deferred.length, 9);
+  assert.equal(new Set(layout.deferred.map((e) => e.to)).size, 9);
+});
