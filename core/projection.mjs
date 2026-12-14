@@ -1,11 +1,13 @@
 import { randomInt } from "node:crypto";
 import { validate } from "./model.mjs";
+import { completeSiblings } from "./siblings.mjs";
 
 // Construct a new graph from an allow-list. The reader never gets the raw file.
 export function project(data, mode) {
   validate(data);
   if (!["owner", "visitor"].includes(mode)) throw Error("Mode obligatoire");
   const owner = mode === "owner";
+  if (owner) data = completeSiblings(data);
   const shuffle = (values) => {
     if (!owner)
       for (let i = values.length - 1; i > 0; i--) {
@@ -31,6 +33,7 @@ export function project(data, mode) {
     }
   const cache = new Map();
   function surname(p) {
+    if (p.placeholder) return {};
     if (cache.has(p.id)) return cache.get(p.id);
     const single = p.givenOnly ?? !p.name.trim().includes(" ");
     const explicit =
@@ -56,7 +59,15 @@ export function project(data, mode) {
   }
   const people = ordered.map((p, id) => {
     if (!visible.has(p.id)) return { id, masked: true };
-    const view = { id, name: p.name, birthName: p.birthName };
+    const view = {
+      id,
+      name: p.placeholder
+        ? p.placeholder === "father"
+          ? "? Père"
+          : "? Mère"
+        : p.name,
+      birthName: p.birthName,
+    };
     const given = p.givenOnly
       ? p.name
       : p.familyName && p.name.endsWith(" " + p.familyName)
@@ -75,7 +86,9 @@ export function project(data, mode) {
       Object.assign(view, {
         localId: p.id,
         note: p.note,
-        source: sources.get(p.source).ref,
+        source: p.assumed ? "Hypothèse de fratrie" : sources.get(p.source).ref,
+        placeholder: p.placeholder,
+        assumed: p.assumed,
         private: p.visibility === "private",
       });
     return view;
@@ -91,7 +104,15 @@ export function project(data, mode) {
       if (!seen.has(key)) links.push({ from, to, kind: "link" });
       seen.add(key);
     } else {
-      links.push({ from, to, kind: l.kind, inferred: Boolean(l.inferred) });
+      links.push({
+        from,
+        to,
+        kind: l.kind,
+        inferred: Boolean(l.inferred),
+        ...(owner && l.role ? { role: l.role } : {}),
+        ...(owner && l.viaFrom ? { viaFrom: l.viaFrom } : {}),
+        ...(owner && l.viaTo ? { viaTo: l.viaTo } : {}),
+      });
     }
   }
   const facts = data.facts

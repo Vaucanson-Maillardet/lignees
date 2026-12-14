@@ -9,6 +9,39 @@ import { makeGraph } from "../engine/graph.mjs";
 
 const demo = () => JSON.parse(readFileSync("examples/demo.json", "utf8"));
 const wasm = await compile();
+test("one shared pair of unknown parents per sibling group, owner only", () => {
+  const d = demo();
+  d.sources[0].supports.push("sibling");
+  d.people = d.people.slice(0, 3);
+  d.links = d.people.slice(1).map((p) => ({
+    from: d.people[0].id,
+    to: p.id,
+    kind: "sibling",
+    source: "s1",
+  }));
+  d.facts = [];
+  const view = project(d, "owner");
+  assert.equal(view.people.filter((p) => p.assumed).length, 2);
+  assert.equal(view.links.filter((l) => l.inferred).length, 6);
+  assert.equal(project(d, "visitor").people.length, 3);
+  assert.equal(d.people.length, 3);
+  d.people.push(demo().people[3]);
+  d.links.push({
+    from: d.people[3].id,
+    to: d.people[0].id,
+    kind: "parent",
+    role: "father",
+    source: "s1",
+  });
+  const withFather = project(d, "owner");
+  assert.deepEqual(
+    withFather.people.filter((p) => p.assumed).map((p) => p.placeholder),
+    ["mother"],
+  );
+  assert.equal(withFather.links.filter((e) => e.from === 3).length, 3);
+  d.links.filter((l) => l.kind === "sibling").forEach((l) => (l.half = true));
+  assert.equal(project(d, "owner").people.length, 4);
+});
 test("compound first names and divorce are displayed only with visible endpoints", () => {
   const data = demo();
   Object.assign(data.people[0], {

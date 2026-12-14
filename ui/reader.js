@@ -113,6 +113,8 @@ function groupLink(edge) {
   return 4;
 }
 function lifespan(id) {
+  if (people[id].placeholder)
+    return people[id].assumed ? "À confirmer" : "Identité inconnue";
   const b = birth(id)?.slice(0, 4),
     d = events(id)
       .find((f) => f.kind === "death")
@@ -127,6 +129,8 @@ function lifespan(id) {
         .join(" – ") || "Dates inconnues";
 }
 function avatar(id) {
+  if (people[id].placeholder && !people[id].details?.name)
+    return '<span class="avatar">?</span>';
   if (people[id].photo)
     return (
       '<span class="avatar"><img alt="" src="' + people[id].photo + '"></span>'
@@ -940,8 +944,14 @@ function tree() {
   }
   let lane = 0;
   const cousinHints = [];
-  function oldestVisible(id) {
-    const seen = new Set([id]),
+  function oldestVisible(id, via) {
+    const seen = new Set(
+        via
+          ? family(id)
+              .filter((e) => parentLink(e) && e.to === id && e.role === via)
+              .map((e) => e.from)
+          : [id],
+      ),
       tops = [];
     for (const node of seen) {
       const up = parents(node);
@@ -966,8 +976,8 @@ function tree() {
         graph.kinship(l.from, l.to)
       )
         continue;
-      const a = oldestVisible(l.from),
-        b = oldestVisible(l.to);
+      const a = oldestVisible(l.from, l.viaFrom),
+        b = oldestVisible(l.to, l.viaTo);
       if (!a || !b) continue;
       const top = Math.min(a.y, b.y) - 52;
       const mid = (s) => (s.left + s.right) / 2;
@@ -993,7 +1003,11 @@ function tree() {
         "#a76d1a",
       );
       lines.push("</g>");
-      cousinHints.push("Parenté à préciser");
+      cousinHints.push(
+        l.viaFrom === "mother"
+          ? "Côté maternel · parenté à préciser"
+          : "Parenté à préciser",
+      );
       continue;
     }
     if (
@@ -1114,7 +1128,9 @@ function tree() {
     cards +
     "</div></div>" +
     (cousinHints.length
-      ? '<div class="legend"><span><i class="dashed" style="border-color:#a76d1a"></i>Parenté à préciser</span></div>'
+      ? '<div class="legend"><span><i class="dashed" style="border-color:#a76d1a"></i>' +
+        cousinHints[0] +
+        "</span></div>"
       : "");
   canvas.insertAdjacentHTML(
     "beforeend",

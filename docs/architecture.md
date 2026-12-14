@@ -22,6 +22,8 @@ flowchart LR
 
 ## Format de données v1
 
+Dans le lecteur privé, une fratrie déclarée partage par défaut les parents de rôle connu et une case « ? » par parent manquant. Les liens déduits restent des hypothèses. Les cases créées à la lecture ne sont pas écrites dans le fichier source. Un lien de fratrie avec `half: true` ne propage pas la filiation. Les adoptions et les rôles ambigus nécessitent une saisie explicite. Pour un lien `cousin`, `viaFrom: "mother"` ou `"father"` limite le raccord à la branche indiquée du premier profil, sans créer de filiation.
+
 Une bague signale un mariage déclaré (`spouse`), une bague brisée un divorce (`divorce`). Une seule de ces situations peut être renseignée par paire. La jonction des parents est centrée au-dessus de leurs enfants, indépendamment du statut matrimonial. Pour un prénom composé, les espaces entre prénoms deviennent des traits d’union quand le patronyme est délimité par `familyName` ou quand `givenOnly` est vrai.
 
 Le fichier contient `version: 1` et cinq listes. Les identifiants sont locaux et stables dans le fichier source. N’utiliser que des lettres ASCII, chiffres, tirets et caractères de soulignement. Longueur maximale de 80 caractères.
@@ -39,6 +41,8 @@ Les liens `parent` et `adoptive` vont de l’adulte à l’enfant. Les liens `sp
 Les dates suivent les formats `AAAA`, `AAAA-MM` ou `AAAA-MM-JJ` du calendrier grégorien. Une année incomplète est un intervalle, jamais un 1er janvier fictif. Le validateur refuse les références orphelines, liens en double, auto-relations, cycles de filiation, dates impossibles et décès nécessairement antérieurs à la naissance. Plusieurs faits sourcés peuvent coexister. La résolution des divergences reste humaine.
 
 ## Calculs
+
+Le côté du deuxième profil peut aussi être précisé par `viaTo`, selon la même convention que `viaFrom`. Ces deux indications restent dans la vue privée.
 
 - `engine/graph.mjs` affecte un indice dense à chaque sommet et construit une liste d’adjacence compacte CSR. Les indices ne sont valides que dans ce lecteur.
 - `engine/path.wat` parcourt le graphe non pondéré en largeur, avec une file et un tableau de prédécesseurs. Les indices sont vérifiés par le code hôte. Le module ne fait aucun import. Coût maximal linéaire en sommets et arêtes. Un chemin minimal est retourné en cas d’égalité.
