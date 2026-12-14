@@ -158,7 +158,7 @@ function radial({ components, loose }) {
 // A component is a real family, never a placeholder link between unrelated people.
 // The full atlas has space for every person, but some edges need a continuation
 // instead of a line across unrelated branches. Never draw part of a union.
-function routeOverview(nodes, links) {
+function routeOverview(nodes, links, focus = null) {
   const at = new Map(nodes.map((n) => [n.p.id, n]));
   const pair = (a, b) => [a, b].sort().join(":");
   const unions = new Map(),
@@ -276,8 +276,16 @@ function routeOverview(nodes, links) {
     for (const v of links)
       if (partners(v) && pair(v.from, v.to) === key) shown.add(v);
   }
+  const level = new Map();
+  if (focus) {
+    level.set(focus, 0);
+    for (const [id, d] of level)
+      for (const e of parents.get(id) || [])
+        if (!level.has(e.from)) level.set(e.from, d + 1);
+  }
+  const rank = (kids) => Math.min(...kids.map((k) => level.get(k) ?? 999));
   for (const [key, kids] of [...branches].sort(
-    (a, b) => b[1].length - a[1].length,
+    (a, b) => rank(a[1]) - rank(b[1]) || b[1].length - a[1].length,
   )) {
     const ps = key.split(":").map((id) => at.get(id)),
       cs = kids.map((id) => at.get(id));
@@ -294,7 +302,11 @@ function routeOverview(nodes, links) {
     const xs = cs.map((c) => c.x),
       left = Math.min(cx, ...xs),
       right = Math.max(cx, ...xs);
-    if (Math.abs(cx - (Math.min(...xs) + Math.max(...xs)) / 2) > 1) continue;
+    if (
+      Math.abs(cx - (Math.min(...xs) + Math.max(...xs)) / 2) >
+      (focus && rank(kids) > 0 && rank(kids) < 999 ? 1500 : 1)
+    )
+      continue;
     for (const offset of [125, 150, 100, 175, 75]) {
       const y = a.y + offset;
       const svg =
@@ -470,10 +482,16 @@ function forestLayout(model, anchorFamily = false, overview = false) {
       x,
       y,
     }));
+    if (anchorFamily && overview) alignPedigree(nodes, edges, start);
     components.push({
       nodes,
-      svg: overview ? routeOverview(nodes, [...edges]) : geo.lines.join(""),
-      w: geo.right - geo.left + 340,
+      svg: overview
+        ? routeOverview(nodes, [...edges], anchorFamily ? start : null)
+        : geo.lines.join(""),
+      w:
+        anchorFamily && overview
+          ? Math.max(...nodes.map((n) => Math.abs(n.x))) * 2 + 340
+          : geo.right - geo.left + 340,
       h: (geo.rows.length - 1) * 250 + 245,
       levels: geo.rows.length,
     });
@@ -749,8 +767,73 @@ function clearBranch(model, id) {
   let best = layout(picked);
   const mustRoute = picked.size > 1 && !valid(best, picked.size);
   if (mustRoute) best = layout(picked, true);
+  function preserved(proposed) {
+    const linksOf = (g) => {
+      const nodes = new Map(g.components[0].nodes.map((n) => [n.p.id, n.p]));
+      const reached = new Set([id]);
+      for (const i of reached) {
+        const p = nodes.get(i);
+        for (const e of edges.get(i)) {
+          const j = e.from === i ? e.to : e.from;
+          if (nodes.has(j) && !p.hiddenIds?.includes(j)) reached.add(j);
+        }
+      }
+      return reached;
+    };
+    const oldNodes = new Map(
+      best.components[0].nodes.map((n) => [n.p.id, n.p]),
+    );
+    const protectedLinks = proposed.components[0].nodes.every(
+      (n) =>
+        !core.has(n.p.id) ||
+        !(n.p.hiddenIds || []).some(
+          (j) =>
+            core.has(j) &&
+            !oldNodes.get(n.p.id)?.hiddenIds?.includes(j) &&
+            edges
+              .get(n.p.id)
+              .some((e) => isParent(e) && (e.from === j || e.to === j)),
+        ),
+    );
+    if (!protectedLinks) return false;
+    const next = linksOf(proposed);
+    return (
+      [...linksOf(best)].every((i) => next.has(i)) &&
+      proposed.components[0].nodes.every(
+        (n) => core.has(n.p.id) || next.has(n.p.id),
+      )
+    );
+  }
+  function chronological(component) {
+    const positions = new Map(component.nodes.map((n) => [n.p.id, n]));
+    for (const n of component.nodes) {
+      const kids = edges
+        .get(n.p.id)
+        .filter((e) => isParent(e) && e.from === n.p.id)
+        .map((e) => positions.get(e.to))
+        .filter((c) => c?.p.birth)
+        .sort((a, b) => a.x - b.x);
+      for (let j = 1; j < kids.length; j++) {
+        const a = kids[j - 1].p.birth,
+          b = kids[j].p.birth;
+        const years =
+          Number(a.match(/^-?\d+/)?.[0]) - Number(b.match(/^-?\d+/)?.[0]);
+        if (years > 0 || (years === 0 && a.padEnd(10, "9") > b.padEnd(10, "9")))
+          return false;
+      }
+    }
+    return true;
+  }
+  // Bound speculative layouts only. All mandatory relatives were placed above.
+  let budget = 60;
   function test(ids) {
-    if (!ids.length) return;
+    if (!ids.length || budget <= 0) return;
+    if (ids.length > 12) {
+      test(ids.slice(0, 12));
+      if (budget > 0) test(ids.slice(12));
+      return;
+    }
+    budget -= Math.max(1, Math.ceil(picked.size / 48));
     const group = new Set([...picked, ...ids]);
     const proposed = layout(group, mustRoute);
     const hidden = (g) =>
@@ -761,7 +844,8 @@ function clearBranch(model, id) {
       );
     if (
       valid(proposed, group.size) &&
-      (!mustRoute || hidden(proposed) <= hidden(best))
+      chronological(proposed.components[0]) &&
+      (!mustRoute || (hidden(proposed) <= hidden(best) && preserved(proposed)))
     ) {
       for (const i of ids) picked.add(i);
       best = proposed;
@@ -885,7 +969,27 @@ let layoutWorker,
   busyLayout = false,
   failedWorker = false,
   workerModel;
+function sameNeighborhood(previous, next, layout) {
+  const ids = new Set([
+    ...layout.loose.map((p) => p.id),
+    ...layout.components.flatMap((c) => c.nodes.map((n) => n.p.id)),
+  ]);
+  const relevant = (e) => ids.has(e.from) || ids.has(e.to);
+  const subset = (g) => [
+    g.people.filter((p) => ids.has(p.id)),
+    g.links.filter(relevant),
+  ];
+  return JSON.stringify(subset(previous)) === JSON.stringify(subset(next));
+}
 function prepareLayout(focused) {
+  if (
+    focused &&
+    focusId === selected &&
+    focusModel &&
+    focusModel !== graph &&
+    sameNeighborhood(focusModel, graph, localLayout)
+  )
+    focusModel = graph;
   const id = focused ? selected : null;
   if (focused ? focusModel === graph && focusId === id : modelRef === graph)
     return true;
@@ -1067,4 +1171,83 @@ function tree() {
     fit = true;
     draw();
   });
+}
+
+function alignPedigree(nodes, edges, focus) {
+  const byId = new Map(nodes.map((n) => [n.p.id, n]));
+  const row = byId.get(focus).y;
+  const parents = new Map();
+  for (const e of edges)
+    if (isParent(e)) {
+      if (!parents.has(e.to)) parents.set(e.to, []);
+      parents.get(e.to).push(e.from);
+    }
+  const direct = new Set([focus]);
+  for (const id of direct) for (const p of parents.get(id) || []) direct.add(p);
+  for (let y = row - 250; y >= Math.min(...nodes.map((n) => n.y)); y -= 250) {
+    const groups = new Map();
+    for (const [id, ps] of parents) {
+      const c = byId.get(id);
+      if (
+        c.y !== y + 250 ||
+        ps.some((p) => byId.get(p).y !== y) ||
+        ps.length > 2
+      )
+        continue;
+      const key = ps.slice().sort().join(":");
+      if (!groups.has(key)) groups.set(key, { ps, cs: [] });
+      groups.get(key).cs.push(c);
+    }
+    const chosen = new Set(),
+      units = [];
+    for (const { ps, cs } of groups.values()) {
+      if (!cs.some((c) => direct.has(c.p.id)) || ps.some((p) => chosen.has(p)))
+        continue;
+      const xs = cs.map((c) => c.x);
+      const target = (Math.min(...xs) + Math.max(...xs)) / 2;
+      const members = ps.map((p) => byId.get(p)).sort((a, b) => a.x - b.x);
+      units.push({ members, target, half: 106 * (ps.length - 1) });
+      ps.forEach((p) => chosen.add(p));
+    }
+    if (!units.length) continue;
+    units.sort((a, b) => a.target - b.target);
+    const blocks = [];
+    let min = 0;
+    for (const u of units) {
+      u.min = min += u.half;
+      const block = { sum: u.target - min, n: 1 };
+      while (
+        blocks.length &&
+        blocks.at(-1).sum / blocks.at(-1).n > block.sum / block.n
+      ) {
+        const prev = blocks.pop();
+        block.sum += prev.sum;
+        block.n += prev.n;
+      }
+      blocks.push(block);
+      min += u.half + 212;
+    }
+    let j = 0;
+    const occupied = [];
+    for (const b of blocks)
+      for (let k = 0; k < b.n; k++) {
+        const u = units[j++];
+        u.members.forEach((n, i) => {
+          n.x = u.min + b.sum / b.n - u.half + 212 * i;
+          occupied.push(n.x);
+        });
+      }
+    const rest = nodes
+      .filter((n) => n.y === y && !chosen.has(n.p.id))
+      .sort((a, b) => a.x - b.x);
+    for (const n of rest) {
+      const options = [n.x, ...occupied.flatMap((x) => [x - 212, x + 212])]
+        .filter((x) => occupied.every((a) => Math.abs(a - x) >= 211.99))
+        .sort((a, b) => Math.abs(a - n.x) - Math.abs(b - n.x));
+      n.x = options[0];
+      occupied.push(n.x);
+    }
+    const slots = rest.map((n) => n.x).sort((a, b) => a - b);
+    rest.forEach((n, i) => (n.x = slots[i]));
+  }
 }

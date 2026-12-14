@@ -77,15 +77,33 @@ function familyGeometry({
         if (!changed) break;
       }
       if (anchorFamily) {
-        const row = depth.get(focus) - 1;
-        for (const e of family(focus)) {
-          if (
-            parentLink(e) &&
-            e.to === focus &&
-            children(e.from).every((child) => depth.get(child) > row)
-          )
-            depth.set(e.from, row);
+        // The closest documented path to the focus owns the row when
+        // a remote ancestor is reachable through several generations.
+        const ranked = new Map([[focus, 0]]);
+        for (const [id, level] of ranked) {
+          for (const e of family(id)) {
+            if (!parentLink(e) || e.to !== id || ranked.has(e.from)) continue;
+            ranked.set(e.from, level - 1);
+          }
         }
+        const descendants = new Set([focus]);
+        for (const id of descendants)
+          for (const child of children(id)) {
+            if (ranked.has(child)) continue;
+            descendants.add(child);
+            ranked.set(child, ranked.get(id) + 1);
+          }
+        for (const [id, level] of ranked) {
+          for (const e of family(id)) {
+            const next = other(e, id);
+            if (!ranked.has(next))
+              ranked.set(
+                next,
+                level + (parentLink(e) ? (e.from === id ? 1 : -1) : 0),
+              );
+          }
+        }
+        for (const [id, level] of ranked) depth.set(id, level);
       }
     }
     const root = people.map((p) => p.id);
