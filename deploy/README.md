@@ -1,0 +1,11 @@
+# Héberger le lecteur public
+
+Le dossier de publication est produit par `node live/publish.mjs BASE DOSSIER_PUBLIC` depuis la base de collecte publique uniquement. Ne jamais utiliser un fichier familial. Contrôler les identifiants protégés et les sources avant transfert. La somme SHA-256 détecte une modification du fichier, elle ne garantit pas la provenance.
+
+Exécuter `node deploy/stage.mjs DOSSIER_PUBLIC NOUVELLE_VERSION` hors de toute base privée. Le dossier cible doit être neuf et extérieur au dépôt. Transférer uniquement cette version, sans le dépôt, sans base de collecte et sans fichiers annexes. Le lecteur ne lance aucune collecte.
+
+Sur un serveur Linux avec Node.js 24 ou ultérieur, installer dans un dossier de version sous /opt/lignees, exécuter `npm ci --ignore-scripts --no-audit --no-fund` puis vérifier `node deploy/public.mjs` en boucle locale. Le port 43874 doit être disponible. Contrôler /api/stats et /api/forest?masked=1. Aucune carte protégée ne doit sortir. Conserver les fichiers hors de la racine web et en lecture seule pour le service.
+
+Le modèle lignees.service suppose /usr/bin/node et un lien /opt/lignees/current vers la version retenue. Il limite le service à 512 Mio et 30 % d’un cœur. Le fragment nginx.inc se place uniquement dans le serveur HTTPS dédié au domaine validé. Préserver les hôtes existants. Vérifier la configuration et le certificat avant mise en service. Garder la version précédente pour revenir en arrière en restaurant le lien et en redémarrant uniquement le service Lignées.
+
+À chaque publication, contrôler les vues publiques et le flux de mise à jour. Une édition reste figée jusqu’à son remplacement. Le lecteur local de travail conserve son accès séparé sur le port 43873.

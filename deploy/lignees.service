@@ -1,0 +1,25 @@
+[Unit]
+Description=Lign?es - Atlas public
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/lignees/current
+ExecStart=/usr/bin/node --max-old-space-size=320 deploy/public.mjs
+Restart=on-failure
+RestartSec=10
+CPUQuota=30%
+MemoryMax=512M
+TasksMax=32
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target
