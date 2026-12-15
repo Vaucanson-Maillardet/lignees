@@ -66,7 +66,15 @@ function checkResume(file) {
     : { mode: first.mode, pending: !!first.task, depth: first.task?.[2] };
 }
 export async function saveSnapshot(db, file, report = () => {}) {
-  await backup(db, file + ".partial", { rate: 512 });
+  // Pin a WAL read snapshot before the first asynchronous step. Without it
+  // SQLite can restart the copy on every commit by the running collector.
+  db.exec("SAVEPOINT snapshot_read");
+  try {
+    db.prepare("SELECT 1 FROM people LIMIT 1").get();
+    await backup(db, file + ".partial", { rate: 512 });
+  } finally {
+    db.exec("RELEASE snapshot_read");
+  }
   const copy = new DatabaseSync(file + ".partial");
   let last;
   try {
