@@ -59,19 +59,10 @@ for (let i = 0; i < Math.min(size, list.length); i++) {
   const ids = new Set(c.nodes.map((n) => n.p.id));
   if (c.nodes.length !== ids.size || [...must].some((id) => !ids.has(id)))
     totals.missing++;
-  if (!clearDrawing(c)) totals.crossed++;
-  const segments = new Set();
-  for (const m of c.svg.matchAll(/<path fill="none" [^>]+?d="([^"]+)"\/>/g)) {
-    let x, y;
-    for (const [, cmd, a, b] of m[1].matchAll(
-      /([MVHL])\s*(-?[\d.]+)(?:\s+(-?[\d.]+))?/g,
-    )) {
-      x = cmd === "V" ? x : +a;
-      y = cmd === "H" ? y : cmd === "V" ? +a : +b;
-      segments.add(x + "," + y);
-    }
-  }
-  for (const n of c.nodes.filter((n) => !segments.has(n.x + "," + n.y))) {
+  const attached = new Set();
+  const clear = clearDrawing(c, false, attached);
+  if (!clear) totals.crossed++;
+  for (const n of c.nodes.filter((n) => clear && !attached.has(n))) {
     totals.detached++;
     if (!g.deferred?.some((l) => l.to === n.p.id || l.from === n.p.id))
       totals.withoutDetail++;
