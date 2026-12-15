@@ -91,3 +91,33 @@ test("BnF · reprise, protection, historique, divergence et export", async (t) =
   );
   assert.match(fact.captured, /^\d{4}-\d{2}-\d{2}$/);
 });
+test("BnF · temporisation du fournisseur et refus des réponses partielles", async () => {
+  const { fetchBindings } = await import("../live/bnf.mjs");
+  const responses = [
+    new Response("", { status: 429, headers: { "Retry-After": "120" } }),
+    Response.json(
+      { results: { bindings: [{}] } },
+      { headers: { "X-SQL-State": "S1T00" } },
+    ),
+    Response.json({ results: { bindings: [] } }),
+  ];
+  const delays = [];
+  const uri = new URL("https://example.invalid/");
+  assert.deepEqual(
+    await fetchBindings(
+      uri,
+      async () => responses.shift(),
+      async (ms) => delays.push(ms),
+    ),
+    [],
+  );
+  assert.deepEqual(delays, [120000, 60000]);
+  await assert.rejects(
+    fetchBindings(
+      uri,
+      async () => new Response("", { status: 403 }),
+      async () => assert.fail(),
+    ),
+    /403/,
+  );
+});

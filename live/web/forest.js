@@ -305,21 +305,21 @@ function routeOverview(nodes, links, focus = null) {
       Math.abs(a.x - b.x) > 212.001
     )
       continue;
-    const xs = cs.map((c) => c.x),
-      left = Math.min(cx, ...xs),
-      right = Math.max(cx, ...xs);
-    if (
-      Math.abs(cx - (Math.min(...xs) + Math.max(...xs)) / 2) >
-      (focus ? 1500 : 1)
-    )
-      continue;
-    for (const offset of [125, 150, 100, 175, 75]) {
+    function draw(children, offset) {
+      const xs = children.map((c) => c.x),
+        left = Math.min(cx, ...xs),
+        right = Math.max(cx, ...xs);
+      if (
+        Math.abs(cx - (Math.min(...xs) + Math.max(...xs)) / 2) >
+        (focus ? 1500 : 1)
+      )
+        return false;
       const y = a.y + offset;
       const svg =
         '<g data-parents="' +
         ps.length +
         '" data-children="' +
-        kids.length +
+        children.length +
         '">' +
         (a !== b ? path("M" + a.x + " " + a.y + " H" + b.x) : "") +
         path(
@@ -336,7 +336,7 @@ function routeOverview(nodes, links, focus = null) {
             " H" +
             right,
         ) +
-        cs
+        children
           .map((c) =>
             path(
               "M" + c.x + " " + y + " V" + c.y,
@@ -350,19 +350,96 @@ function routeOverview(nodes, links, focus = null) {
       if (
         place(
           svg,
-          kids.flatMap((id) => parents.get(id)),
+          children.flatMap((n) => parents.get(n.p.id)),
         )
       ) {
         ring(key, cx, a.y);
-        break;
+        return true;
       }
     }
+
+    const offsets = [125, 150, 100, 175, 75];
+    if (offsets.some((offset) => draw(cs, offset))) continue;
+    if (!focus || cs.length < 2) continue;
+    // A neighbouring family can block one side of the sibling bar. Keep
+    // accessible children together on a single bar, never duplicate the union.
+    const options = [];
+    for (const offset of offsets) {
+      const y = a.y + offset;
+      let min = -Infinity,
+        max = Infinity;
+      for (const [l, t, r, d] of segmentGroups) {
+        if (t > y + 10 || d < y - 10) continue;
+        if (r < cx) min = Math.max(min, r + 10);
+        else if (l > cx) max = Math.min(max, l - 10);
+        else {
+          min = Infinity;
+          break;
+        }
+      }
+      const free = cs.filter(
+        (c) =>
+          c.x > min &&
+          c.x < max &&
+          !segmentGroups.some(
+            ([l, t, r, d]) =>
+              l - 10 <= c.x && r + 10 >= c.x && d >= y - 10 && t < c.y - 10,
+          ),
+      );
+      if (!free.length || free.length === cs.length) continue;
+      options.push({ free, offset, rank: rank(free.map((n) => n.p.id)) });
+    }
+    options.sort((a, b) => a.rank - b.rank || b.free.length - a.free.length);
+    options.some(({ free, offset }) => draw(free, offset));
   }
   for (const [key, e] of unions) {
     const [a, b] = idsOf(e).map((id) => at.get(id));
     if (shown.has(e) || a.y !== b.y || Math.abs(a.x - b.x) > 212) continue;
     if (place(path("M" + a.x + " " + a.y + " H" + b.x), [e]))
       ring(key, (a.x + b.x) / 2, a.y);
+  }
+  // Prefer the nearest documented sibling when a person has no visible edge.
+  // Never infer a shared parent. A dashed bracket stops at the two cards.
+  if (focus) {
+    const attached = new Set([...shown].flatMap(idsOf));
+    const distance = (e) => Math.abs(at.get(e.from).x - at.get(e.to).x);
+    const siblings = links
+      .filter(
+        (e) =>
+          e.kind === "sibling" &&
+          (!attached.has(e.from) || !attached.has(e.to)),
+      )
+      .sort((a, b) => distance(a) - distance(b));
+    for (const e of siblings) {
+      if (attached.has(e.from) && attached.has(e.to)) continue;
+      const [a, b] = idsOf(e).map((i) => at.get(i));
+      if (a.y !== b.y || distance(e) > 212 * 10) continue;
+      for (const dy of distance(e) <= 212
+        ? [0, -75, 75]
+        : [-75, 75, -100, 100]) {
+        const d =
+          "M" +
+          a.x +
+          " " +
+          a.y +
+          (dy ? " V" + (a.y + dy) : "") +
+          " H" +
+          b.x +
+          (dy ? " V" + b.y : "");
+        if (
+          place(
+            '<g role="img" aria-label="Fratrie"><title>Fratrie</title>' +
+              path(d, true) +
+              "</g>",
+            [e],
+          )
+        ) {
+          attached.add(e.from);
+          attached.add(e.to);
+          break;
+        }
+      }
+    }
   }
   for (const e of links) {
     if (shown.has(e)) continue;

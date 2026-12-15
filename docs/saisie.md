@@ -93,7 +93,7 @@ Pour le GND, deux dates identiques concordent. Une année et une date plus déta
 
 ### Bibliothèque nationale de France
 
-Sur la base de collecte publique uniquement, lancer `node live/bnf.mjs CHEMIN_SQLITE` pour 40 fiches au maximum. Ajouter `--all` pour traiter les lots suivants avec une pause entre eux. La reprise saute les contrôles aboutis des 30 derniers jours. Une erreur réseau arrête la passe sans valider le lot. Respecter le délai de reprise indiqué par le fournisseur avant de relancer.
+Sur la base de collecte publique uniquement, lancer `node live/bnf.mjs CHEMIN_SQLITE` pour 40 fiches au maximum. Ajouter `--all` pour traiter les lots suivants avec une pause entre eux. La reprise saute les contrôles aboutis des 30 derniers jours. En cas d’erreur temporaire, la collecte attend au moins 30 secondes et respecte le délai du fournisseur. Après quatre nouvelles tentatives infructueuses, la passe s’arrête sans valider le lot.
 
 Écarter les fiches protégées et les identités en révision avant toute requête. Vérifier l’identifiant BnF (P268) et la présence du même identifiant VIAF (P214) sur la notice BnF de personne. Si plusieurs codes BnF sont candidats ou si le code est partagé dans le lot, laisser le rapprochement en attente. Ne jamais déduire une parenté de ce rapprochement.
 

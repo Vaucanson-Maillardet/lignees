@@ -68,24 +68,57 @@ async function query(service, query) {
     format:
       url.host === "data.bnf.fr" ? "application/sparql-results+json" : "json",
   });
-  const r = await fetch(url, {
-    headers: {
-      "User-Agent":
-        "Lignees/1.0 (https://github.com/Vaucanson-Maillardet/lignees)",
-    },
-    signal: AbortSignal.timeout(30000),
-  });
-  if (
-    !r.ok ||
-    r.headers.get("x-sparql-maxrows") ||
-    r.headers.get("x-sql-state")
-  )
-    throw Error(
-      url.host + " HTTP " + r.status + " · réponse refusée ou partielle",
-    );
-  const data = await r.json();
-  if (!Array.isArray(data.results?.bindings)) throw Error("Format inconnu");
-  return data.results.bindings;
+  return fetchBindings(url);
+}
+export async function fetchBindings(url, request = fetch, pause = wait) {
+  for (let attempt = 0; ; attempt++) {
+    let r;
+    try {
+      r = await request(url, {
+        headers: {
+          "User-Agent":
+            "Lignees/1.0 (https://github.com/Vaucanson-Maillardet/lignees)",
+        },
+        signal: AbortSignal.timeout(30000),
+      });
+      if (
+        !r.ok ||
+        r.headers.has("x-sparql-maxrows") ||
+        r.headers.has("x-sql-state")
+      ) {
+        await r.body?.cancel();
+        throw Error(
+          url.host + " HTTP " + r.status + " · réponse refusée ou partielle",
+        );
+      }
+      const data = await r.json();
+      if (!Array.isArray(data.results?.bindings)) throw Error("Format inconnu");
+      return data.results.bindings;
+    } catch (error) {
+      if (
+        attempt >= 4 ||
+        (r &&
+          r.status >= 400 &&
+          r.status < 500 &&
+          ![408, 429].includes(r.status))
+      )
+        throw error;
+      const hint = r?.headers.get("retry-after")?.trim() || "";
+      const server = /^\d+$/.test(hint)
+        ? Number(hint) * 1000
+        : Date.parse(hint) - Date.now();
+      const delay = Math.max(30000 * 2 ** attempt, server || 0);
+      if (delay > 2147483647) throw error;
+      console.warn(
+        url.host,
+        r?.status || "Réseau",
+        "· nouvelle tentative dans",
+        Math.ceil(delay / 1000),
+        "s",
+      );
+      await pause(delay);
+    }
+  }
 }
 export async function collectBatch(db, ids, request = query) {
   if (

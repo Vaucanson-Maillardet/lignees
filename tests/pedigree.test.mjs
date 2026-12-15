@@ -154,3 +154,42 @@ test("Un enfant à une autre profondeur ne supprime pas le lien vertical de son 
   assert.equal(nodes[1].p.hiddenIds, undefined);
   assert.equal(nodes[2].p.hiddenIds.join(), "a");
 });
+test("Un lien de fratrie documenté contourne une carte intermédiaire sans créer de parent", () => {
+  const route = runInNewContext(src + "\nrouteOverview", {
+    isParent: (e) => e.kind === "parent",
+  });
+  const nodes = ["a", "b", "c"].map((id, i) => ({
+    p: { id },
+    x: i * 212,
+    y: 0,
+  }));
+  const svg = route(nodes, [{ from: "a", to: "c", kind: "sibling" }], "a");
+  assert.ok(clearDrawing({ nodes, svg }));
+  assert.match(svg, /Fratrie/);
+  assert.match(svg, /stroke-dasharray="5 5"/);
+  assert.doesNotMatch(svg, /data-parents/);
+  assert.ok(nodes.every((n) => !n.p.hiddenIds));
+});
+test("Une filiation bloquée laisse une seule barre vers les enfants accessibles", () => {
+  const route = runInNewContext(src + "\nrouteOverview", {
+    isParent: (e) => e.kind === "parent",
+  });
+  const nodes = [
+    ["p", 0, 0],
+    ["q", 212, 0],
+    ["a", 0, 250],
+    ["b", 212, 250],
+    ["c", 424, 250],
+  ].map(([id, x, y]) => ({ p: { id }, x, y }));
+  const links = [
+    ["q", "b"],
+    ["p", "a"],
+    ["p", "c"],
+  ].map(([from, to]) => ({ from, to, kind: "parent" }));
+  const svg = route(nodes, links, "b");
+  assert.ok(clearDrawing({ nodes, svg }));
+  assert.match(svg, /M0 125 V250/);
+  assert.equal(nodes[0].p.hiddenIds.join(), "c");
+  assert.equal(nodes[4].p.hiddenIds.join(), "p");
+  assert.equal((svg.match(/data-parents/g) || []).length, 2);
+});
