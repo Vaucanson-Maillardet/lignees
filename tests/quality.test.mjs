@@ -137,6 +137,7 @@ test("Deux jours attestés équivalents permettent une lecture commune sans choi
     { ...b, time: { ...b.time, precision: 10 } },
     { ...b, time: { precision: 11 } },
     { ...b, qualifiers: { P1480: [{}] } },
+    { ...b, qualifiers: {} },
   ])
     assert.deepEqual(dateNotes([a, other], {}), {});
   assert.deepEqual(dateNotes([a, b, { ...b, date: "1909-01-13" }], {}), {});
