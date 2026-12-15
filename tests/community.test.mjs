@@ -182,6 +182,17 @@ test("Une piste devenue privée après la sauvegarde disparaît de la campagne e
   );
   src.exec("insert into queue values('Q5','pending',1,'Q1')");
   current.exec("insert into queue values('Q5','pending',1,'Q1')");
+  const previous = JSON.parse(
+    src.prepare("select facts from people").get().facts,
+  );
+  previous.push({
+    kind: "archive",
+    source: "https://lobid.org/gnd/1234.json",
+    value: "Q2 (GND 4321)",
+    property: "hasParent",
+    label: "GND · parent · concordance",
+  });
+  src.prepare("update people set facts=?").run(JSON.stringify(previous));
   assert.equal(snapshot(src, out, current).pending, 1);
   assert.doesNotMatch(
     out.prepare("select facts from people").get().facts,

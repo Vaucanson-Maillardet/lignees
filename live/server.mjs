@@ -7,6 +7,8 @@ import {
   sourceNotes,
   qualify,
   annotateFamily,
+  gndRelative,
+  compareGndFamily,
 } from "./quality.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { frenchName, frenchText, needsFrench } from "./french.mjs";
@@ -305,13 +307,16 @@ function reader(db, wasm, addresses) {
     if (!row) return null;
     row.originalName = row.name;
     row.descriptionFr = frenchText(row.description);
-    const facts = JSON.parse(row.facts);
+    let facts = JSON.parse(row.facts);
     if (supportsLocks) {
       const hidden = new Set(
-        sql("select id from protected_people")
+        sql(
+          "select id from protected_people union select id from review where reason='identity'",
+        )
           .all()
           .map((r) => r.id),
       );
+      facts = facts.filter((f) => !hidden.has(gndRelative(f)));
       for (const f of facts)
         if (f.qualifiers)
           for (const [prop, list] of Object.entries(f.qualifiers))
@@ -393,6 +398,7 @@ function reader(db, wasm, addresses) {
         }),
     };
     annotateFamily(profile, lineage());
+    compareGndFamily(profile, lineage());
     normalizeComparisons(facts, profile);
     calendarReview(facts, profile);
     for (const f of facts) {

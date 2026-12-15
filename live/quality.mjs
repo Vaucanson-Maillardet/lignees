@@ -296,3 +296,47 @@ export function annotateFamily(p, checks) {
     }
   }
 }
+
+export function matchesGndRole(link, id, prop) {
+  switch (prop) {
+    case "hasParent":
+      return link.kind === "parent" && link.to === id;
+    case "hasChild":
+      return link.kind === "parent" && link.from === id;
+    case "hasSpouse":
+      return link.kind === "spouse" || link.kind === "divorce";
+    case "hasSibling":
+      return link.kind === "sibling";
+    default:
+      return false;
+  }
+}
+
+export function gndRelative(fact) {
+  if (
+    fact.kind !== "archive" ||
+    !fact.property ||
+    !fact.source?.startsWith("https://lobid.org/gnd/")
+  )
+    return;
+  return fact.value?.match(/^(Q[1-9]\d*) \(GND [0-9X-]+\)$/)?.[1];
+}
+// Recheck the direction and the current status. An archived mention never
+// resolves a dispute or creates an edge by itself.
+export function compareGndFamily(profile, checks) {
+  for (const fact of profile.facts) {
+    const target = gndRelative(fact);
+    if (!target) continue;
+    const matches = profile.links.filter(
+      (l) =>
+        l.other?.id === target && matchesGndRole(l, profile.id, fact.property),
+    );
+    const status = matches.some((l) => qualify(checks, l) && !l.issues?.length)
+      ? "concordance"
+      : "à vérifier";
+    fact.label = fact.label.replace(
+      /(concordance|mention|à vérifier)$/,
+      status,
+    );
+  }
+}

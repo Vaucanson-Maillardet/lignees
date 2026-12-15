@@ -1,6 +1,6 @@
 import { dateVocabulary, dateNotes } from "./date.mjs";
 import { campaignKey } from "./campaign.mjs";
-import { familyIndex, relationVocabulary } from "./quality.mjs";
+import { familyIndex, relationVocabulary, gndRelative } from "./quality.mjs";
 import { branchScores } from "./branches.mjs";
 import { contributors } from "./metrics.mjs";
 import { DatabaseSync } from "node:sqlite";
@@ -167,6 +167,8 @@ export function snapshot(src, out, current = src) {
             (gnd.test(source) ||
               (bnf.test(source) && /^\d{4}-\d{2}-\d{2}$/.test(captured)))),
       );
+      const relative = gndRelative(raw);
+      if (relative && blocked.has(relative)) continue;
       if (target && !safe(target)) continue;
       if (target) {
         targets.add(target);
@@ -175,7 +177,7 @@ export function snapshot(src, out, current = src) {
       if (kind === "gnd") authority.run(value, p.id);
       facts.push({
         kind,
-        label,
+        label: relative ? label.replace(/concordance$/, "mention") : label,
         value,
         target,
         rank,

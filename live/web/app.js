@@ -785,6 +785,14 @@ function periodLabel(f) {
   return "Époque approximative";
 }
 function factText(f) {
+  if (
+    f.kind === "archive" &&
+    f.property &&
+    f.source?.startsWith("https://lobid.org/gnd/")
+  ) {
+    const ref = f.value?.match(/^Q[1-9]\d* \((GND [0-9X-]+)\)$/);
+    if (ref) return ref[1];
+  }
   if (periodLabel(f)) return periodLabel(f);
   if (f.kind === "archive" && f.date && f.value === f.date) return euro(f.date);
   const value = tidy(f.place?.label || f.valueFr || f.value || f.date);
@@ -852,6 +860,11 @@ function proof(items) {
         f.value &&
         !(f.date && f.date === f.value) &&
         !/^Q\d+$/.test(f.value) &&
+        !(
+          f.kind === "archive" &&
+          f.property &&
+          f.source?.startsWith("https://lobid.org/gnd/")
+        ) &&
         norm(f.value) !== norm(factText(f)) &&
         !f.place
       )

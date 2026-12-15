@@ -122,3 +122,7 @@ Lire les qualificatifs de chaque déclaration avant de déduire une parenté. Da
 Lorsqu’une déclaration porte une mention reconnue de contestation ou d’hypothèse, le lecteur conserve la relation et ses références dans la fiche et le réseau. Il suspend son utilisation dans le tracé familial et le calcul des chemins, même si une déclaration réciproque ne mentionne pas cette réserve. Examiner les références individuellement avant toute correction. Un qualificatif inconnu reste à interpréter. Le vocabulaire pris en charge figure dans `live/quality.mjs`.
 
 Dans le réseau, le filtre « Famille » reprend les liens retenus pour le calcul de parenté. Une première mention Wikidata peut subsister entre deux personnes dont la filiation reste contestée. Cette mention décrit le chemin de découverte. Le filtre « À vérifier » isole les déclarations contestées, hypothétiques ou cycliques en orange. Sélectionner une personne pour lire les motifs puis ouvrir sa fiche pour retrouver les sources.
+
+### Mentions familiales GND
+
+Vérifier le renvoi réciproque, l’unicité des identifiants et le sens de la relation. Une mention de parent, d’enfant, de conjoint ou de fratrie ne crée aucun lien familial à elle seule. Conserver la notice et sa date de consultation. Le lecteur recalcule la concordance en fonction du lien actuel. Si le lien manque, est inversé ou fait l’objet d’une alerte, la mention reste à vérifier. Les personnes protégées et les identités en cours de révision sont exclues des recherches et des rapprochements.

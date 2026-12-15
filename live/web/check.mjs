@@ -105,6 +105,22 @@ try {
         [1, 2, false],
         [2, 2, true],
       ]);
+      const archive = await page.evaluate(() => {
+        const el = document.createElement("div");
+        el.innerHTML = proof([
+          {
+            kind: "archive",
+            property: "hasParent",
+            label: "GND · parent · à vérifier",
+            value: "Q90000000002 (GND 90000000002)",
+            source: "https://lobid.org/gnd/90000000001.json",
+          },
+        ]);
+        return el.textContent;
+      });
+      expect(archive).toContain("GND 90000000002");
+      expect(archive).toContain("à vérifier");
+      expect(archive).not.toContain("Q90000000002");
       const dualDay = await page.evaluate(() => {
         const el = document.createElement("div");
         el.innerHTML = eventLine(
