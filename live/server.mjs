@@ -47,6 +47,11 @@ async function world() {
 
 const fields = "id,name,birth,death,description";
 const edges = 'a as "from",b as "to",kind,role,source';
+const isStatement = (url) =>
+  typeof url === "string" &&
+  /^https:\/\/www\.wikidata\.org\/w\/index\.php\?oldid=\d+#[qQ]\d+\$[\w-]+$/.test(
+    url,
+  );
 const opposite = (e, id) => (e.from === id ? e.to : e.from);
 const places = ["birthPlace", "deathPlace", "residence", "burial", "workPlace"];
 const normalize = (s) =>
@@ -173,9 +178,64 @@ function reader(db, wasm, addresses) {
     const current = lineage();
     if (current !== summaryFor) {
       summary = treeSummary(db, current);
+      for (const row of summary.reviews) {
+        const ids = [row.from, row.to];
+        if (row.kind !== "parent") ids.sort();
+        row.key = createHash("sha256")
+          .update(JSON.stringify([row.kind, ...ids]))
+          .digest("hex");
+        row.partition = parseInt(row.key[0], 16);
+      }
       summaryFor = current;
     }
     return summary;
+  }
+  function reviewCard(id) {
+    const row = sql("select id,name from people where id=?").get(id);
+    return { id, name: frenchName(row.name) };
+  }
+  function reviewPage(q) {
+    const partition = q.has("partition") ? Number(q.get("partition")) : null;
+    const start = Number(q.get("offset") ?? 0);
+    if (
+      (partition !== null &&
+        (!Number.isInteger(partition) || partition < 0 || partition > 15)) ||
+      !Number.isSafeInteger(start) ||
+      start < 0
+    )
+      return null;
+    const all = treeStats().reviews;
+    const selected =
+      partition === null ? all : all.filter((r) => r.partition === partition);
+    const rows = selected.slice(start, start + 10).map((r) => {
+      const edge = sql(
+        "select source,evidence from links where a=? and b=? and kind=?",
+      ).get(r.from, r.to, r.kind);
+      const proofs = JSON.parse(edge.evidence || "[]");
+      const urls = [
+        ...new Set(
+          [edge.source, ...proofs.map((v) => v.source)].filter(isStatement),
+        ),
+      ];
+      const notes = sourceNotes(urls, proofs, r.kind);
+      return {
+        ...r,
+        from: reviewCard(r.from),
+        to: reviewCard(r.to),
+        statements: urls.map((source, i) => ({
+          source,
+          note: notes?.[i] || undefined,
+        })),
+      };
+    });
+    return {
+      revision: revision(),
+      partition,
+      total: selected.length,
+      rows,
+      nextOffset:
+        start + rows.length < selected.length ? start + rows.length : null,
+    };
   }
   function drawable(links) {
     const current = lineage();
@@ -321,13 +381,7 @@ function reader(db, wasm, addresses) {
           const sources = [
             ...new Set([
               e.source,
-              ...proofs
-                .map((v) => v.source)
-                .filter((url) =>
-                  /^https:\/\/www\.wikidata\.org\/w\/index\.php\?oldid=\d+#[qQ]\d+\$[\w-]+$/.test(
-                    url,
-                  ),
-                ),
+              ...proofs.map((v) => v.source).filter(isStatement),
             ]),
           ];
           return {
@@ -608,6 +662,8 @@ function reader(db, wasm, addresses) {
         return stats();
       case "/api/contributors":
         return contributors(db);
+      case "/api/reviews":
+        return reviewPage(q);
       case "/api/metrics": {
         const summary = treeStats(),
           relations = q.get("kind") === "links";
@@ -629,16 +685,17 @@ function reader(db, wasm, addresses) {
             Math.max(0, Math.ceil(summary.excluded / size) - 1),
           );
           const offset = page * size;
-          const card = (id) => {
-            const row = sql("select id,name from people where id=?").get(id);
-            return { id, name: frenchName(row.name) };
-          };
           result.review = {
             offset,
             size,
             rows: summary.reviews
               .slice(offset, offset + size)
-              .map((r) => ({ ...r, from: card(r.from), to: card(r.to) })),
+              .map(({ kind, reason, from, to }) => ({
+                kind,
+                reason,
+                from: reviewCard(from),
+                to: reviewCard(to),
+              })),
           };
         }
         return result;
