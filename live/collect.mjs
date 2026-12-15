@@ -294,7 +294,14 @@ function cpu() {
     [0, 0],
   );
 }
+export function intervalMs(limit) {
+  const n = Number(limit);
+  return Number.isInteger(n) && n >= 1 && n <= 10
+    ? Math.ceil(60000 / n)
+    : 12000;
+}
 async function collect(file) {
+  const spacing = intervalMs(process.env.LIGNEES_PER_MINUTE);
   try {
     setPriority(0, constants.priority.PRIORITY_BELOW_NORMAL);
   } catch {}
@@ -402,7 +409,7 @@ async function collect(file) {
         db.exec("rollback");
         throw e;
       }
-      await wait(11000);
+      await wait(spacing - 1000 + 25);
     }
     meta(db, "status", "Seuil de 10 000 fiches à vérifier");
   } finally {

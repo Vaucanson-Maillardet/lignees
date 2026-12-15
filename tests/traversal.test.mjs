@@ -72,3 +72,10 @@ test("Cycle, source indépendante, réservation expirée et branche à revoir", 
   );
   db.close();
 });
+test("Débit prudent par défaut et dix lectures par minute au maximum", async () => {
+  const { intervalMs } = await import("../live/collect.mjs");
+  assert.equal(intervalMs("10"), 6000);
+  assert.equal(intervalMs("3"), 20000);
+  for (const value of [undefined, 0, "11", "42", "abc"])
+    assert.equal(intervalMs(value), 12000);
+});
