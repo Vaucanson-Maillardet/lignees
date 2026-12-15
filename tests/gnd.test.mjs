@@ -126,3 +126,27 @@ test("Seuls les doublons GND identiques disparaissent", () => {
   assert.match(facts[3].label, /divergence$/);
   assert.equal(normalizeComparisons(facts, { death: "1800" }), 0);
 });
+
+test("GND écarte les dossiers protégés ou ambigus avant la requête et à son retour", async (t) => {
+  const { db, facts } = fixture(t);
+  db.exec(
+    "delete from gnd_cache;insert into review values('Q90000000001','identity','test')",
+  );
+  const batches = [];
+  await collect(db, false, async (numbers) => {
+    batches.push(numbers);
+    db.exec("insert into protected_people values('Q90000000002','test')");
+    return [{ ...record("Q90000000002"), gndIdentifier: numbers[0] }];
+  });
+  assert.deepEqual(batches, [["90000000002"]]);
+  assert.equal(db.prepare("select count(*) n from gnd_cache").get().n, 0);
+  assert.equal(facts().length, 1);
+});
+test("GND garde les collisions même avec un propriétaire protégé", async (t) => {
+  const { db, add } = fixture(t);
+  add("Q90000000003", "90000000001");
+  db.exec(
+    "delete from gnd_cache;insert into protected_people values('Q90000000003','test');insert into protected_people values('Q90000000002','test')",
+  );
+  await collect(db, false, () => assert.fail("aucune requête attendue"));
+});

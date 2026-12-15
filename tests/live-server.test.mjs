@@ -969,3 +969,46 @@ test("Les deux calendriers concordent dans toutes les vues et une divergence ré
   assert.equal((await get("map?id=s1"))[0].date, null);
   assert.equal((await get("history?id=s1"))[0].date, null);
 });
+test("Une mention GND suit le sens et les réserves du lien sans modifier la preuve", async (t) => {
+  const { db, get } = await fixture(t);
+  const target = "Q90000000002",
+    source = "https://lobid.org/gnd/90000000001.json";
+  const evidence = {
+    kind: "archive",
+    property: "hasParent",
+    label: "GND · parent · concordance",
+    source,
+    value: target + " (GND 90000000002)",
+  };
+  db.prepare("update people set facts=? where id='s1'").run(
+    JSON.stringify([evidence]),
+  );
+  db.prepare(
+    "insert into people(id,name,normalized,source,facts) values(?, 'Test','test','test','[]')",
+  ).run(target);
+  const label = async () => (await get("person?id=s1")).facts[0]?.label;
+  assert.equal(await label(), "GND · parent · à vérifier");
+  db.prepare("insert into links values('s1',?,'parent',null,'test','[]')").run(
+    target,
+  );
+  db.exec("insert into changes(id) values ('s1')");
+  assert.equal(await label(), "GND · parent · à vérifier");
+  db.prepare("update links set a=b,b=a where b=?").run(target);
+  db.exec("insert into changes(id) values ('s1')");
+  assert.equal(await label(), evidence.label);
+  db.prepare("update links set evidence=? where a=?").run(
+    JSON.stringify([{ qualifiers: { P5102: [{ id: vocab.disputed[0] }] } }]),
+    target,
+  );
+  db.exec("insert into changes(id) values ('s1')");
+  assert.equal(await label(), "GND · parent · à vérifier");
+  assert.equal(
+    db.prepare("select facts from people where id='s1'").get().facts,
+    JSON.stringify([evidence]),
+  );
+  db.prepare("delete from links where a=?").run(target);
+  db.prepare("delete from people where id=?").run(target);
+  db.prepare("insert into review values(?,'identity','test')").run(target);
+  db.exec("insert into changes(id) values ('s1')");
+  assert.ok(!JSON.stringify(await get("person?id=s1")).includes(target));
+});

@@ -1,3 +1,4 @@
+import { matchesGndRole } from "./quality.mjs";
 import { comparisonLabel } from "./date.mjs";
 import { cpu, overloaded } from "./collect.mjs";
 import { freemem, totalmem, setPriority, constants } from "node:os";
@@ -53,6 +54,8 @@ export function prepare(db) {
     "PRAGMA busy_timeout=10000; CREATE TABLE IF NOT EXISTS gnd_cache(number TEXT PRIMARY KEY,checked INTEGER,data TEXT)",
   );
 }
+const eligiblePerson =
+  "SELECT 1 FROM people WHERE id=$id AND NOT EXISTS(SELECT 1 FROM protected_people WHERE id=$id) AND NOT EXISTS(SELECT 1 FROM review WHERE id=$id AND reason='identity')";
 function indexPeople(db) {
   const byNumber = new Map(),
     byId = new Map();
@@ -67,29 +70,19 @@ function indexPeople(db) {
     if (!byId.has(id)) byId.set(id, number);
     else if (byId.get(id) !== number) byId.set(id, null);
   }
+  // Count every owner before excluding protected identities: a shared
+  // identifier must never become unique just because an owner is hidden.
+  const allowed = db.prepare(eligiblePerson);
   for (const [n, id] of byNumber)
-    if (!id || byId.get(id) !== n) byNumber.delete(n);
+    if (!id || byId.get(id) !== n || !allowed.get({ id })) byNumber.delete(n);
   return byNumber;
-}
-function matchLink(link, id, prop) {
-  switch (prop) {
-    case "hasParent":
-      return link.kind === "parent" && link.b === id;
-    case "hasChild":
-      return link.kind === "parent" && link.a === id;
-    case "hasSpouse":
-      return link.kind === "spouse" || link.kind === "divorce";
-    case "hasSibling":
-      return link.kind === "sibling";
-    default:
-      return false;
-  }
 }
 export function reconcile(db) {
   const indexed = indexPeople(db);
+  const allowed = db.prepare(eligiblePerson);
   const get = db.prepare("SELECT birth,death,facts FROM people WHERE id=?");
   const link = db.prepare(
-    "SELECT a,b,kind FROM links WHERE (a=? AND b=?) OR (a=? AND b=?)",
+    'SELECT a as "from",b as "to",kind FROM links WHERE (a=? AND b=?) OR (a=? AND b=?)',
   );
   const update = db.prepare("UPDATE people SET facts=? WHERE id=?");
   const signal = db.prepare("INSERT INTO changes(id) VALUES (?)");
@@ -128,11 +121,11 @@ export function reconcile(db) {
       if (
         other &&
         other !== id &&
-        link.all(id, other, other, id).some((l) => matchLink(l, id, prop))
+        link.all(id, other, other, id).some((l) => matchesGndRole(l, id, prop))
       ) {
         additions.push({
           ...base,
-          label: "GND · " + roles[prop] + " · concordance",
+          label: "GND · " + roles[prop] + " · mention",
           value: other + " (GND " + n + ")",
           property: prop,
         });
@@ -143,14 +136,22 @@ export function reconcile(db) {
         (a) =>
           !facts.some(
             (f) =>
-              f.source === source && f.label === a.label && f.value === a.value,
+              f.source === source &&
+              f.value === a.value &&
+              (a.property ? a.property === f.property : f.label === a.label),
           ),
       );
     if (!missing(JSON.parse(person.facts)).length) continue;
     db.exec("BEGIN IMMEDIATE");
     try {
+      if (!allowed.get({ id })) {
+        db.exec("ROLLBACK");
+        continue;
+      }
       const facts = JSON.parse(get.get(id).facts);
-      const extra = missing(facts);
+      const extra = missing(facts).filter(
+        (f) => !f.property || allowed.get({ id: f.value.split(" ")[0] }),
+      );
       if (extra.length) {
         if (!facts.some((f) => f.source === source))
           db.exec(
@@ -210,6 +211,7 @@ async function retrieve(numbers) {
 export async function collect(db, watch = false, request = retrieve) {
   prepare(db);
   const cache = db.prepare("INSERT OR REPLACE INTO gnd_cache VALUES (?, ?, ?)");
+  const allowed = db.prepare(eligiblePerson);
   const status = db.prepare("SELECT value FROM meta WHERE key='status'");
   let cursor = -1;
   while (true) {
@@ -240,14 +242,25 @@ export async function collect(db, watch = false, request = retrieve) {
             await sleep(15000);
           }
         }
-        const batch = numbers.slice(i, i + 20);
+        const batch = numbers
+          .slice(i, i + 20)
+          .filter((n) => allowed.get({ id: pending.get(n) }));
+        if (!batch.length) {
+          if (i + 20 >= numbers.length) reconcile(db);
+          continue;
+        }
         const rows = await request(batch);
         db.exec("BEGIN IMMEDIATE");
         try {
           for (const n of batch) {
+            if (!allowed.get({ id: pending.get(n) })) continue;
             const found = rows.filter((r) => r.gndIdentifier === n);
             const data = found.length === 1 ? extract(found[0]) : null;
-            cache.run(n, Date.now(), data ? JSON.stringify(data) : null);
+            cache.run(
+              n,
+              Date.now(),
+              data?.id === pending.get(n) ? JSON.stringify(data) : null,
+            );
           }
           db.exec("COMMIT");
         } catch (e) {
