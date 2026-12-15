@@ -121,6 +121,32 @@ try {
       expect(archive).toContain("GND 90000000002");
       expect(archive).toContain("à vérifier");
       expect(archive).not.toContain("Q90000000002");
+      const placeReview = await page.evaluate(() => {
+        const el = document.createElement("div");
+        el.innerHTML = eventLine(
+          "birth",
+          "Naissance",
+          [{ kind: "birthPlace", value: "Lieu ancien", rank: "deprecated" }],
+          "1810",
+        );
+        const summary = el.querySelector("summary").textContent;
+        const proof = el.querySelector(".evidence").textContent;
+        const history = timelineRow(
+          {
+            kind: "deathPlace",
+            id: "demo",
+            name: "Exemple",
+            label: "Lieu fictif",
+            multiple: true,
+          },
+          0,
+        );
+        return { summary, proof, history };
+      });
+      expect(placeReview.summary).not.toContain("Lieu ancien");
+      expect(placeReview.summary).toContain("Lieu à vérifier");
+      expect(placeReview.proof).toContain("Lieu ancien");
+      expect(placeReview.history).toContain("Plusieurs lieux cités");
       const dualDay = await page.evaluate(() => {
         const el = document.createElement("div");
         el.innerHTML = eventLine(

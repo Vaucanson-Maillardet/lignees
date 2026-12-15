@@ -1093,3 +1093,71 @@ test("Dates MCP · pagination bornée, partitions stables et preuves publiques u
   assert.ok(update.revision > next.revision);
   assert.ok(!update.rows.some((r) => r.id === "z0"));
 });
+test("Un lieu principal commun même sans coordonnées, avec variantes et sépulture distinctes", async (t) => {
+  const { db, get } = await fixture(t);
+  db.exec(
+    "insert into labels values('main','Bourg fictif',NULL,NULL,'label'),('other','Autre lieu',10,20,'other')",
+  );
+  const place = (kind, target, rank, date) => ({
+    kind,
+    target,
+    rank,
+    date,
+    source: "test",
+  });
+  const facts = [
+    place("birthPlace", "place", "normal"),
+    place("birthPlace", "main", "preferred", "1810"),
+    place("birthPlace", "other", "deprecated"),
+    place("deathPlace", "other", "deprecated"),
+    place("burial", "place", "normal"),
+    place("residence", "other", "normal", "1820"),
+    place("residence", "other", "normal", "1830"),
+  ];
+  const save = () => {
+    db.prepare("update people set facts=? where id='s1'").run(
+      JSON.stringify(facts),
+    );
+    db.exec("insert into changes(id) values ('s1')");
+  };
+  save();
+  const first = await get("person?id=s1");
+  assert.equal(
+    first.facts.filter((f) => f.kind === "birthPlace" && !f.alternative).length,
+    1,
+  );
+  assert.equal(first.facts[1].multiple, true);
+  assert.equal(first.facts[3].alternative, true);
+  const event = (await get("history?id=s1")).find(
+    (e) => e.kind === "birthPlace",
+  );
+  assert.equal(event.label, "Bourg fictif");
+  assert.equal(event.multiple, true);
+  assert.equal(event.date, "1810-06");
+  for (const scope of ["", "?id=s1"]) {
+    const map = await get("map" + scope);
+    assert.deepEqual(
+      map.map((x) => x.kind),
+      ["burial", "residence", "residence"],
+    );
+  }
+  db.exec(
+    "update labels set lat=0,lon=0 where id='main';insert into changes(id) values ('s1')",
+  );
+  const point = (await get("map"))[0];
+  assert.equal(point.label, event.label);
+  assert.equal(point.date, event.date);
+  assert.equal(point.multiple, true);
+  assert.equal(point.target, "main");
+  facts[0].rank = "deprecated";
+  save();
+  assert.equal((await get("map"))[0].multiple, undefined);
+  assert.equal((await get("person?id=s1")).facts[1].multiple, undefined);
+  db.exec(
+    "update labels set lat=91 where id='main';insert into changes(id) values ('s1')",
+  );
+  assert.equal(
+    (await get("map")).some((x) => x.kind === "birthPlace"),
+    false,
+  );
+});

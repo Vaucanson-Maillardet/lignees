@@ -131,18 +131,46 @@ function reader(db, wasm, addresses) {
       (data.region ? 1 : 0)
     );
   }
+  // Choose the statement before looking up coordinates. A map pin cannot
+  // substitute a competing location simply because it has a geocode.
+  function principalPlace(facts, kind) {
+    let primary,
+      multiple = false;
+    for (const f of facts) {
+      if (f.kind !== kind || f.rank === "deprecated") continue;
+      if (
+        primary &&
+        (primary.target || primary.value) !== (f.target || f.value)
+      )
+        multiple = true;
+      if (!primary || priority(f) > priority(primary)) primary = f;
+    }
+    if (primary && multiple) primary.multiple = true;
+    return primary;
+  }
+  function located(place) {
+    return (
+      Number.isFinite(place?.lat) &&
+      Math.abs(place.lat) <= 90 &&
+      Number.isFinite(place?.lon) &&
+      Math.abs(place.lon) <= 180
+    );
+  }
   const cache = new Map();
   function sql(query) {
     if (!cache.has(query)) cache.set(query, db.prepare(query));
     return cache.get(query);
   }
   const notes = dateIndex(db);
-  function resolveDates(row) {
+  function resolveDates(row, parsed) {
     notes.apply(row);
     if (!row || (row.birth && row.death)) return row;
-    const facts = JSON.parse(
-      row.facts ?? sql("SELECT facts FROM people WHERE id=?").get(row.id).facts,
-    );
+    const facts = parsed
+      ? parsed
+      : JSON.parse(
+          row.facts ??
+            sql("SELECT facts FROM people WHERE id=?").get(row.id).facts,
+        );
     for (const kind of ["birth", "death"]) {
       row[kind] ??= consistentDate(
         facts
@@ -466,16 +494,11 @@ function reader(db, wasm, addresses) {
       row.noticeSource = true;
     }
     for (const kind of ["birthPlace", "deathPlace"]) {
-      const options = facts
-        .filter((f) => f.kind === kind)
-        .sort((a, b) => priority(b) - priority(a));
-      options.forEach((f, i) => {
-        f.alternative = i > 0;
-        f.multiple = new Set(options.map((o) => o.target || o.value)).size > 1;
-      });
+      const primary = principalPlace(facts, kind);
+      for (const f of facts) if (f.kind === kind) f.alternative = f !== primary;
     }
     const profile = {
-      ...resolveDates(row),
+      ...resolveDates(row, facts),
       facts,
       links: sql("SELECT " + edges + ",evidence FROM links WHERE a=? OR b=?")
         .all(id, id)
@@ -536,34 +559,67 @@ function reader(db, wasm, addresses) {
     };
   }
   let latestMap, mapVersion;
-  function map(id) {
+  function eventsFor(id, geographic) {
     const rev = revision();
-    if (!id && rev === mapVersion) return latestMap;
-    const rows =
-      sql(`SELECT p.id,p.name,l.lat,l.lon,l.label,l.id target,f.value->>'rank' rank,f.value->>'kind' kind,
-  coalesce(f.value->>'date',case f.value->>'kind' when 'birthPlace' then p.birth when 'deathPlace' then p.death end) date,l.source placeSource,f.value->>'source' source
-  FROM people p CROSS JOIN json_each(p.facts) f JOIN labels l ON l.id=(f.value->>'target')
-  WHERE ${id ? "p.id=? AND " : ""}l.lat BETWEEN -90 AND 90 AND l.lon BETWEEN -180 AND 180
-  AND coalesce(f.value->>'rank','')!='deprecated'
-  AND (f.value->>'kind') IN ('birthPlace','deathPlace','residence','burial','workPlace')
-  ORDER BY p.rowid DESC`).all(...(id ? [id] : []));
-    const unique = new Map();
-    for (const [i, r] of rows.entries()) {
-      const key = ["birthPlace", "deathPlace"].includes(r.kind)
-        ? r.id + r.kind
-        : i;
-      if (!unique.has(key) || priority(r) > priority(unique.get(key)))
-        unique.set(key, r);
+    if (geographic && !id && rev === mapVersion) return latestMap;
+    const rows = sql(
+      "SELECT id,name,birth,death,facts FROM people" +
+        (id ? " WHERE id=?" : geographic ? " ORDER BY rowid DESC" : ""),
+    ).iterate(...(id ? [id] : []));
+    const lookup = sql("SELECT label,lat,lon,source FROM labels WHERE id=?");
+    const labels = new Map(),
+      entries = [];
+    for (const row of rows) {
+      const facts = JSON.parse(row.facts);
+      const { name, id: personId, birth, death } = resolveDates(row, facts);
+      function add(kind, date, f) {
+        let place = f?.place;
+        if (f?.target) {
+          if (!labels.has(f.target)) labels.set(f.target, lookup.get(f.target));
+          place = labels.get(f.target);
+        }
+        if (geographic && (!f?.target || !located(place))) return;
+        if (!geographic && !date && !place?.label) return;
+        const item = {
+          id: personId,
+          name,
+          kind,
+          date: date || null,
+          label: place?.label ? location(f?.target, place.label) : "",
+        };
+        if (f?.multiple) item.multiple = true;
+        if (geographic)
+          Object.assign(item, {
+            target: f.target,
+            lat: place.lat,
+            lon: place.lon,
+            rank: f.rank ?? null,
+            source: f.source ?? null,
+            placeSource: place.source ?? null,
+          });
+        entries.push(item);
+      }
+      for (const [kind, date] of [
+        ["birthPlace", birth],
+        ["deathPlace", death],
+      ]) {
+        const f = principalPlace(facts, kind);
+        add(kind, date || f?.date, f);
+      }
+      for (const f of facts)
+        if (
+          (f.kind === "burial" ||
+            f.kind === "residence" ||
+            f.kind === "workPlace") &&
+          f.rank !== "deprecated"
+        )
+          add(f.kind, f.date, f);
     }
-    const result = [...unique.values()].map((r) => ({
-      ...r,
-      label: location(r.target, r.label),
-    }));
-    if (!id) {
-      latestMap = result;
+    if (geographic && !id) {
+      latestMap = entries;
       mapVersion = rev;
     }
-    return result;
+    return entries;
   }
   const supportsLocks = !!sql(
     "select 1 from sqlite_master where type='table' and name='protected_people'",
@@ -659,7 +715,7 @@ function reader(db, wasm, addresses) {
             "SELECT id,name,birth,death FROM people WHERE id IN (SELECT value FROM json_each(?)) ORDER BY rowid",
           )
             .all(json)
-            .map(resolveDates)
+            .map((row) => resolveDates(row))
             .map(local)
         : [];
     const reset = !valid || people.length !== ids.length;
@@ -917,51 +973,13 @@ function reader(db, wasm, addresses) {
           ).all(),
         };
       }
-      case "/api/history": {
-        const rows = sql(
-          "SELECT id,name,birth,death,facts FROM people" +
-            (id ? " WHERE id=?" : ""),
-        ).iterate(...(id ? [id] : []));
-        const entries = [];
-        for (const row of rows) {
-          const { name, id: personId, birth, death } = resolveDates(row);
-          const facts = JSON.parse(row.facts);
-          function add(kind, date, f) {
-            const label = f?.target
-              ? sql("SELECT label FROM labels WHERE id=?").get(f.target)?.label
-              : f?.place?.label;
-            if (!date && !label) return;
-            entries.push({
-              name,
-              id: personId,
-              kind,
-              date: date || null,
-              label: label ? location(f.target, label) : "",
-            });
-          }
-          for (const [kind, date] of [
-            ["birthPlace", birth],
-            ["deathPlace", death],
-          ]) {
-            const f = facts
-              .filter((f) => f.kind === kind && f.rank !== "deprecated")
-              .sort((a, b) => priority(b) - priority(a))[0];
-            add(kind, date || f?.date, f);
-          }
-          for (const f of facts)
-            if (
-              ["burial", "residence", "workPlace"].includes(f.kind) &&
-              f.rank !== "deprecated"
-            )
-              add(f.kind, f.date, f);
-        }
-        return entries;
-      }
+      case "/api/history":
+        return eventsFor(id, false);
       case "/api/forest":
         return {
           people: sql("SELECT id,name,birth,death FROM people ORDER BY rowid")
             .all()
-            .map(resolveDates),
+            .map((row) => resolveDates(row)),
           links: drawable(
             sql('SELECT a as "from",b as "to",kind,role FROM links').all(),
           ),
@@ -980,7 +998,7 @@ function reader(db, wasm, addresses) {
       case "/api/graph":
         return graph(id, bounded("depth", 12, 2), bounded("limit", 500, 100));
       case "/api/map":
-        return map(id);
+        return eventsFor(id, true);
       case "/api/path":
         return path(q.get("a"), q.get("b"));
       case "/api/search": {

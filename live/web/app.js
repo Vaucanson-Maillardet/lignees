@@ -940,25 +940,32 @@ function fold(key, title, body, count, open = false) {
 }
 function eventLine(kind, title, items, date, noteDate, gregorian, julian) {
   if (!items.length) return "";
-  const place =
-    items.find(
-      (f) =>
-        f.kind !== "archive" &&
-        f.kind !== "birth" &&
-        f.kind !== "death" &&
-        !f.alternative,
-    ) || items.find((f) => f.kind.endsWith("Place"));
+  const place = items.find(
+    (f) =>
+      f.kind !== "archive" &&
+      f.kind !== "birth" &&
+      f.kind !== "death" &&
+      f.rank !== "deprecated" &&
+      !f.alternative,
+  );
   const location = place ? factText(place) : "";
   const conflict = items.some(
     (f) => f.kind === "archive" && /divergence|à comparer/.test(f.label),
   );
-  const note = conflict
-    ? "Sources à comparer"
-    : items.some((f) => f.label?.endsWith("calendrier à vérifier"))
-      ? "Calendrier des sources à vérifier"
-      : place?.multiple
-        ? "Plusieurs lieux cités"
-        : "";
+  const note = [
+    conflict
+      ? "Sources à comparer"
+      : items.some((f) => f.label?.endsWith("calendrier à vérifier"))
+        ? "Calendrier des sources à vérifier"
+        : "",
+    place?.multiple
+      ? "Plusieurs lieux cités"
+      : !place && items.some((f) => f.kind === kind + "Place")
+        ? "Lieu à vérifier"
+        : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     '<details class="milestone" data-event="' +
     kind +
@@ -2459,7 +2466,9 @@ const eventHeight = 84;
 let chronology;
 function timelineRow(e, i) {
   const title =
-    (kinds[e.kind] || "Événement") + (e.label ? " · " + e.label : "");
+    (kinds[e.kind] || "Événement") +
+    (e.label ? " · " + e.label : "") +
+    (e.multiple ? " · Plusieurs lieux cités" : "");
   const date = eventDate(e) || "Non daté";
   return (
     '<button class="row ' +
@@ -2696,7 +2705,9 @@ function atlas() {
     const datedPoints = places
       .filter(
         (p) =>
-          p.date && ["birthPlace", "residence", "deathPlace"].includes(p.kind),
+          p.date &&
+          !p.multiple &&
+          ["birthPlace", "residence", "deathPlace"].includes(p.kind),
       )
       .sort(dated);
     for (let i = 1; i < datedPoints.length; i++) {
@@ -2791,7 +2802,12 @@ function atlas() {
           .events.map((p) =>
             row(
               p,
-              [kinds[p.kind] || "Événement", p.label, eventDate(p)]
+              [
+                kinds[p.kind] || "Événement",
+                p.label,
+                eventDate(p),
+                p.multiple ? "Plusieurs lieux cités" : "",
+              ]
                 .filter(Boolean)
                 .join(" · "),
             ),
