@@ -88,3 +88,41 @@ test("Reprise des lots actifs sans créer de nouvelle exploration", async (t) =>
   await saveSnapshot(db, join(dir, "lots.sqlite"), (r) => (report = r));
   assert.deepEqual(report, { mode: "campaign", lots: 1 });
 });
+
+test("Une collecte concurrente avance sans changer le contenu de la copie en cours", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "lignees-wal-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const active = join(dir, "active.sqlite"),
+    target = join(dir, "copy.sqlite");
+  const writer = init(active);
+  const { DatabaseSync } = await import("node:sqlite");
+  const reader = new DatabaseSync(active, { readOnly: true });
+  try {
+    writer.exec(
+      "CREATE TABLE payload(body blob);INSERT INTO payload VALUES(zeroblob(5242880))",
+    );
+    const insert = writer.prepare(
+      "insert into people(id,name,normalized,source,facts) values(?, 'Exemple','exemple','source','[]')",
+    );
+    insert.run("first");
+    const saving = saveSnapshot(reader, target);
+    insert.run("second");
+    assert.equal(await saving, 1);
+    assert.equal(reader.prepare("select count(*) n from people").get().n, 2);
+    const copy = new DatabaseSync(target, { readOnly: true });
+    try {
+      assert.deepEqual(
+        copy
+          .prepare("select id from people")
+          .all()
+          .map((row) => row.id),
+        ["first"],
+      );
+    } finally {
+      copy.close();
+    }
+  } finally {
+    reader.close();
+    writer.close();
+  }
+});
