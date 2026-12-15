@@ -860,3 +860,22 @@ test("Les relations à vérifier sont paginées et ne révèlent aucune preuve b
   db.exec("insert into changes(id) values('s1')");
   assert.deepEqual((await get("reviews")).rows, page.rows);
 });
+
+test("live · les suggestions suivent la file même sans nouvelle fiche", async (t) => {
+  const { db, get } = await fixture(t);
+  const route = "branches?sort=potential";
+  assert.deepEqual(await get(route), []);
+  db.exec(
+    "insert into edges(a,b,kind,source) values('s1','secret','parent','a'),('s4','secret','parent','b')",
+  );
+  assert.deepEqual(
+    (await get(route)).map((r) => r.bridges),
+    [1, 1],
+  );
+  assert.deepEqual(
+    (await get(route)).map((r) => r.pending),
+    [1, 1],
+  );
+  db.exec("update queue set state='done' where id='secret'");
+  assert.deepEqual(await get(route), []);
+});

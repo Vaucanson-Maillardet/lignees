@@ -114,7 +114,7 @@ export const relationVocabulary = {
     "Q13649246",
   ],
 };
-function describeEvidence(raw, kind) {
+export function describeEvidence(raw, kind) {
   const tags = new Set();
   let doubt;
   for (const proof of raw) {

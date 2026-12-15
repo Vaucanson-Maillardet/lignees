@@ -160,3 +160,40 @@ test("Une piste devenue privée après la sauvegarde disparaît de la campagne e
   out.exec("update people set description='Ref Q2'");
   assert.throws(() => checkExclusions(current, out), /refusé/);
 });
+
+import { relationVocabulary as vocab } from "../live/quality.mjs";
+test("Les ponts ignorent les cycles et les filiations contestées, même déclarées deux fois", (t) => {
+  const db = init(":memory:");
+  t.after(() => db.close());
+  const proof = JSON.stringify({
+    qualifiers: { P5102: [{ id: vocab.disputed[0] }] },
+  });
+  db.exec(`insert into people(id,name,normalized,source,facts) values('A','A','a','test','[]'),('B','B','b','test','[]');
+ insert into links values('A','B','parent',null,'test','[${proof}]');
+ insert into queue(id) values('X');
+ insert into edges(a,b,kind,source) values('X','A','parent','1'),('X','B','parent','2');`);
+  assert.deepEqual(
+    branchPicks(db, true).map((x) => x.bridges),
+    [1, 1],
+  );
+  db.exec(
+    `insert into edges(a,b,kind,source,evidence) values('X','A','parent','3','${proof}')`,
+  );
+  assert.deepEqual(
+    branchPicks(db, true).map((x) => [x.id, x.bridges]),
+    [["B", 0]],
+  );
+  db.exec(
+    "delete from edges where source='3'; update links set evidence='[]';insert into links values('B','A','parent',null,'test','[]')",
+  );
+  assert.deepEqual(
+    branchPicks(db, true).map((x) => x.bridges),
+    [1, 1],
+  );
+  db.exec("delete from queue");
+  assert.deepEqual(branchPicks(db, false), []);
+  db.exec(
+    "delete from links where a='B';insert into protected_people values('A','test')",
+  );
+  assert.deepEqual(branchPicks(db, false), []);
+});
