@@ -240,3 +240,16 @@ test(
     assert(!output.includes("secret"));
   },
 );
+test("File en attente, historique des mouvements et protection des références privées", async (t) => {
+  const { db, get } = await fixture(t);
+  db.exec(
+    "insert into queue(id,origin) values('s1','s2'),('new','s2');update queue set priority=2 where id='new';update queue set state='done' where id='s1'",
+  );
+  const history = await get("queue-history");
+  assert.equal(history.events[0].total, (await get("stats")).queue);
+  assert.equal(history.events[0].name, "Étoile-A");
+  assert.equal(history.events[0].removed, 1);
+  assert.equal(history.events[1].added, 2);
+  assert.equal(history.events[1].name, "B");
+  assert(!JSON.stringify(history).includes("secret"));
+});

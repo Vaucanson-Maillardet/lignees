@@ -50,19 +50,27 @@ for (const el of document.querySelectorAll(
   el.innerHTML = icon(el.dataset.tab || el.id) + el.textContent;
 const format = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 });
 const year = (d) => String(d || "").match(/^[+-]?\d+/)?.[0] || "";
+function euro(value) {
+  const match = /^([+-]?)(\d{1,7})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(
+    value || "",
+  );
+  if (!match) return value;
+  const [, sign, digits, month, day] = match;
+  const n = Number(digits);
+  if (!n) return "Année à préciser";
+  const suffix = sign === "-" ? " av. J.-C." : n < 1000 ? " ap. J.-C." : "";
+  return (
+    [day, month, String(n)].filter((v) => v && v !== "00").join("/") + suffix
+  );
+}
 const life = (p) =>
   p.birth && p.death
-    ? year(p.birth) + " – " + year(p.death)
+    ? euro(year(p.birth)) + " – " + euro(year(p.death))
     : p.birth
-      ? "° " + year(p.birth)
+      ? "° " + euro(year(p.birth))
       : p.death
-        ? "† " + year(p.death)
+        ? "† " + euro(year(p.death))
         : "Dates inconnues";
-const euro = (d) =>
-  /^[-+]?\d{1,6}(-\d\d){0,2}$/.test(d || "")
-    ? d.replace(/^-0*/, "").split("-").reverse().join("/") +
-      (d.startsWith("-") ? " av. J.-C." : "")
-    : d;
 let catalog = [],
   freeOnly = false;
 function panel(open) {
@@ -228,6 +236,14 @@ document.addEventListener(
 function update(counts) {
   const old = stats;
   stats = counts;
+  const plot = $("#queuePlot");
+  if (
+    dialog.open &&
+    plot &&
+    !Number(plot.dataset.before) &&
+    old?.queueRevision !== counts.queueRevision
+  )
+    queueSeries(0, !!Number(plot.dataset.all));
   setStatus(counts.status || "En direct", true);
   for (const [selectId, key] of Object.entries({
     total: "people",
@@ -259,6 +275,196 @@ $("#spectate").onclick = () => {
   follow(!spectator);
   if (spectator && stats?.last) select(stats.last.id, true);
 };
+let queueRequest = 0;
+function openQueue() {
+  modal(
+    "À explorer",
+    '<section id="queuePlot" aria-label="Évolution de la file"><p>Chargement…</p></section>',
+  );
+  queueSeries();
+}
+async function queueSeries(before = 0, all = false) {
+  const el = $("#queuePlot");
+  if (!el) return;
+  const token = ++queueRequest;
+  el.dataset.before = before;
+  el.dataset.all = Number(all);
+  try {
+    const history = await api("queue-history", { before });
+    if (token !== queueRequest || !el.isConnected) return;
+    const events = history.events;
+    const samples = history.samples;
+    const entries = events.slice().reverse();
+    if (!samples.length && !events.length) {
+      el.textContent = "Aucun historique enregistré.";
+      return;
+    }
+    const points = all
+      ? samples.concat(entries)
+      : entries.length
+        ? [
+            {
+              at: entries[0].at - 1,
+              total: entries[0].total - entries[0].added + entries[0].removed,
+            },
+            ...entries,
+          ]
+        : samples;
+    const fmt = (n) => format.format(n);
+    const signed = (n) => (n > 0 ? "+" + fmt(n) : fmt(n));
+    const time = (t) =>
+      new Date(t * 1000).toLocaleString("fr-FR", {
+        day: "2-digit",
+        month: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        timeZone: "Europe/Paris",
+      });
+    const first = points[0],
+      last = points.at(-1),
+      net = last.total - first.total;
+    const low = Math.min(...points.map((p) => p.total)),
+      high = Math.max(...points.map((p) => p.total));
+    const plotWidth = Math.max(440, Math.round(el.clientWidth));
+    const x = (p) =>
+      70 +
+      ((p.at - first.at) / Math.max(1, last.at - first.at)) * (plotWidth - 86);
+    const y = (p) =>
+      high === low ? 87 : 155 - ((p.total - low) / (high - low)) * 132;
+    const graph = points
+      .map((p, i) => (i ? "L" : "M") + x(p) + " " + y(p))
+      .join(" ");
+    const active = document.activeElement?.dataset.seq;
+    const oldScroll = el.querySelector(".movements")?.scrollTop || 0;
+    el.innerHTML =
+      '<div class="qTools"><strong>' +
+      fmt(last.total) +
+      "</strong><span>" +
+      signed(net) +
+      ' net</span><button id="qScale">' +
+      (all ? "Détail récent" : "Vue longue") +
+      "</button></div>" +
+      '<svg viewBox="0 0 ' +
+      plotWidth +
+      ' 194" class="qLine" role="img" aria-label="File de ' +
+      fmt(first.total) +
+      " à " +
+      fmt(last.total) +
+      ' références">' +
+      [...new Set([high, Math.round((high + low) / 2), low])]
+        .map(
+          (v) =>
+            '<text x="0" y="' +
+            (y({ total: v }) + 5) +
+            '">' +
+            fmt(v) +
+            '</text><path d="M66 ' +
+            y({ total: v }) +
+            "H" +
+            (plotWidth - 13) +
+            '" stroke="#dfe7df"/>',
+        )
+        .join("") +
+      '<path d="' +
+      graph +
+      '" fill="none" stroke="#155746" stroke-width="2.5"/>' +
+      points
+        .map(
+          (p, i) =>
+            '<circle cx="' +
+            x(p) +
+            '" cy="' +
+            y(p) +
+            '" r="' +
+            (i === points.length - 1 ? 5 : 3) +
+            '" fill="' +
+            (p.added < p.removed ? "#ba5625" : "#155746") +
+            '"><title>' +
+            time(p.at) +
+            " · " +
+            fmt(p.total) +
+            "</title></circle>",
+        )
+        .join("") +
+      '<text x="68" y="188">' +
+      time(first.at) +
+      '</text><text x="' +
+      (plotWidth - 13) +
+      '" text-anchor="end" y="188">' +
+      time(last.at) +
+      "</text></svg>" +
+      '<div class="qReadout" aria-live="polite"></div><div class="movements"><div class="qHeader"><span>Date et heure</span><span>Personne</span><span>Entrées</span><span>Sorties</span><span>Solde</span></div>' +
+      events
+        .map(
+          (p) =>
+            '<button data-seq="' +
+            p.first +
+            '" ' +
+            (p.id ? "" : "disabled") +
+            "><time>" +
+            time(p.at) +
+            "</time><span>" +
+            esc(p.name || "Sans fiche publique") +
+            "</span><b>+" +
+            fmt(p.added) +
+            "</b><i>−" +
+            fmt(p.removed) +
+            "</i><strong>" +
+            signed(p.added - p.removed) +
+            "</strong></button>",
+        )
+        .join("") +
+      "</div>" +
+      '<div class="qTools">' +
+      (history.before ? '<button id="qPrev">Plus ancien</button>' : "") +
+      (before ? '<button id="qNow">Retour au direct</button>' : "") +
+      "</div>";
+    const read = (p) => {
+      el.querySelector(".qReadout").textContent =
+        time(p.at) +
+        " · " +
+        fmt(p.total) +
+        (p.added == null
+          ? " · Relevé"
+          : " · " +
+            (p.name || "Sans fiche publique") +
+            " · " +
+            signed(p.added - p.removed));
+    };
+
+    const svg = el.querySelector(".qLine");
+    svg.onpointermove = (e) => {
+      const r = svg.getBoundingClientRect(),
+        at = ((e.clientX - r.left) * plotWidth) / r.width;
+      read(
+        points.reduce((a, b) =>
+          Math.abs(x(a) - at) < Math.abs(x(b) - at) ? a : b,
+        ),
+      );
+    };
+    svg.onpointerleave = () => (el.querySelector(".qReadout").textContent = "");
+    const list = el.querySelector(".movements");
+    list.scrollTop = oldScroll;
+    Array.from(list.querySelectorAll("button")).forEach((btn, i) => {
+      const p = events[i];
+      btn.onfocus = btn.onpointerenter = () => read(p);
+      if (p.id)
+        btn.onclick = () => {
+          dialog.close();
+          select(p.id);
+        };
+      if (btn.dataset.seq === active) btn.focus({ preventScroll: true });
+    });
+    $("#qScale").onclick = () => queueSeries(before, !all);
+    if ($("#qPrev")) $("#qPrev").onclick = () => queueSeries(history.before);
+    if ($("#qNow")) $("#qNow").onclick = () => queueSeries();
+  } catch {
+    if (token === queueRequest)
+      el.textContent = "Historique momentanément indisponible.";
+  }
+}
+$("#queueHistory").onclick = openQueue;
 $("#latest").onclick = () => select(stats?.last?.id);
 function isParent(l) {
   return ["parent", "adoptive"].includes(l.kind);
@@ -303,7 +509,7 @@ const tidy = (v) =>
     .trim()
     .replace(/\s+/gu, " ")
     .replace(/\s*,\s*/g, ", ")
-    .replace(/\b\d{4}-\d\d-\d\d\b/g, euro);
+    .replace(/(?<![\d\w])[+-]?\d{4,7}-\d\d-\d\d\b/g, euro);
 const norm = (s) =>
   tidy(s).normalize("NFC").toLocaleLowerCase("fr").replaceAll("’", "'");
 const groupBy = (list, get) => {

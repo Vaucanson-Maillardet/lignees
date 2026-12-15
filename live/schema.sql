@@ -26,3 +26,23 @@ CREATE INDEX IF NOT EXISTS left_pending ON edges(a);
 CREATE INDEX IF NOT EXISTS right_pending ON edges(b);
 CREATE TABLE IF NOT EXISTS review(id TEXT,reason TEXT,source TEXT,PRIMARY KEY(id,reason));
 CREATE TABLE IF NOT EXISTS aliases(alias TEXT PRIMARY KEY,id TEXT);
+-- Only changes in pending membership count. A priority update is not an entry.
+CREATE TABLE IF NOT EXISTS queue_samples(at INTEGER PRIMARY KEY,total INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS queue_events(
+ seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT,
+ delta INTEGER NOT NULL, total INTEGER NOT NULL
+);
+INSERT INTO queue_samples SELECT unixepoch(),count(*) FROM queue WHERE state='pending'
+ HAVING NOT EXISTS(SELECT 1 FROM queue_samples);
+CREATE TRIGGER IF NOT EXISTS queue_enter AFTER INSERT ON queue WHEN NEW.state='pending' BEGIN
+ INSERT INTO queue_events(at,actor,delta,total) VALUES(unixepoch(),NEW.origin,1,1+coalesce((SELECT total FROM queue_events ORDER BY seq DESC LIMIT 1),(SELECT total FROM queue_samples ORDER BY at DESC LIMIT 1)));
+END;
+CREATE TRIGGER IF NOT EXISTS queue_transition AFTER UPDATE OF state ON queue
+ WHEN (NEW.state='pending')<>(OLD.state='pending') BEGIN
+ INSERT INTO queue_events(at,actor,delta,total)
+ SELECT unixepoch(),NEW.id,d,d+coalesce((SELECT total FROM queue_events ORDER BY seq DESC LIMIT 1),(SELECT total FROM queue_samples ORDER BY at DESC LIMIT 1))
+ FROM (SELECT CASE WHEN NEW.state='pending' THEN 1 ELSE -1 END d);
+END;
+CREATE TRIGGER IF NOT EXISTS queue_leave AFTER DELETE ON queue WHEN OLD.state='pending' BEGIN
+ INSERT INTO queue_events(at,actor,delta,total) VALUES(unixepoch(),OLD.id,-1,coalesce((SELECT total FROM queue_events ORDER BY seq DESC LIMIT 1),(SELECT total FROM queue_samples ORDER BY at DESC LIMIT 1))-1);
+END;

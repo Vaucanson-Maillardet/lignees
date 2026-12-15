@@ -100,6 +100,11 @@ function reader(db, wasm, addresses) {
         sql("SELECT id,name FROM people ORDER BY rowid DESC LIMIT 1").get() ??
         null,
       rate: count("people WHERE created>unixepoch()-60"),
+      queueRevision: sql(
+        "SELECT 1 FROM sqlite_master WHERE name='queue_events'",
+      ).get()
+        ? sql("SELECT max(seq) n FROM queue_events").get().n
+        : 0,
       revision: revision(),
       status: meta.status || "En attente",
       target: Number(meta.target || 10000),
@@ -220,6 +225,44 @@ function reader(db, wasm, addresses) {
     switch (route) {
       case "/api/stats":
         return stats();
+      case "/api/queue-history": {
+        if (
+          !sql(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='queue_events'",
+          ).get()
+        )
+          return { samples: [], events: [] };
+        const before = Number(q.get("before")) || Number.MAX_SAFE_INTEGER;
+        const rows = sql(`SELECT e.seq,e.at,e.actor,e.delta,e.total,p.name
+         FROM queue_events e LEFT JOIN people p ON p.id=e.actor
+         WHERE e.seq<? ORDER BY e.seq DESC LIMIT 2001`).all(before);
+        const events = [];
+        for (const r of rows) {
+          let event = events.at(-1);
+          if (!event || event.key !== r.actor || event.at - r.at > 1) {
+            if (events.length === 200) break;
+            event = {
+              at: r.at,
+              total: r.total,
+              key: r.actor,
+              id: r.name ? r.actor : null,
+              name: r.name,
+              added: 0,
+              removed: 0,
+            };
+            events.push(event);
+          }
+          if (r.delta > 0) event.added++;
+          else event.removed++;
+          event.first = r.seq;
+        }
+        const oldest = events.at(-1)?.first;
+        return {
+          samples: sql("SELECT at,total FROM queue_samples ORDER BY at").all(),
+          events: events.map(({ key, ...item }) => item),
+          before: oldest > 1 ? oldest : null,
+        };
+      }
       case "/api/exploration": {
         const initialized = !!sql(
           "SELECT 1 FROM sqlite_master WHERE type='table' AND name='walks'",

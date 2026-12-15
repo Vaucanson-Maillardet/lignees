@@ -1138,3 +1138,178 @@ details summary {
   cursor: pointer;
   text-align: left;
 }
+.queueStat {
+  position: relative;
+}
+#queueHistory {
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  line-height: inherit;
+  white-space: nowrap;
+}
+#queueHistory::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+#queueHistory svg {
+  color: #17634f;
+  vertical-align: middle;
+}
+#queueHistory:hover {
+  text-decoration: underline;
+}
+#queuePlot .qLine {
+  width: 100%;
+  height: auto;
+  display: block;
+  font: 14px system-ui;
+  fill: #476559;
+  touch-action: pan-y;
+}
+.qTools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 0;
+  font-size: 13px;
+  color: #516c60;
+}
+.qTools strong {
+  font-size: 23px;
+  color: #154c40;
+}
+.qTools button {
+  margin-left: auto;
+  border: 1px solid #d5e0d9;
+  padding: 5px 9px;
+}
+.qReadout {
+  min-height: 32px;
+  font-size: 13px;
+  color: #145641;
+  padding: 6px 0;
+}
+.movements {
+  overflow: auto;
+  max-height: 34vh;
+}
+.movements button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 112px minmax(0, 1fr) repeat(3, 44px);
+  gap: 4px;
+  text-align: left;
+  align-items: center;
+  border-top: 1px solid #e1e9e3;
+  padding: 10px 4px;
+  font-size: 13px;
+}
+.movements button:disabled {
+  opacity: 1;
+  color: #586e67;
+}
+.movements time {
+  font-size: 11px;
+}
+.movements i,
+.movements b,
+.movements strong {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.movements b {
+  color: #17634f;
+}
+.movements i {
+  color: #a44925;
+  font-style: normal;
+}
+.movements button:hover {
+  background: #edf5ee;
+}
+@media (max-width: 600px) {
+  .movements button {
+    grid-template-columns: minmax(0, 1fr) repeat(3, 34px);
+    font-size: 12px;
+  }
+  .movements time {
+    grid-column: 1/-1;
+  }
+  .qTools {
+    gap: 4px;
+    font-size: 11px;
+  }
+  .qTools strong {
+    font-size: 18px;
+  }
+  #queueHistory svg {
+    display: none;
+  }
+}
+dialog:has(#queuePlot) {
+  width: min(960px, 94vw);
+  max-height: 92dvh;
+}
+#queuePlot .qLine text {
+  stroke: none;
+  fill: #52675f;
+  font-size: 13px;
+  font-weight: 450;
+}
+#queuePlot .qLine {
+  stroke: none;
+}
+#queuePlot .qReadout {
+  min-height: 26px;
+  padding: 2px 0;
+}
+#queuePlot .qTools:empty {
+  display: none;
+}
+#queuePlot .movements {
+  max-height: 36dvh;
+}
+#queuePlot .movements button,
+#queuePlot .qHeader {
+  display: grid;
+  grid-template-columns: 145px minmax(0, 1fr) repeat(3, 86px);
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 0;
+}
+#queuePlot .qHeader {
+  position: sticky;
+  top: 0;
+  background: #edf3ee;
+  z-index: 2;
+  font-weight: 600;
+  font-size: 13px;
+  color: #294a40;
+}
+#queuePlot .qHeader span:nth-child(n + 3) {
+  text-align: right;
+}
+#queuePlot .movements time {
+  font-size: 13px;
+}
+@media (max-width: 735px) {
+  #queuePlot .movements button,
+  #queuePlot .qHeader {
+    grid-template-columns: minmax(0, 1fr) repeat(3, 51px);
+    font-size: 11px;
+    gap: 3px;
+    padding: 8px 3px;
+  }
+  #queuePlot .movements time,
+  #queuePlot .qHeader span:first-child {
+    grid-column: 1/-1;
+    font-size: 10px;
+    color: #637a70;
+  }
+  #queuePlot .qLine text {
+    font-size: 15px;
+  }
+}

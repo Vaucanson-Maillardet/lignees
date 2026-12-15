@@ -43,6 +43,24 @@ try {
       );
       const $ = (selector) => page.locator(selector);
       await expect($("#total")).toHaveText("0");
+      await $("#queueHistory").click();
+      await expect($(".qHeader span")).toHaveCount(5);
+      await expect($(".qLine")).toBeVisible();
+      expect(
+        await $("dialog").evaluate((el) => el.scrollWidth === el.clientWidth),
+      ).toBe(true);
+      await $("#close").click();
+      expect(
+        await page.evaluate(() => [
+          life({ birth: "-0006", death: "0030" }),
+          euro("0066-05-04"),
+          euro("1926-04-21"),
+        ]),
+      ).toEqual([
+        "6 av. J.-C. – 30 ap. J.-C.",
+        "04/05/66 ap. J.-C.",
+        "21/04/1926",
+      ]);
       const source = "https://example.invalid/";
       for (const p of demo.places)
         db.prepare("INSERT INTO labels VALUES(?,?,?,?,?)").run(
