@@ -2096,7 +2096,9 @@ function zoom(factor, px = width / 2, py = height / 2) {
       tab === "map" ? 180 : 5,
       Math.max(
         tab === "tree" || tab === "catalog"
-          ? 0.001
+          ? tab === "tree" && packed?.source?.components[0]?.descent
+            ? 0.000001
+            : 0.001
           : tab === "circle"
             ? 1
             : tab === "map"
@@ -2326,11 +2328,11 @@ function node(p, x, y, k) {
     "</g>"
   );
 }
-function clusterCard(x, y, w, h, n, active, free) {
+function clusterCard(x, y, w, h, n, active, free, targetX = x, targetY = y) {
   const fill = active ? "#165849" : free ? "#fbe6cb" : "#dcece5";
   const color = active ? "white" : free ? "#85420d" : "#18594b";
   const label = n.toLocaleString("fr-FR");
-  return `<g role="button" tabindex="0" data-cluster="${n}" data-x="${x}" data-y="${y}" aria-label="Zoomer sur ${label} fiches" style="cursor:zoom-in"><rect x="${x - w / 2 + 1}" y="${y - h / 2 + 1}" width="${Math.max(1, w - 2)}" height="${Math.max(1, h - 2)}" rx="5" fill="${fill}"/>${w > label.length * 7 + 6 && h > 17 ? '<text text-anchor="middle" x="' + x + '" y="' + (y + 4) + '" fill="' + color + '" font-size="12">' + label + "</text>" : ""}<title>${label} fiches</title></g>`;
+  return `<g role="button" tabindex="0" data-cluster="${n}" data-x="${targetX}" data-y="${targetY}" aria-label="Zoomer sur ${label} fiches" style="cursor:zoom-in"><rect x="${x - w / 2 + 1}" y="${y - h / 2 + 1}" width="${Math.max(1, w - 2)}" height="${Math.max(1, h - 2)}" rx="5" fill="${fill}"/>${w > label.length * 7 + 6 && h > 17 ? '<text text-anchor="middle" x="' + x + '" y="' + (y + 4) + '" fill="' + color + '" font-size="12">' + label + "</text>" : ""}<title>${label} fiches</title></g>`;
 }
 function expandCluster(e) {
   const tile = e.target.closest("[data-cluster]");
