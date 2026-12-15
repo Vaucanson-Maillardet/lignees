@@ -1,3 +1,5 @@
+import { frenchName, frenchText, needsFrench } from "./french.mjs";
+import { metrics } from "./metrics.mjs";
 import { consistentDate } from "./date.mjs";
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
@@ -90,7 +92,9 @@ export function discovery(db, id) {
 function reader(db, wasm, addresses) {
   function location(target, label) {
     const data = addresses[target] || {};
-    const parts = [label, data.region, data.country].filter(Boolean);
+    const parts = [label, data.region, data.country]
+      .filter(Boolean)
+      .map(frenchText);
     return [...new Set(parts)].join(", ");
   }
   function priority(f) {
@@ -184,6 +188,8 @@ function reader(db, wasm, addresses) {
       "SELECT " + fields + ",source,facts FROM people WHERE id=?",
     ).get(id);
     if (!row) return null;
+    row.originalName = row.name;
+    row.descriptionFr = frenchText(row.description);
     const facts = JSON.parse(row.facts);
     for (const f of facts) {
       if (!f.target) continue;
@@ -192,6 +198,12 @@ function reader(db, wasm, addresses) {
       ).get(f.target);
       if (label) {
         f.value = label.label || f.value;
+        if (
+          ["office", "occupation", "country", "language", "cause"].includes(
+            f.kind,
+          )
+        )
+          f.valueFr = frenchText(f.value);
         f.labelSource = label.source;
         if (places.includes(f.kind))
           f.place = {
@@ -201,13 +213,30 @@ function reader(db, wasm, addresses) {
           };
       } else f.value = person(f.target)?.name || f.value;
     }
+    if (
+      needsFrench(row.descriptionFr) &&
+      !/^monarch of /i.test(row.descriptionFr)
+    ) {
+      const roles = facts
+        .filter(
+          (f) =>
+            f.kind === "occupation" &&
+            f.rank !== "deprecated" &&
+            f.valueFr &&
+            !needsFrench(f.valueFr) &&
+            !/^Q\d+$/.test(f.valueFr),
+        )
+        .map((f) => f.valueFr);
+      row.descriptionFr = [...new Set(roles)].slice(0, 2).join(" · ");
+      row.noticeSource = true;
+    }
     for (const kind of ["birthPlace", "deathPlace"]) {
       const options = facts
         .filter((f) => f.kind === kind)
         .sort((a, b) => priority(b) - priority(a));
       options.forEach((f, i) => {
         f.alternative = i > 0;
-        f.multiple = options.length > 1;
+        f.multiple = new Set(options.map((o) => o.target || o.value)).size > 1;
       });
     }
     return {
@@ -267,7 +296,37 @@ function reader(db, wasm, addresses) {
     }
     return result;
   }
+  const displayNames = new Map();
+  function local(row) {
+    if (!row?.name) return row;
+    if (!displayNames.has(row.name)) {
+      if (displayNames.size > 20000) displayNames.clear();
+      displayNames.set(row.name, frenchName(row.name));
+    }
+    row.name = displayNames.get(row.name);
+    return row;
+  }
   function api(route, q) {
+    const data = rawApi(route, q);
+    if (Array.isArray(data)) data.forEach(local);
+    else if (data) {
+      local(data);
+      local(data.last);
+      local(data.center);
+      for (const rows of [
+        data.people,
+        data.incoming,
+        data.outgoing,
+        data.events,
+        data.top,
+      ])
+        if (Array.isArray(rows)) rows.forEach(local);
+      if (route === "/api/person") for (const e of data.links) local(e.other);
+    }
+    return data;
+  }
+  let aliases, aliasesRev;
+  function rawApi(route, q) {
     const id = q.get("id");
     const bounded = (key, max, n) =>
       Math.max(1, Math.min(max, Number.parseInt(q.get(key), 10) || n));
@@ -283,6 +342,8 @@ function reader(db, wasm, addresses) {
         return discovery(db, id);
       case "/api/stats":
         return stats();
+      case "/api/metrics":
+        return metrics(db, q.get("kind") === "links");
       case "/api/branches": {
         const ranked = q.get("sort") === "potential";
         const picks = sql(`WITH candidates AS (
@@ -424,20 +485,41 @@ function reader(db, wasm, addresses) {
           return sql(
             "SELECT " + fields + " FROM people ORDER BY rowid DESC LIMIT 30",
           ).all();
-        // Scan only the name index, then look up at most 30 full rows.
+        if (aliasesRev !== revision()) {
+          aliasesRev = revision();
+          aliases = sql("select id,name from people")
+            .all()
+            .flatMap((p) => {
+              const fr = frenchName(p.name);
+              return fr !== p.name ? [{ id: p.id, key: normalize(fr) }] : [];
+            });
+        }
+        const extra = aliases
+          .filter((a) => a.key.includes(term))
+          .slice(0, 30)
+          .map((a) => a.id);
+
         return sql(
           "SELECT " +
             fields +
-            ` FROM people WHERE id=? OR rowid IN
+            ` FROM people WHERE id=? OR id in (select value from json_each(?)) OR rowid IN
             (SELECT rowid FROM people INDEXED BY person_name
              WHERE instr(normalized,?)>0 ORDER BY normalized=? DESC,normalized LIMIT 30)
             ORDER BY id=? DESC, normalized=? DESC,normalized LIMIT 30`,
-        ).all(term.toUpperCase(), term, term, term.toUpperCase(), term);
+        ).all(
+          term.toUpperCase(),
+          JSON.stringify(extra),
+          term,
+          term,
+          term.toUpperCase(),
+          term,
+        );
       }
     }
   }
   function batch(since) {
     const current = stats();
+    local(current.last);
     const changed =
       since == null
         ? []

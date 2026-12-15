@@ -1141,23 +1141,23 @@ details summary {
 .queueStat {
   position: relative;
 }
-#queueHistory {
+:is(#queueHistory, .metricButton) {
   font: inherit;
   color: inherit;
   padding: 0;
   line-height: inherit;
   white-space: nowrap;
 }
-#queueHistory::before {
+:is(#queueHistory, .metricButton)::before {
   content: "";
   position: absolute;
   inset: 0;
 }
-#queueHistory svg {
+:is(#queueHistory, .metricButton) svg {
   color: #17634f;
   vertical-align: middle;
 }
-#queueHistory:hover {
+:is(#queueHistory, .metricButton):hover {
   text-decoration: underline;
 }
 #queuePlot .qLine {
@@ -1244,7 +1244,7 @@ details summary {
   .qTools strong {
     font-size: 18px;
   }
-  #queueHistory svg {
+  :is(#queueHistory, .metricButton) svg {
     display: none;
   }
 }
@@ -1381,4 +1381,56 @@ dialog:has(#wikinet) :is(h2, button, select) {
   margin-left: auto;
   background: transparent;
   text-decoration: underline;
+}
+dialog:has(#metrics) {
+  width: min(94vw, 1060px);
+  max-height: 92dvh;
+}
+#metrics svg {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+}
+.metricCols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 32px;
+  margin-top: 18px;
+}
+.metricTotal strong {
+  font-size: 26px;
+  margin-right: 8px;
+}
+.metricRow {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  position: relative;
+  border-bottom: 1px solid #dfe7df;
+  text-align: left;
+  font-size: 14px;
+}
+.metricRow b {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.metricRow i {
+  position: absolute;
+  height: 3px;
+  bottom: 0;
+  background: #387967;
+  left: 0;
+}
+#metrics button:hover {
+  color: #17634f;
+  text-decoration: underline;
+}
+@media (max-width: 680px) {
+  .metricCols {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
 }

@@ -43,6 +43,11 @@ try {
       );
       const $ = (selector) => page.locator(selector);
       await expect($("#total")).toHaveText("0");
+      for (const metric of ["total", "relations"]) {
+        await $("#" + metric + "Stats").click();
+        await expect($("#metrics .metricTotal")).toBeVisible();
+        await page.keyboard.press("Escape");
+      }
       await $("#queueHistory").click();
       await expect($(".qHeader span")).toHaveCount(5);
       await expect($(".qLine")).toBeVisible();

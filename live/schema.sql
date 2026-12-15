@@ -47,3 +47,11 @@ CREATE TRIGGER IF NOT EXISTS queue_leave AFTER DELETE ON queue WHEN OLD.state='p
  INSERT INTO queue_events(at,actor,delta,total) VALUES(unixepoch(),OLD.id,-1,coalesce((SELECT total FROM queue_events ORDER BY seq DESC LIMIT 1),(SELECT total FROM queue_samples ORDER BY at DESC LIMIT 1))-1);
 END;
 CREATE TABLE IF NOT EXISTS protected_people(id TEXT PRIMARY KEY,source TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS link_counts(seq INTEGER PRIMARY KEY,at INTEGER NOT NULL,total INTEGER NOT NULL);
+INSERT INTO link_counts(at,total) SELECT unixepoch(),(SELECT count(*) FROM links) WHERE NOT EXISTS(SELECT 1 FROM link_counts);
+CREATE TRIGGER IF NOT EXISTS link_plus AFTER INSERT ON links BEGIN
+ INSERT INTO link_counts(at,total) SELECT unixepoch(),total+1 FROM link_counts ORDER BY seq DESC LIMIT 1;
+END;
+CREATE TRIGGER IF NOT EXISTS link_minus AFTER DELETE ON links BEGIN
+ INSERT INTO link_counts(at,total) SELECT unixepoch(),total-1 FROM link_counts ORDER BY seq DESC LIMIT 1;
+END;

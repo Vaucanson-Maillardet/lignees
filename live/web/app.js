@@ -71,7 +71,7 @@ const life = (p) =>
       ? "° " + euro(year(p.birth))
       : p.death
         ? "† " + euro(year(p.death))
-        : "Dates inconnues";
+        : "Années non précisées";
 let catalog = [],
   freeOnly = false;
 function panel(open) {
@@ -243,6 +243,11 @@ document.addEventListener(
 function update(counts) {
   const old = stats;
   stats = counts;
+  if (
+    dialog.open &&
+    (old?.people !== counts.people || old?.links !== counts.links)
+  )
+    $("#metrics")?.refresh?.();
   if (
     dialog.open &&
     (old?.people !== counts.people || old?.links !== counts.links)
@@ -694,8 +699,28 @@ function french(value) {
       .join(", "),
   );
 }
+function periodLabel(f) {
+  const prec = f.time?.precision;
+  if (!prec || prec >= 9) return "";
+  const y = Number(year(f.date || f.value)),
+    n = Math.abs(y);
+  if (!n) return "Époque à préciser";
+  const era = y < 0 ? " av. J.-C." : n < 1000 ? " ap. J.-C." : "";
+  if (prec === 8) return "Années " + Math.floor(n / 10) * 10 + era;
+  if (prec === 7 || prec === 6) {
+    const unit = Math.ceil(n / (prec === 7 ? 100 : 1000));
+    return (
+      unit +
+      (unit === 1 ? "er" : "e") +
+      (prec === 7 ? " siècle" : " millénaire") +
+      era
+    );
+  }
+  return "Époque approximative";
+}
 function factText(f) {
-  const value = tidy(f.place?.label || f.value || f.date);
+  if (periodLabel(f)) return periodLabel(f);
+  const value = tidy(f.place?.label || f.valueFr || f.value || f.date);
   if (/^Q\d+$/.test(value)) return "Libellé à préciser";
   return ["birth", "death"].includes(f.kind)
     ? euro(value)
@@ -704,6 +729,8 @@ function factText(f) {
       : french(value);
 }
 function duration(f) {
+  if (f.date && !f.end) return "À partir de " + euro(f.date);
+  if (!f.date && f.end) return "Jusqu’à " + euro(f.end);
   return [f.date ? "Du " + euro(f.date) : "", f.end ? "au " + euro(f.end) : ""]
     .filter(Boolean)
     .join(" ")
@@ -831,7 +858,17 @@ function eventLine(kind, title, items, date) {
     '</span><span class="eventInfo"><span class="when"><b>' +
     esc(title) +
     "</b><time>" +
-    esc(euro(date) || "") +
+    esc(
+      euro(date) ||
+        [
+          ...new Set(
+            items
+              .filter((f) => f.kind === kind && f.rank !== "deprecated")
+              .map(periodLabel)
+              .filter(Boolean),
+          ),
+        ].join(" ou "),
+    ) +
     "</time></span>" +
     (location ? "<span>" + esc(location) + "</span>" : "") +
     (note ? "<small>" + note + "</small>" : "") +
@@ -1194,7 +1231,7 @@ function profile(p) {
     fold(key, title, keys.map(field).join(""));
   const name = capital(p.name);
   const description = tidy(p.description);
-  const subtitle = french(p.descriptionFr || description).replace(
+  const subtitle = french(p.descriptionFr ?? description).replace(
     /\s*\((\d{3,4})\s*[-–—]\s*(\d{3,4})\)$/,
     (s, a, b) => (a === year(p.birth) && b === year(p.death) ? "" : s),
   );
@@ -1278,11 +1315,18 @@ function profile(p) {
     context +
     sources +
     fold("other", "Autres informations", rest) +
-    (norm(subtitle) !== norm(description) && description
+    (((p.noticeSource || norm(subtitle) !== norm(description)) &&
+      description) ||
+    (p.originalName && p.originalName !== p.name)
       ? fold(
           "original",
           "Notice originale",
-          '<p class="bio">' + esc(capital(p.description)) + "</p>",
+          '<p class="bio">' +
+            (p.originalName !== p.name
+              ? esc(p.originalName || "") + "<br>"
+              : "") +
+            esc(p.description || "") +
+            "</p>",
         )
       : "");
   detail.querySelectorAll("details").forEach((el, i) => {
@@ -2900,4 +2944,141 @@ async function openWeb(id) {
     },
     { once: true },
   );
+}
+$("#totalStats").onclick = () => openMetrics("people");
+$("#relationsStats").onclick = () => openMetrics("links");
+function openMetrics(kind) {
+  const links = kind === "links";
+  modal(
+    links ? "Relations" : "Fiches individuelles",
+    '<section id="metrics">Chargement…</section>',
+  );
+  const box = $("#metrics");
+  let seq = 0;
+  box.refresh = async () => {
+    const token = ++seq;
+    try {
+      const { total, free, parts, top, timeline } = await api("metrics", {
+        kind,
+      });
+      if (!box.isConnected || seq !== token) return;
+      const labels = {
+        parent: "Liens parent-enfant",
+        spouse: "Mariages",
+        divorce: "Divorces",
+        sibling: "Fratrie",
+        twin: "Jumeaux",
+        partner: "Partenaires",
+        both: "Naissance et décès datés",
+        birth: "Naissance uniquement",
+        death: "Décès uniquement",
+        unknown: "Années non précisées",
+      };
+      const fmt = (n) => format.format(n);
+      const stamp = (t) =>
+        new Date(t * 1000).toLocaleString("fr-FR", {
+          day: "2-digit",
+          month: "2-digit",
+          hour: "2-digit",
+          second: "2-digit",
+          minute: "2-digit",
+          timeZone: "Europe/Paris",
+        });
+      const first = timeline[0],
+        last = timeline.at(-1);
+      let chart = first
+        ? "<p>Premier relevé le " +
+          stamp(first.at) +
+          ". La courbe apparaîtra au prochain changement.</p>"
+        : "<p>Historique indisponible pour cette édition.</p>";
+      if (last && last.at > first.at) {
+        const lo = Math.min(...timeline.map((p) => p.total)),
+          hi = Math.max(...timeline.map((p) => p.total));
+        const points = timeline
+          .map(({ at, total }) =>
+            [
+              +(8 + (784 * (at - first.at)) / (last.at - first.at)).toFixed(2),
+              +(148 - (136 * (total - lo)) / Math.max(1, hi - lo)).toFixed(2),
+            ].join(","),
+          )
+          .join(" ");
+        const markers = points
+          .split(" ")
+          .map((pt, i) => {
+            const [x, y] = pt.split(",");
+            return (
+              '<circle cx="' +
+              x +
+              '" cy="' +
+              y +
+              '" r="4" fill="transparent"><title>' +
+              stamp(timeline[i].at) +
+              " · " +
+              fmt(timeline[i].total) +
+              "</title></circle>"
+            );
+          })
+          .join("");
+        chart =
+          '<svg role="img" aria-label="Évolution du total" viewBox="0 0 800 160"><polygon points="8,156 ' +
+          points +
+          ' 792,156" fill="#e6f3eb"/><polyline fill="none" stroke="#165849" stroke-width="3" points="' +
+          points +
+          '"/>' +
+          markers +
+          '</svg><div class="split"><small>' +
+          stamp(first.at) +
+          " · " +
+          fmt(first.total) +
+          "</small><small>" +
+          stamp(last.at) +
+          " · " +
+          fmt(last.total) +
+          "</small></div>";
+      }
+      box.innerHTML =
+        '<div class="metricTotal"><strong>' +
+        fmt(total) +
+        "</strong> " +
+        (links
+          ? "relations enregistrées"
+          : "fiches dont " + fmt(free) + " sans lien familial") +
+        "</div>" +
+        chart +
+        '<div class="metricCols"><section><h3>' +
+        (links ? "Types de relations" : "Dates renseignées") +
+        "</h3>" +
+        parts
+          .map(
+            ({ kind, n }) =>
+              '<div class="metricRow"><span>' +
+              esc(labels[kind] || "Autres liens") +
+              "</span><b>" +
+              fmt(n) +
+              '</b><i style="width:' +
+              (100 * n) / Math.max(1, total) +
+              '%"></i></div>',
+          )
+          .join("") +
+        "</section><section><h3>" +
+        (links ? "Nombre de proches distincts" : "Dernières fiches ajoutées") +
+        "</h3>" +
+        top
+          .map(
+            (p) =>
+              '<button class="metricRow" data-id="' +
+              esc(p.id) +
+              '"><span>' +
+              esc(p.name) +
+              "</span><b>" +
+              (links ? fmt(p.n) : stamp(p.created)) +
+              "</b></button>",
+          )
+          .join("") +
+        "</section></div>";
+    } catch {
+      box.textContent = "Statistiques indisponibles.";
+    }
+  };
+  box.refresh();
 }

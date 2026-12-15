@@ -81,6 +81,8 @@ export function snapshot(src, out) {
         source,
         property,
         date,
+        end,
+        time,
         captured,
         refs,
         qualifiers,
@@ -103,6 +105,8 @@ export function snapshot(src, out) {
         source,
         property,
         date,
+        end,
+        time,
         captured,
         refs,
         qualifiers: publicQualifiers(qualifiers),
@@ -160,7 +164,7 @@ export function snapshot(src, out) {
     add.run(++pos, r.id, Math.ceil(pos / 100));
   }
   out.exec(
-    "delete from queue_events; delete from queue_samples;insert into queue_samples select unixepoch(),count(*) from campaign;insert into meta values('status','Instantané public'),('seeds','1');insert into changes select rowid,id from people;",
+    "delete from link_counts;insert into link_counts(at,total) select unixepoch(),count(*) from links;delete from queue_events; delete from queue_samples;insert into queue_samples select unixepoch(),count(*) from campaign;insert into meta values('status','Instantané public'),('seeds','1');insert into changes select rowid,id from people;",
   );
   requireSafe(!out.prepare("pragma foreign_key_check").get());
   return {

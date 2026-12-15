@@ -122,7 +122,14 @@ export function ingest(db, e) {
         );
     }
   for (const [q, p] of refs) add(db, q, p, id);
-  const dates = (p) => [...new Set(values(p).map(iso).filter(Boolean))];
+  const dates = (p) => [
+    ...new Set(
+      values(p)
+        .filter((v) => v.precision >= 9)
+        .map(iso)
+        .filter(Boolean),
+    ),
+  ];
   const births = dates("P569"),
     deaths = dates("P570");
   const birth = consistentDate(births),
@@ -155,7 +162,7 @@ export function ingest(db, e) {
     }),
   );
   const knownDead =
-    deaths.length > 0 ||
+    values("P570").some((v) => v.time) ||
     (cs.P570 || []).some(
       (c) =>
         active(c) &&
