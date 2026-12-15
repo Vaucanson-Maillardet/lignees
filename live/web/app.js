@@ -1677,6 +1677,8 @@ async function refresh() {
     const list = tab === "catalog";
     if (list && (graph !== g || !catalog.length))
       catalog = directoryRows(g, catalog);
+    if (!graph && !saved && tab === "tree" && g.people.length >= 500)
+      zoomToSelection = true;
     if (!same || !graph) graph = g;
     if (m) places = m;
     if (!list && same && !fit && !selectedRefresh) return;
@@ -1878,8 +1880,9 @@ document.addEventListener(
 );
 for (const button of document.querySelectorAll("[data-tab]"))
   button.onclick = () => {
-    zoomToSelection = false;
+    if (button.dataset.tab === tab) return;
     tab = button.dataset.tab;
+    zoomToSelection = tab === "tree" && graph?.people.length >= 500;
     for (const b of document.querySelectorAll("[data-tab]"))
       b.setAttribute("aria-pressed", String(b === button));
     requestVersion++;
@@ -1996,6 +1999,7 @@ function draw() {
             ) + " %";
       stage.dataset.focus = selected;
       stage.dataset.zoom = pos.k;
+      stage.dataset.ring = pos.ring || 1;
       stage.dataset.x = pos.x;
       stage.dataset.y = pos.y;
     });
@@ -2009,10 +2013,12 @@ function action(text, fn) {
 // During a gesture reuse the current SVG, then recompute visible detail once.
 let gestureBase, settleTimer;
 function cameraFrame() {
+  const ring =
+    tab === "circle" && pos.k === 1 && stage.dataset.shape === "circle";
   if (
     !graph ||
     graph.people.length < 500 ||
-    !["tree", "catalog", "map"].includes(tab) ||
+    (!ring && !["tree", "catalog", "map"].includes(tab)) ||
     !stage.dataset.zoom ||
     busyLayout
   )
@@ -2020,14 +2026,16 @@ function cameraFrame() {
   gestureBase ??= {
     x: Number(stage.dataset.x),
     y: Number(stage.dataset.y),
-    k: Number(stage.dataset.zoom),
+    k: Number(ring ? stage.dataset.ring : stage.dataset.zoom),
   };
-  const r = gestureBase.k / pos.k;
+  const scale = ring ? pos.ring || 1 : pos.k;
+  const r = gestureBase.k / scale;
+  const midY = ring ? (height - 44) / 2 : height / 2;
   stage.setAttribute(
     "viewBox",
     [
       width / 2 + gestureBase.x - (width / 2 + pos.x) * r,
-      height / 2 + gestureBase.y - (height / 2 + pos.y) * r,
+      midY + gestureBase.y - (midY + pos.y) * r,
       width * r,
       height * r,
     ].join(" "),
@@ -2036,7 +2044,7 @@ function cameraFrame() {
   stage.dataset.x = pos.x;
   stage.dataset.y = pos.y;
   $("#percent").textContent =
-    tab === "map" ? "× " + pos.k.toFixed(1) : Math.round(100 * pos.k) + " %";
+    tab === "map" ? "× " + pos.k.toFixed(1) : Math.round(100 * scale) + " %";
   clearTimeout(settleTimer);
   settleTimer = setTimeout(draw, 110);
 }
@@ -2113,18 +2121,22 @@ stage.onwheel = (e) => {
     py = e.clientY - b.top;
   if (tab === "circle" && pos.k === 1) {
     const old = pos.ring || 1,
-      next = Math.max(
-        1,
-        old * Math.exp(-Math.max(-160, Math.min(160, e.deltaY)) * 0.002),
+      next = Math.min(
+        24,
+        Math.max(
+          1,
+          old * Math.exp(-Math.max(-160, Math.min(160, e.deltaY)) * 0.002),
+        ),
       );
     if (next > 2.5) {
+      const ratio = gestureBase ? gestureBase.k / old : 1;
+      const box = stage.viewBox.baseVal;
+      const x = px * ratio + box.x,
+        y = py * ratio + box.y;
       let nearest = null,
-        best = Infinity;
+        best = 30 * ratio;
       for (const el of stage.querySelectorAll("circle[data-id]")) {
-        const d = Math.hypot(
-          px - el.cx.baseVal.value,
-          py - el.cy.baseVal.value,
-        );
+        const d = Math.hypot(x - el.cx.baseVal.value, y - el.cy.baseVal.value);
         if (d < best) {
           best = d;
           nearest = el.dataset.id;
@@ -2141,7 +2153,7 @@ stage.onwheel = (e) => {
       next === 1 ? 0 : (py - (height - 44) / 2) * (1 - ratio) + pos.y * ratio;
     pos.ring = next;
     fit = false;
-    draw();
+    cameraFrame();
     return;
   }
   zoom(e.deltaY < 0 ? 1.14 : 0.88, px, py);
@@ -2230,12 +2242,25 @@ const observer = new ResizeObserver(() => {
 observer.observe(workspace);
 const measure = document.createElement("canvas").getContext("2d");
 measure.font = "bold 15px " + getComputedStyle(document.body).fontFamily;
+const cardNames = new Map();
 function cardLabel(name) {
-  let chars = Array.from(name);
-  if (measure.measureText(name).width <= 148) return name;
-  while (chars.length && measure.measureText(chars.join("") + "…").width > 148)
-    chars.pop();
-  return chars.join("") + "…";
+  if (cardNames.has(name)) return cardNames.get(name);
+  let label = name;
+  if (measure.measureText(name).width > 148) {
+    const chars = Array.from(name);
+    let lo = 0,
+      hi = chars.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (measure.measureText(chars.slice(0, mid).join("") + "…").width <= 148)
+        lo = mid;
+      else hi = mid - 1;
+    }
+    label = chars.slice(0, lo).join("") + "…";
+  }
+  if (cardNames.size >= 4096) cardNames.clear();
+  cardNames.set(name, label);
+  return label;
 }
 function node(p, x, y, k) {
   if (p.masked) return lockedCard(p, x, y, k, 0, 78);
@@ -2312,7 +2337,7 @@ function directory() {
   const cols = Math.max(
     1,
     Math.ceil(
-      Math.sqrt((list.length * width * 0.5) / Math.max(1, height - 64)),
+      Math.sqrt((list.length * width * 0.5) / Math.max(1, height - 120)),
     ),
   );
   const rows = Math.ceil(list.length / cols);
@@ -2320,7 +2345,7 @@ function directory() {
     pos.k = Math.min(
       1,
       (width - 24) / (cols * 194),
-      (height - 72) / (rows * 96),
+      Math.max(1, height - 120) / (rows * 96),
     );
     fit = false;
   }
@@ -2329,26 +2354,32 @@ function directory() {
   const dx = 194 * k,
     dy = 96 * k;
   const left = width / 2 + pos.x - (cols * dx) / 2,
-    top = (height - 48) / 2 + pos.y - (rows * dy) / 2;
+    top = height / 2 + pos.y - (rows * dy) / 2;
   const x0 = Math.max(0, Math.floor(-left / dx)),
     x1 = Math.min(cols, Math.ceil((width - left) / dx));
   const y0 = Math.max(0, Math.floor(-top / dy)),
     y1 = Math.min(rows, Math.ceil((height - top) / dy));
   const grouped = (x1 - x0) * (y1 - y0) > 3000 && k < 0.18;
-  const step = grouped ? Math.ceil(44 / dy) : 1;
+  // Split leftover rows evenly so the last group still has room for a count.
+  const band = (length, pixels, target) =>
+    grouped ? length / Math.max(1, Math.floor((length * pixels) / target)) : 1;
+  const rowStep = band(rows, dy, 44),
+    colStep = band(cols, dx, 84);
   if (grouped && (directory.selected !== selected || directory.list !== list)) {
     directory.index = list.findIndex((p) => p.id === selected);
     directory.selected = selected;
     directory.list = list;
   }
   const focus = directory.index;
-  for (let row = Math.floor(y0 / step) * step; row < y1; row += step) {
-    for (let col = Math.floor(x0 / step) * step; col < x1; col += step) {
+  for (let r = Math.floor(y0 / rowStep); Math.round(r * rowStep) < y1; r++) {
+    const row = Math.round(r * rowStep);
+    for (let c = Math.floor(x0 / colStep); Math.round(c * colStep) < x1; c++) {
+      const col = Math.round(c * colStep);
       const i = row * cols + col;
       if (i >= list.length) break;
       if (grouped) {
-        const w = Math.min(cols - col, step),
-          h = Math.min(rows - row, step);
+        const w = Math.min(cols, Math.round((c + 1) * colStep)) - col,
+          h = Math.min(rows, Math.round((r + 1) * rowStep)) - row;
         const n =
           w * h -
           (row + h === rows
@@ -2627,7 +2658,7 @@ function atlasLayers() {
   return [base, base.nextElementSibling];
 }
 function atlas() {
-  const w = Math.min(width * 0.98, (height - 96) * 2);
+  const w = Math.max(1, Math.min(width * 0.98, (height - 96) * 2));
   if (fit && places.length) {
     fit = false;
     if (!showAll) {
@@ -2691,7 +2722,8 @@ function atlas() {
           '"/>';
     }
   }
-  const boxes = [];
+  const boxes = [],
+    markersByPosition = showAll ? [] : [...groups.values()];
   for (const [key, { x, y, events }] of groups) {
     const top = events[0];
     const labels = [...new Set(events.map((e) => e.label))];
@@ -2707,12 +2739,13 @@ function atlas() {
     const showLabel =
       !showAll &&
       y > 38 &&
+      (y > 90 || (x - radius > 226 && x + radius < width - 320)) &&
       x > radius &&
       x + radius < width &&
       !boxes.some(
         (b) => Math.abs(x - b.x) < radius + b.radius && Math.abs(y - b.y) < 19,
       ) &&
-      ![...groups.values()].some(
+      !markersByPosition.some(
         (b) => Math.abs(b.x - x) < radius + 14 && Math.abs(b.y - y + 24) < 20,
       );
     if (showLabel) boxes.push({ x, y, radius });
@@ -2915,7 +2948,7 @@ function mergeNetwork(old, patch) {
 async function openWeb(id) {
   modal(
     "Réseau",
-    '<section id="wikinet"><div><select aria-label="Liens affichés"><option value="all">Famille et mentions</option><option value="mention">Mentions Wikidata</option><option value="family">Famille</option><option value="review">À vérifier</option></select><button id="netWatch" aria-pressed="false">Spectateur</button><button id="bridges">Ponts</button><button id="resetNet">Vue globale</button><span></span></div><canvas></canvas><footer>Chargement…</footer></section>',
+    '<section id="wikinet"><div><select aria-label="Liens affichés"><option value="all">Famille et mentions</option><option value="mention">Mentions Wikidata</option><option value="family">Famille</option><option value="review">À vérifier</option></select><button id="netWatch" aria-pressed="false">Spectateur</button><button id="bridges">Ponts</button><button id="resetNet">Vue globale</button><span></span></div><section class="networkPlot"><canvas></canvas></section><footer>Chargement…</footer></section>',
   );
   const el = $("#wikinet"),
     canvas = el.querySelector("canvas"),
@@ -2930,8 +2963,8 @@ async function openWeb(id) {
     return;
   }
   if (!el.isConnected || !dialog.open) return;
-  let nodes,
-    edges,
+  let nodes = new Map(),
+    edges = [],
     zoom = 1,
     dx = 0,
     dy = 0,
@@ -3048,8 +3081,7 @@ async function openWeb(id) {
           const fresh = mergeNetwork(data, patch);
           if (fresh !== data) {
             data = fresh;
-            layout(true);
-            refreshSelection();
+            if (await layout(true)) refreshSelection();
           }
         } catch {
           queued = true;
@@ -3061,7 +3093,41 @@ async function openWeb(id) {
       watching ? 2500 : 8000,
     );
   };
-  function layout(preserve = false) {
+  let gpu;
+  if (data.people.length >= 2000 && globalThis.networkRenderer) {
+    globalThis
+      .networkRenderer(canvas.parentElement, schedule)
+      .then((renderer) => {
+        if (!renderer) return;
+        if (!dialog.open || !el.isConnected) return renderer.dispose();
+        gpu = renderer;
+        if (packed) schedule();
+      })
+      .catch(() => {});
+  }
+  let layoutGeneration = 0,
+    cancelLayout;
+  function compute(n, links) {
+    return new Promise((resolve) => {
+      if (typeof Worker === "undefined") return resolve(null);
+      let worker;
+      try {
+        worker = new Worker("/kernel.js");
+      } catch {
+        return resolve(null);
+      }
+      function done(value) {
+        worker.terminate();
+        cancelLayout = null;
+        resolve(value);
+      }
+      cancelLayout = () => done(null);
+      worker.onmessage = ({ data }) => done(data);
+      worker.onerror = () => done(null);
+      worker.postMessage({ n, links }, [links.buffer]);
+    });
+  }
+  async function layout(preserve = false) {
     const anchor = preserve && !watching ? nodes.get(selected) : null;
     const reviewing = filter.value === "review";
     const leads = reviewing ? data.links.filter((l) => l.review) : data.links;
@@ -3071,11 +3137,13 @@ async function openWeb(id) {
     const people = reviewing
       ? data.people.filter((p) => involved.has(p.id))
       : data.people;
-    nodes = new Map(people.map((p) => [p.id, { ...p, adj: new Map() }]));
-    edges = [];
+    const incoming = new Map(
+      people.map((p, i) => [p.id, { ...p, slot: i, adj: new Map() }]),
+    );
+    const connections = [];
     for (const { a, b, kind, review } of leads) {
       if (reviewing && a === b) {
-        const node = nodes.get(a);
+        const node = incoming.get(a);
         if (node) (node.reasons ??= new Set()).add(review);
         continue;
       }
@@ -3088,13 +3156,13 @@ async function openWeb(id) {
               mention !== (filter.value === "mention"))))
       )
         continue;
-      const u = nodes.get(a),
-        v = nodes.get(b);
+      const u = incoming.get(a),
+        v = incoming.get(b);
       if (!u || !v) continue;
       let e = u.adj.get(v);
       if (!e) {
         e = { u, v };
-        edges.push(e);
+        connections.push(e);
         u.adj.set(v, e);
         v.adj.set(u, e);
       }
@@ -3104,164 +3172,217 @@ async function openWeb(id) {
       } else if (mention) e.mention = true;
       else e.family = true;
     }
-    let t = 0,
-      groups = [],
-      free = [];
-    for (const root of nodes.values()) {
-      if (root.num) continue;
-      if (!root.adj.size) {
-        free.push(root);
-        continue;
-      }
-      const group = [],
-        stack = [];
-      function enter(n, parent) {
-        n.num = n.low = ++t;
-        n.size = 1;
-        group.push(n);
-        stack.push({ n, parent, it: n.adj.keys() });
-      }
-      enter(root);
-      while (stack.length) {
-        const { n, parent, it } = stack.at(-1),
-          v = it.next().value;
-        if (!v) {
-          stack.pop();
-          if (parent) {
-            parent.low = Math.min(parent.low, n.low);
-            parent.size += n.size;
-            if (n.low > parent.num) {
-              const e = n.adj.get(parent);
-              e.bridge = true;
-              e.cut = n.size >= 16 && group.length >= 16;
-            }
-          }
-        } else if (!v.num) enter(v, n);
-        else if (v !== parent) n.low = Math.min(n.low, v.num);
-      }
-      groups.push(group);
+    const generation = ++layoutGeneration;
+    cancelLayout?.();
+    const pairs = new Uint32Array(3 * connections.length);
+    for (let i = 0; i < connections.length; i++) {
+      const e = connections[i];
+      pairs[3 * i] = e.u.slot;
+      pairs[3 * i + 1] = e.v.slot;
+      pairs[3 * i + 2] = Number(!!e.family);
     }
-    groups.sort((a, b) => b.length - a.length);
-    el.querySelector("span").textContent = reviewing
-      ? leads.length +
-        (leads.length === 1 ? " relation à vérifier" : " relations à vérifier")
-      : groups.length +
-        " îlots · " +
-        free.length +
-        " isolés · " +
-        edges.filter((e) => e.bridge).length +
-        " ponts";
-    const clusters = [];
-    for (const group of groups) {
-      for (const root of group) {
-        if (root.seen) continue;
-        const queue = [root];
-        root.seen = true;
-        for (const n of queue)
-          for (const [v, e] of n.adj) {
-            if (v.seen || e.cut) continue;
-            v.seen = true;
-            queue.push(v);
-          }
-        clusters.push(queue);
-      }
-    }
-    clusters.sort((a, b) => b.length - a.length);
-    const placed = [];
-    let extent = 1;
-    for (const queue of clusters) {
-      const r = Math.sqrt(queue.length) * 4 + 5;
-      let x = 0,
-        y = 0;
-      for (
-        let i = 1;
-        placed.some((p) => Math.hypot(p.x - x, p.y - y) < r + p.r + 7);
-        i++
-      ) {
-        const d = 6 * Math.sqrt(i);
-        x = d * Math.cos(i * 2.4);
-        y = d * Math.sin(i * 2.4);
-      }
-      placed.push({ x, y, r });
-      extent = Math.max(extent, Math.hypot(x, y) + r);
-      queue.forEach((n, i) => {
+    const result = await compute(incoming.size, pairs);
+    if (generation !== layoutGeneration || !dialog.open || !el.isConnected)
+      return false;
+    nodes = incoming;
+    edges = connections;
+    if (result) {
+      let free = 0,
+        bridges = 0;
+      for (const n of nodes.values()) {
+        n.x = result.xy[2 * n.slot];
+        n.y = result.xy[2 * n.slot + 1];
         n.weight = Math.min(4, Math.log2(1 + n.adj.size));
-        n.radius = 1.35 + 0.6 * n.weight;
-        const a = i * 2.39996323,
-          d = Math.sqrt(i) * 4;
-        n.x = x + d * Math.cos(a) + Math.sin(n.num * 413) * 1.3;
-        n.y = y + d * Math.sin(a) + Math.cos(n.num * 79) * 1.3;
-      });
-      // Fixed work per layout, no physics loop while browsing.
-      if (queue.length < 2) continue;
-      const side = Math.ceil((2 * r) / 8) + 4,
-        heads = new Int32Array(side * side),
-        next = new Int32Array(queue.length);
-      for (let pass = 0; pass < 14; pass++) {
-        heads.fill(-1);
-        for (let i = 0; i < queue.length; i++) {
-          const n = queue[i];
-          if (pass < 9) {
-            let fx = (x - n.x) * 0.012 * n.weight,
-              fy = (y - n.y) * 0.012 * n.weight;
-            for (const [v, e] of n.adj) {
-              if (e.cut) continue;
-              const ax = v.x - n.x,
-                ay = v.y - n.y,
-                d = Math.hypot(ax, ay) || 1;
-              const pull =
-                (Math.min(0.14, (Math.max(0, d - 9) / d) * 0.18) *
-                  (e.family ? 1 : 0.6)) /
-                Math.sqrt(n.adj.size);
-              fx += ax * pull;
-              fy += ay * pull;
-            }
-            const scale = Math.min(1, 3 / (Math.hypot(fx, fy) || 1));
-            n.x += fx * scale;
-            n.y += fy * scale;
-          }
-          const dist = Math.hypot(n.x - x, n.y - y);
-          if (dist > r - 2) {
-            n.x = x + ((n.x - x) * (r - 2)) / dist;
-            n.y = y + ((n.y - y) * (r - 2)) / dist;
-          }
-          const cell =
-            2 +
-            Math.floor((n.x - x + r) / 8) +
-            side * (2 + Math.floor((n.y - y + r) / 8));
-          for (let row = -side; row <= side; row += side)
-            for (let k = cell + row - 1; k <= cell + row + 1; k++) {
-              for (let j = heads[k]; j >= 0; j = next[j]) {
-                const v = queue[j],
-                  ax = n.x - v.x,
-                  ay = n.y - v.y,
-                  min = n.radius + v.radius + 0.5,
-                  d2 = ax * ax + ay * ay;
-                if (d2 >= min * min) continue;
-                const d = Math.sqrt(d2) || 0.001,
-                  force = ((min - d) * 0.5) / d;
-                n.x += ax * force;
-                n.y += ay * force;
-                v.x -= ax * force;
-                v.y -= ay * force;
-              }
-            }
-          next[i] = heads[cell];
-          heads[cell] = i;
+        if (!n.adj.size) {
+          n.free = true;
+          free++;
         }
       }
-    }
-    free.forEach((n, i) => {
-      const a = i * 2.39996323,
-        d = Math.sqrt((extent + 9) ** 2 + i * 16);
-      n.x = d * Math.cos(a);
-      n.y = d * Math.sin(a);
-      n.free = true;
-    });
-    extent = Math.sqrt((extent + 9) ** 2 + free.length * 16);
-    for (const n of nodes.values()) {
-      n.x /= extent;
-      n.y /= extent;
+      for (let i = 0; i < edges.length; i++) {
+        if (result.flags[i]) {
+          edges[i].bridge = true;
+          bridges++;
+        }
+        if (result.flags[i] === 2) edges[i].cut = true;
+      }
+      el.dataset.engine = "rust-wasm";
+      el.querySelector("span").textContent = reviewing
+        ? leads.length +
+          (leads.length === 1
+            ? " relation à vérifier"
+            : " relations à vérifier")
+        : result.groups +
+          " îlots · " +
+          free +
+          " isolés · " +
+          bridges +
+          " ponts";
+    } else {
+      el.dataset.engine = "js";
+      let t = 0,
+        groups = [],
+        free = [];
+      for (const root of nodes.values()) {
+        if (root.num) continue;
+        if (!root.adj.size) {
+          free.push(root);
+          continue;
+        }
+        const group = [],
+          bridges = [],
+          stack = [];
+        function enter(n, parent) {
+          n.num = n.low = ++t;
+          n.size = 1;
+          group.push(n);
+          stack.push({ n, parent, it: n.adj.keys() });
+        }
+        enter(root);
+        while (stack.length) {
+          const { n, parent, it } = stack.at(-1),
+            v = it.next().value;
+          if (!v) {
+            stack.pop();
+            if (parent) {
+              parent.low = Math.min(parent.low, n.low);
+              parent.size += n.size;
+              if (n.low > parent.num) {
+                const e = n.adj.get(parent);
+                e.bridge = true;
+                bridges.push([e, n.size]);
+              }
+            }
+          } else if (!v.num) enter(v, n);
+          else if (v !== parent) n.low = Math.min(n.low, v.num);
+        }
+        for (const [e, size] of bridges)
+          e.cut = size >= 16 && group.length - size >= 16;
+        groups.push(group);
+      }
+      groups.sort((a, b) => b.length - a.length);
+      el.querySelector("span").textContent = reviewing
+        ? leads.length +
+          (leads.length === 1
+            ? " relation à vérifier"
+            : " relations à vérifier")
+        : groups.length +
+          " îlots · " +
+          free.length +
+          " isolés · " +
+          edges.filter((e) => e.bridge).length +
+          " ponts";
+      const clusters = [];
+      for (const group of groups) {
+        for (const root of group) {
+          if (root.seen) continue;
+          const queue = [root];
+          root.seen = true;
+          for (const n of queue)
+            for (const [v, e] of n.adj) {
+              if (v.seen || e.cut) continue;
+              v.seen = true;
+              queue.push(v);
+            }
+          clusters.push(queue);
+        }
+      }
+      clusters.sort((a, b) => b.length - a.length);
+      const placed = [];
+      let extent = 1;
+      for (const queue of clusters) {
+        const r = Math.sqrt(queue.length) * 4 + 5;
+        let x = 0,
+          y = 0;
+        for (
+          let i = 1;
+          placed.some((p) => Math.hypot(p.x - x, p.y - y) < r + p.r + 7);
+          i++
+        ) {
+          const d = 6 * Math.sqrt(i);
+          x = d * Math.cos(i * 2.4);
+          y = d * Math.sin(i * 2.4);
+        }
+        placed.push({ x, y, r });
+        extent = Math.max(extent, Math.hypot(x, y) + r);
+        queue.forEach((n, i) => {
+          n.weight = Math.min(4, Math.log2(1 + n.adj.size));
+          n.radius = 1.35 + 0.6 * n.weight;
+          const a = i * 2.39996323,
+            d = Math.sqrt(i) * 4;
+          n.x = x + d * Math.cos(a) + Math.sin(n.num * 413) * 1.3;
+          n.y = y + d * Math.sin(a) + Math.cos(n.num * 79) * 1.3;
+        });
+        // Fixed work per layout, no physics loop while browsing.
+        if (queue.length < 2) continue;
+        const side = Math.ceil((2 * r) / 8) + 4,
+          heads = new Int32Array(side * side),
+          next = new Int32Array(queue.length);
+        for (let pass = 0; pass < 14; pass++) {
+          heads.fill(-1);
+          for (let i = 0; i < queue.length; i++) {
+            const n = queue[i];
+            if (pass < 9) {
+              let fx = (x - n.x) * 0.012 * n.weight,
+                fy = (y - n.y) * 0.012 * n.weight;
+              for (const [v, e] of n.adj) {
+                if (e.cut) continue;
+                const ax = v.x - n.x,
+                  ay = v.y - n.y,
+                  d = Math.hypot(ax, ay) || 1;
+                const pull =
+                  (Math.min(0.14, (Math.max(0, d - 9) / d) * 0.18) *
+                    (e.family ? 1 : 0.6)) /
+                  Math.sqrt(n.adj.size);
+                fx += ax * pull;
+                fy += ay * pull;
+              }
+              const scale = Math.min(1, 3 / (Math.hypot(fx, fy) || 1));
+              n.x += fx * scale;
+              n.y += fy * scale;
+            }
+            const dist = Math.hypot(n.x - x, n.y - y);
+            if (dist > r - 2) {
+              n.x = x + ((n.x - x) * (r - 2)) / dist;
+              n.y = y + ((n.y - y) * (r - 2)) / dist;
+            }
+            const cell =
+              2 +
+              Math.floor((n.x - x + r) / 8) +
+              side * (2 + Math.floor((n.y - y + r) / 8));
+            for (let row = -side; row <= side; row += side)
+              for (let k = cell + row - 1; k <= cell + row + 1; k++) {
+                for (let j = heads[k]; j >= 0; j = next[j]) {
+                  const v = queue[j],
+                    ax = n.x - v.x,
+                    ay = n.y - v.y,
+                    min = n.radius + v.radius + 0.5,
+                    d2 = ax * ax + ay * ay;
+                  if (d2 >= min * min) continue;
+                  const d = Math.sqrt(d2) || 0.001,
+                    force = ((min - d) * 0.5) / d;
+                  n.x += ax * force;
+                  n.y += ay * force;
+                  v.x -= ax * force;
+                  v.y -= ay * force;
+                }
+              }
+            next[i] = heads[cell];
+            heads[cell] = i;
+          }
+        }
+      }
+      free.forEach((n, i) => {
+        const a = i * 2.39996323,
+          d = Math.sqrt((extent + 9) ** 2 + i * 16);
+        n.x = d * Math.cos(a);
+        n.y = d * Math.sin(a);
+        n.free = true;
+      });
+      extent = Math.sqrt((extent + 9) ** 2 + free.length * 16);
+      for (const n of nodes.values()) {
+        n.x /= extent;
+        n.y /= extent;
+      }
     }
     if (preserve === true) {
       const current = nodes.get(selected);
@@ -3282,6 +3403,7 @@ async function openWeb(id) {
       hover = null;
       schedule();
     } else reset();
+    return true;
   }
   function reset() {
     zoom = 1;
@@ -3351,6 +3473,7 @@ async function openWeb(id) {
   }
   function draw() {
     frame = 0;
+    if (!el.isConnected || !dialog.open) return;
     const w = canvas.clientWidth,
       h = canvas.clientHeight;
     const ratio = Math.min(devicePixelRatio, 2);
@@ -3375,7 +3498,18 @@ async function openWeb(id) {
     packed.originX = w / 2 + dx;
     packed.originY = h / 2 + dy;
     packed.zoom = zoom;
-    for (const n of nodes.values()) {
+    let accelerated = false;
+    if (gpu && nodes.size >= 2000 && !watching && filter.value !== "review") {
+      try {
+        accelerated = gpu.draw(packed, edges, focus, highlight, ratio);
+      } catch {
+        gpu.dispose();
+        gpu = null;
+      }
+    }
+    el.dataset.renderer = accelerated ? "webgpu" : "canvas";
+    if (!accelerated) gpu?.hide();
+    function projectNode(n) {
       n.screenRadius = n.baseRadius * radiusScale;
       n.sx = packed.originX + n.px * zoom;
       n.sy = packed.originY + n.py * zoom;
@@ -3384,106 +3518,108 @@ async function openWeb(id) {
         (n.sx < -2 ? 1 : n.sx > w + 2 ? 2 : 0) |
         (n.sy < -2 ? 4 : n.sy > h + 2 ? 8 : 0);
     }
-    for (const e of edges) {
-      if (e.u.outside && e.v.outside) {
-        if (e.u.outside & e.v.outside) continue;
-        // For diagonal misses, project the padded viewport onto the line normal.
-        const nx = e.v.sy - e.u.sy,
-          ny = e.u.sx - e.v.sx;
+    if (accelerated) {
+      if (focus) projectNode(focus);
+      const anchor = nodes.get(selected);
+      if (anchor && anchor !== focus) projectNode(anchor);
+    } else {
+      for (const n of nodes.values()) projectNode(n);
+      for (const e of edges) {
+        if (e.u.outside && e.v.outside) {
+          if (e.u.outside & e.v.outside) continue;
+          // For diagonal misses, project the padded viewport onto the line normal.
+          const nx = e.v.sy - e.u.sy,
+            ny = e.u.sx - e.v.sx;
+          if (
+            Math.abs(nx * (e.u.sx - w / 2) + ny * (e.u.sy - h / 2)) >
+            Math.abs(nx) * (w / 2 + 2) + Math.abs(ny) * (h / 2 + 2)
+          )
+            continue;
+        }
+        const hot =
+          (!watching || !trace.size) && (e.u === focus || e.v === focus);
+        const trailEdge = watching && trace.has(e);
+        ctx.strokeStyle = e.reasons
+          ? hot
+            ? "#ffd9af"
+            : "#ff926bc0"
+          : trailEdge
+            ? "#72ffe0"
+            : hot
+              ? "#ffda88"
+              : highlight && e.bridge
+                ? "#ff926b"
+                : highlight
+                  ? "#ffffff06"
+                  : e.cut
+                    ? e.family
+                      ? "#aad6ff88"
+                      : "#f5d39988"
+                    : e.family
+                      ? "#aad6ff0b"
+                      : "#f5d39912";
         if (
-          Math.abs(nx * (e.u.sx - w / 2) + ny * (e.u.sy - h / 2)) >
-          Math.abs(nx) * (w / 2 + 2) + Math.abs(ny) * (h / 2 + 2)
+          watching &&
+          !trailEdge &&
+          (recent.has(e.u.id) || recent.has(e.v.id))
+        )
+          ctx.strokeStyle = "#b7cddd25";
+        ctx.lineWidth = trailEdge ? 2.6 : hot ? 1.6 : 0.7;
+        ctx.beginPath();
+        ctx.moveTo(e.u.sx, e.u.sy);
+        ctx.lineTo(e.v.sx, e.v.sy);
+        ctx.stroke();
+      }
+      for (const n of nodes.values()) {
+        const x = n.sx,
+          y = n.sy;
+        if (
+          x < -n.screenRadius ||
+          x > w + n.screenRadius ||
+          y < -n.screenRadius ||
+          y > h + n.screenRadius
         )
           continue;
+        const hot =
+            n === focus || focus?.adj.has(n) || (watching && n.original),
+          r = n.screenRadius;
+        ctx.fillStyle =
+          watching && n !== focus && recent.has(n.id)
+            ? "#72ffe0"
+            : hot
+              ? "#ffcf76"
+              : n.free
+                ? "#86929e"
+                : n.weight > 3.6
+                  ? "#fff0b9"
+                  : "#ede7d7";
+        ctx.globalAlpha = 0.12;
+        ctx.beginPath();
+        ctx.arc(x, y, n.padding * radiusScale, 0, 7);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, 7);
+        ctx.fill();
       }
-      const hot =
-        (!watching || !trace.size) && (e.u === focus || e.v === focus);
-      const trailEdge = watching && trace.has(e);
-      ctx.strokeStyle = e.reasons
-        ? hot
-          ? "#ffd9af"
-          : "#ff926bc0"
-        : trailEdge
-          ? "#72ffe0"
-          : hot
-            ? "#ffda88"
-            : highlight && e.bridge
-              ? "#ff926b"
-              : highlight
-                ? "#ffffff06"
-                : e.cut
-                  ? e.family
-                    ? "#aad6ff88"
-                    : "#f5d39988"
-                  : e.family
-                    ? "#aad6ff0b"
-                    : "#f5d39912";
-      if (watching && !trailEdge && (recent.has(e.u.id) || recent.has(e.v.id)))
-        ctx.strokeStyle = "#b7cddd25";
-      ctx.lineWidth = trailEdge ? 2.6 : hot ? 1.6 : 0.7;
-      ctx.beginPath();
-      ctx.moveTo(e.u.sx, e.u.sy);
-      ctx.lineTo(e.v.sx, e.v.sy);
-      ctx.stroke();
     }
-    for (const n of nodes.values()) {
-      const x = n.sx,
-        y = n.sy;
-      if (
-        x < -n.screenRadius ||
-        x > w + n.screenRadius ||
-        y < -n.screenRadius ||
-        y > h + n.screenRadius
-      )
-        continue;
-      const hot = n === focus || focus?.adj.has(n) || (watching && n.original),
-        r = n.screenRadius;
-      ctx.fillStyle =
-        watching && n !== focus && recent.has(n.id)
-          ? "#72ffe0"
-          : hot
-            ? "#ffcf76"
-            : n.free
-              ? "#86929e"
-              : n.weight > 3.6
-                ? "#fff0b9"
-                : "#ede7d7";
-      ctx.globalAlpha = 0.12;
+    function label(node, below, color) {
+      if (!node || node.sx < 0 || node.sx > w || node.sy < 0 || node.sy > h)
+        return;
+      ctx.font = "600 13px system-ui";
+      const available = Math.max(1, w - 28);
+      const width = Math.min(available, ctx.measureText(node.name).width);
+      const x = Math.max(14, Math.min(w - width - 14, node.sx + 8));
+      const y = Math.max(19, Math.min(h - 11, node.sy + (below ? 25 : -14)));
+      ctx.fillStyle = "rgba(13,18,28,.94)";
       ctx.beginPath();
-      ctx.arc(x, y, n.padding * radiusScale, 0, 7);
+      ctx.roundRect(x - 7, y - 15, width + 14, 21, 5);
       ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, 7);
-      ctx.fill();
+      ctx.fillStyle = color;
+      ctx.fillText(node.name, x, y, available);
     }
-    if (watching && previous?.adj.has(focus)) {
-      ctx.font = "bold 13px system-ui";
-      ctx.fillStyle = "#72ffe0";
-      ctx.fillText(
-        previous.name,
-        Math.max(
-          4,
-          Math.min(
-            w - ctx.measureText(previous.name).width - 5,
-            previous.sx + 8,
-          ),
-        ),
-        previous.sy + 19,
-      );
-    }
-    if (focus) {
-      ctx.font = "bold 13px system-ui";
-      ctx.fillStyle = "#fff";
-      ctx.fillText(
-        focus.name,
-        Math.max(
-          4,
-          Math.min(w - ctx.measureText(focus.name).width - 5, focus.sx + 8),
-        ),
-        Math.max(16, focus.sy - 9),
-      );
-    }
+    if (watching && previous?.adj.has(focus)) label(previous, true, "#72ffe0");
+    label(focus, false, "#fff");
   }
   function pick(e) {
     if (!packed?.zoom) return;
@@ -3502,8 +3638,8 @@ async function openWeb(id) {
         const cell = grid.get(row * 65536 + col);
         if (!cell) continue;
         for (const n of cell) {
-          const d = (e.offsetX - n.sx) ** 2 + (e.offsetY - n.sy) ** 2;
-          if (d < best && d <= Math.max(81, n.screenRadius ** 2)) {
+          const d = (x - n.px * k) ** 2 + (y - n.py * k) ** 2;
+          if (d < best && d <= Math.max(81, n.baseRadius ** 2 * k)) {
             best = d;
             result = n;
           }
@@ -3555,6 +3691,7 @@ async function openWeb(id) {
     selected = key;
     schedule();
     const n = nodes.get(key);
+    if (!n) return;
     info.innerHTML =
       '<button id="netPerson">' +
       esc(n.name) +
@@ -3600,7 +3737,7 @@ async function openWeb(id) {
       mention: "Première mention Wikidata",
     }[filter.value];
   }
-  filter.onchange = () => {
+  filter.onchange = async () => {
     const reviewing = filter.value === "review";
     if (reviewing) {
       setWatch(false);
@@ -3608,8 +3745,7 @@ async function openWeb(id) {
       $("#bridges").setAttribute("aria-pressed", "false");
     }
     watch.hidden = $("#bridges").hidden = reviewing;
-    layout();
-    refreshSelection();
+    if (await layout()) refreshSelection();
   };
   $("#resetNet").onclick = () => {
     setWatch(false);
@@ -3621,8 +3757,17 @@ async function openWeb(id) {
     e.currentTarget.setAttribute("aria-pressed", highlight);
     schedule();
   };
-  layout();
-  refreshSelection();
+  dialog.addEventListener(
+    "close",
+    () => {
+      cancelLayout?.();
+      gpu?.dispose();
+      cancelAnimationFrame(frame);
+    },
+    { once: true },
+  );
+  if (await layout()) refreshSelection();
+  if (!el.isConnected || !dialog.open) return;
   if (
     data.epoch &&
     stats &&

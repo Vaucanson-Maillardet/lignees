@@ -17,7 +17,7 @@ export function birthOrder(people, facts) {
 }
 
 // This file is also embedded in the offline reader. No network or filesystem.
-export function makeGraph(bytes, people, links) {
+export function makeGraph(bytes, people, links, module = null) {
   const { memory, search } = new WebAssembly.Instance(
     new WebAssembly.Module(bytes),
   ).exports;
@@ -96,7 +96,42 @@ export function makeGraph(bytes, people, links) {
     return dist;
   }
   // An alliance or a reported cousinship is not a degree of descent.
+  let native;
   function kinship(a, b) {
+    if (module) {
+      if (!native) {
+        const length = 6 * n + parents.length + 2;
+        let data, solve;
+        if (typeof module === "function") {
+          const buffer = new Uint32Array(length + 4);
+          buffer[0] = n;
+          buffer[1] = parents.length;
+          data = buffer.subarray(4);
+          solve = (i, j) => {
+            buffer[2] = i;
+            buffer[3] = j;
+            return module(buffer.buffer);
+          };
+        } else {
+          const api = new WebAssembly.Instance(module).exports;
+          const ptr = api.reserve(length);
+          data = new Uint32Array(api.memory.buffer, ptr, length);
+          solve = (i, j) => api.kinship(n, parents.length, i, j);
+        }
+        data.set(offsets);
+        data.set(parents, n + 1);
+        native = { solve, result: data.subarray(n * 5 + parents.length + 1) };
+      }
+      const { solve, result } = native;
+      const count = solve(number(a), number(b));
+      if (!Number.isInteger(count) || count > n)
+        throw Error("Réponse de parenté invalide");
+      if (!count) return null;
+      return {
+        degree: result[0],
+        ancestors: Array.from(result.subarray(1, count + 1), (i) => ids[i]),
+      };
+    }
     const x = ancestry(a),
       y = ancestry(b);
     let degree = Infinity,

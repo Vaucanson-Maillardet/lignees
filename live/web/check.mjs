@@ -400,6 +400,26 @@ try {
       await expect($("#stage")).toHaveAttribute("data-shape", "flat");
       await $("#reset").click();
       await expect($("#stage")).toHaveAttribute("data-shape", "circle");
+      const sectors = await page.evaluate(() => {
+        const nodes = Array.from({ length: 512 }, (_, i) => ({
+          x: i,
+          y: 0,
+          p: { id: "ring-" + i, name: "Exemple " + i },
+        }));
+        radial({ components: [{ levels: 1, w: 1000000, nodes }], loose: [] });
+        const points = Array.from(stage.querySelectorAll("circle[data-id]"));
+        const quadrants = new Set(
+          points.map(
+            (e) =>
+              Number(e.cx.baseVal.value > width / 2) +
+              2 * Number(e.cy.baseVal.value > (height - 44) / 2),
+          ),
+        );
+        draw();
+        return [points.length, quadrants.size];
+      });
+      expect(sectors).toEqual([512, 4]);
+      await expect($("#stage circle[data-id=iris]")).toBeVisible();
       for (let i = 0; i < 5; i++) await $("#plus").click();
       await expect($("#stage rect").first()).toBeVisible();
       await $("[data-tab=time]").click();
@@ -656,6 +676,7 @@ try {
       });
       await $("#network").click();
       await page.waitForFunction(() => window.netLines?.length === 300);
+      await expect($("#wikinet")).toHaveAttribute("data-engine", "rust-wasm");
       const mode = $("#wikinet select");
       await mode.selectOption("family");
       await page.waitForFunction(() => window.netLines.length === 299);
@@ -771,12 +792,14 @@ try {
         return {
           zoom: pos.k,
           count: bins.length,
+          labelled: bins.every((b) => b.querySelector("text")),
           total: bins.reduce((n, b) => n + Number(b.dataset.cluster), 0),
           ms: performance.now() - t,
         };
       });
       console.log("Fiches, test de charge", measured);
       expect(measured.total).toBe(1000003);
+      expect(measured.labelled).toBe(true);
       expect(measured.count).toBeLessThan(500);
       await $("#stage [data-cluster]")
         .nth(Math.floor(measured.count / 2))

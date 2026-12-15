@@ -29,6 +29,13 @@ jobs:
       - run: npm run lint
       - run: npm run check
       - if: matrix.os == 'ubuntu-latest' && matrix.node == 24
+        run: |
+          npm run build:native
+          LIGNEES_NATIVE=1 node --test tests/kernel.test.mjs tests/live-server.test.mjs
+          rustup target add wasm32-unknown-unknown
+          npm run build:engine
+          node --test tests/kernel.test.mjs
+      - if: matrix.os == 'ubuntu-latest' && matrix.node == 24
         run: npx --no-install playwright install --with-deps chromium
       - if: matrix.os == 'ubuntu-latest' && matrix.node == 24
         run: npm run test:ui

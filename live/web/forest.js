@@ -32,6 +32,26 @@ function radial({ components, loose }) {
     }),
   );
   const count = compact ? compact.records.length : coords.length;
+  // A wide branch must not dictate the angular density of other generations.
+  // Keep the family order within each ring. Branch zoom restores exact routes.
+  const dense = !compact && count >= 500 && !t;
+  if (dense) {
+    const rings = new Map();
+    for (const n of coords) {
+      if (!rings.has(n.y)) rings.set(n.y, []);
+      rings.get(n.y).push(n);
+    }
+    for (const [y, row] of rings) {
+      row.sort((a, b) => a.x - b.x);
+      const width =
+        y === (N + 1) * 250 ? Math.max(span, loose.length * 212) : span;
+      const gap = Math.min(step, (tau * step * (2.7 + y / 250)) / row.length);
+      row.forEach((n, i) => {
+        n.x = ((i + 0.5) / row.length - 0.5) * width;
+        n.dot = Math.min(3, gap * scale * 0.41);
+      });
+    }
+  }
   const anchor = compact
     ? descentNode(
         compact,
@@ -104,7 +124,7 @@ function radial({ components, loose }) {
         spacing * 0.86 * scale +
         '" fill="none"/>';
     }
-  for (const { cx, cy, c } of items) {
+  for (const { cx, cy, c } of dense ? [] : items) {
     if (
       t === 1 &&
       (X + (cx + c.w / 2) * scale < 0 || X + (cx - c.w / 2) * scale > width)
@@ -172,7 +192,7 @@ function radial({ components, loose }) {
       ? ringCards(compact, items[0].cy, step, scale, selected)
       : descentCards(compact, items[0].cy, flatBox)
     : coords;
-  for (const { x, y, p } of candidates) {
+  for (const { x, y, p, dot } of candidates) {
     const [u, v] = xy(x, y);
     if (
       u < -110 * scale ||
@@ -190,6 +210,23 @@ function radial({ components, loose }) {
       t < 0.02
         ? scale * Math.min(0.045, Math.max(0.026, step * 0.0016))
         : t * scale;
+    if (dense) {
+      const active = p.id === selected;
+      const attr = p.masked
+        ? 'data-locked="true" role="img" aria-label="Fiche privée"'
+        : `role="button" tabindex="0" data-id="${esc(p.id)}" aria-label="${esc(p.name)}" ${p.isolated ? 'data-free="true"' : ""}`;
+      const color = p.masked
+        ? "#83948c"
+        : active
+          ? "#ba5625"
+          : p.isolated
+            ? "#bb7539"
+            : "#246952";
+      html += `<circle ${attr} cx="${u}" cy="${v}" r="${Math.max(0.55, dot)}" fill="${color}"/>`;
+      if (active)
+        html += `<circle cx="${u}" cy="${v}" r="6" stroke="#ba5625" stroke-width="2" fill="none" pointer-events="none"/>`;
+      continue;
+    }
     html += forestCard(
       p,
       u,
@@ -690,31 +727,37 @@ function descentLayout(model) {
     }
   }
   if (count !== n) return;
-  const left = new Float64Array(n),
-    right = new Float64Array(n),
+  const native = globalThis.Lignees?.descent?.(order, starts, children, side);
+  let x = native?.x,
+    width = native?.width;
+  if (!native) {
+    const left = new Float64Array(n),
+      right = new Float64Array(n);
     x = new Float64Array(n);
-  for (let k = order.length - 1; k >= 0; k--) {
-    const i = order[k],
-      list = children.subarray(starts[i], starts[i + 1]);
-    left[i] = Math.min(0, side[i] * 212);
-    right[i] = Math.max(0, side[i] * 212);
-    if (!list.length) continue;
-    let end = 0;
-    for (const j of list) {
-      x[j] = end - left[j];
-      end = x[j] + right[j] + 212;
+    for (let k = order.length - 1; k >= 0; k--) {
+      const i = order[k],
+        list = children.subarray(starts[i], starts[i + 1]);
+      left[i] = Math.min(0, side[i] * 212);
+      right[i] = Math.max(0, side[i] * 212);
+      if (!list.length) continue;
+      let end = 0;
+      for (const j of list) {
+        x[j] = end - left[j];
+        end = x[j] + right[j] + 212;
+      }
+      const shift = side[i] * 106 - (x[list[0]] + x[list.at(-1)]) / 2;
+      for (const j of list) x[j] += shift;
+      left[i] = Math.min(left[i], shift);
+      right[i] = Math.max(right[i], end - 212 + shift);
     }
-    const shift = side[i] * 106 - (x[list[0]] + x[list.at(-1)]) / 2;
-    for (const j of list) x[j] += shift;
-    left[i] = Math.min(left[i], shift);
-    right[i] = Math.max(right[i], end - 212 + shift);
+    x[root] = -(left[root] + right[root]) / 2;
+    width = right[root] - left[root] + 340;
   }
   const levels = level[order.at(-1)] + 1,
     rows = new Uint32Array(levels + 1);
   const cards = new Uint32Array(n),
     cardRows = new Uint32Array(levels + 1);
   let card = 0;
-  x[root] = -(left[root] + right[root]) / 2;
   for (let k = 0; k < order.length; k++) {
     const i = order[k],
       m = mate[i];
@@ -729,13 +772,14 @@ function descentLayout(model) {
       x[m] = x[i] + side[i] * 212;
       level[m] = level[i];
     }
-    for (let j = starts[i]; j < starts[i + 1]; j++) x[children[j]] += x[i];
+    if (!native)
+      for (let j = starts[i]; j < starts[i + 1]; j++) x[children[j]] += x[i];
   }
   rows[levels] = order.length;
   cardRows[levels] = card;
   const c = {
     svg: "",
-    w: right[root] - left[root] + 340,
+    w: width,
     h: (levels - 1) * 250 + 245,
     levels,
     descent: {
@@ -2303,11 +2347,12 @@ if (
   typeof WorkerGlobalScope !== "undefined" &&
   self instanceof WorkerGlobalScope
 ) {
-  importScripts("/geometry.js");
+  importScripts("/geometry.js", "/kernel.js");
   self.isParent = (e) => e.kind === "parent" || e.kind === "adoptive";
   let current;
   const recent = new Map();
-  self.onmessage = ({ data: { id, model, edits } }) => {
+  self.onmessage = async ({ data: { id, model, edits } }) => {
+    await globalThis.Lignees.ready;
     if (model) {
       current = model;
       recent.clear();
@@ -2388,9 +2433,16 @@ function tree() {
     fit = false;
     if (zoomToSelection) {
       const n = points.get(selected);
-      pos.k = Math.max(scale, Math.min(0.86, width / 850));
+      const mobile = width < 600;
+      const close = mobile
+        ? Math.max(
+            0.58,
+            Math.min(0.78, (width - 16) / 594, (height - 116) / 596),
+          )
+        : Math.min(0.86, width / 850);
+      pos.k = Math.max(scale, close);
       pos.x = -n.x * pos.k;
-      pos.y = -n.y * pos.k - 20;
+      pos.y = -n.y * pos.k - (mobile ? 0 : 20);
     }
   }
   const k = pos.k,
@@ -2538,6 +2590,30 @@ function tree() {
 
 // Project the original positions onto a row with a minimum card pitch.
 // Pool only colliding neighbours. Existing gaps between families stay available.
+function distribute(items, position, spacing) {
+  if (globalThis.Lignees?.space)
+    return globalThis.Lignees.space(items, position, spacing);
+  const blocks = [],
+    output = new Float64Array(items.length * 2);
+  for (const [i, n] of items.entries()) {
+    const minimum = (output[2 * i + 1] = spacing(n, i));
+    const block = { sum: position(n, i) - minimum, count: 1 };
+    while (
+      blocks.length &&
+      blocks.at(-1).sum / blocks.at(-1).count > block.sum / block.count
+    ) {
+      const prev = blocks.pop();
+      block.sum += prev.sum;
+      block.count += prev.count;
+    }
+    blocks.push(block);
+  }
+  let i = 0;
+  for (const b of blocks)
+    for (let j = 0; j < b.count; j++, i++)
+      output[2 * i] = output[2 * i + 1] + b.sum / b.count;
+  return output;
+}
 function spaceRows(nodes) {
   const rows = new Map();
   for (const n of nodes) {
@@ -2547,25 +2623,55 @@ function spaceRows(nodes) {
   for (const row of rows.values()) {
     row.sort((a, b) => a.x - b.x);
     if (!row.some((n, i) => i && n.x - row[i - 1].x < 211.99)) continue;
-    const blocks = [];
-    for (const [i, n] of row.entries()) {
-      const block = { sum: n.x - 212 * i, count: 1 };
-      while (
-        blocks.length &&
-        blocks.at(-1).sum / blocks.at(-1).count > block.sum / block.count
-      ) {
-        const prev = blocks.pop();
-        block.sum += prev.sum;
-        block.count += prev.count;
-      }
-      blocks.push(block);
-    }
-    let i = 0;
-    for (const b of blocks) {
-      for (let j = 0; j < b.count; j++, i++)
-        row[i].x = 212 * i + b.sum / b.count;
-    }
+    const positions = distribute(
+      row,
+      (n) => n.x,
+      (_, i) => 212 * i,
+    );
+    for (let i = 0; i < row.length; i++) row[i].x = positions[i * 2];
   }
+}
+
+// A merged interval describes positions too close to an existing card.
+// Boundaries remain valid, including a slot exactly between two families.
+function availableSlots(occupied, rest) {
+  const ranges = [];
+  function locate(x) {
+    let lo = 0,
+      hi = ranges.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (ranges[mid][1] <= x + 0.001) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  function insert(x) {
+    let left = x - 212,
+      right = x + 212;
+    const i = locate(left);
+    let end = i;
+    while (end < ranges.length && ranges[end][0] < right - 0.001) {
+      left = Math.min(left, ranges[end][0]);
+      right = Math.max(right, ranges[end][1]);
+      end++;
+    }
+    ranges.splice(i, end - i, [left, right]);
+  }
+  for (const x of occupied) insert(x);
+  const positions = [];
+  for (const { x } of rest) {
+    const range = ranges[locate(x)];
+    const slot =
+      range && range[0] < x
+        ? x - range[0] <= range[1] - x
+          ? range[0]
+          : range[1]
+        : x;
+    insert(slot);
+    positions.push(slot);
+  }
+  return positions.sort((a, b) => a - b);
 }
 
 function alignPedigree(nodes, edges, focus) {
@@ -2607,43 +2713,27 @@ function alignPedigree(nodes, edges, focus) {
     }
     if (!units.length) continue;
     units.sort((a, b) => a.target - b.target);
-    const blocks = [];
-    let min = 0;
-    for (const u of units) {
-      u.min = min += u.half;
-      const block = { sum: u.target - min, n: 1 };
-      while (
-        blocks.length &&
-        blocks.at(-1).sum / blocks.at(-1).n > block.sum / block.n
-      ) {
-        const prev = blocks.pop();
-        block.sum += prev.sum;
-        block.n += prev.n;
-      }
-      blocks.push(block);
-      min += u.half + 212;
-    }
-    let j = 0;
+    let minimum = 0;
+    const positions = distribute(
+      units,
+      (u) => u.target,
+      (u) => {
+        const left = minimum + u.half;
+        minimum = left + u.half + 212;
+        return left;
+      },
+    );
     const occupied = [];
-    for (const b of blocks)
-      for (let k = 0; k < b.n; k++) {
-        const u = units[j++];
-        u.members.forEach((n, i) => {
-          n.x = u.min + b.sum / b.n - u.half + 212 * i;
-          occupied.push(n.x);
-        });
-      }
+    units.forEach((unit, j) =>
+      unit.members.forEach((n, i) => {
+        n.x = positions[2 * j] - unit.half + 212 * i;
+        occupied.push(n.x);
+      }),
+    );
     const rest = nodes
       .filter((n) => n.y === y && !chosen.has(n.p.id))
       .sort((a, b) => a.x - b.x);
-    for (const n of rest) {
-      const options = [n.x, ...occupied.flatMap((x) => [x - 212, x + 212])]
-        .filter((x) => occupied.every((a) => Math.abs(a - x) >= 211.99))
-        .sort((a, b) => Math.abs(a - n.x) - Math.abs(b - n.x));
-      n.x = options[0];
-      occupied.push(n.x);
-    }
-    const slots = rest.map((n) => n.x).sort((a, b) => a - b);
+    const slots = availableSlots(occupied, rest);
     rest.forEach((n, i) => (n.x = slots[i]));
   }
 }

@@ -872,7 +872,7 @@ details summary {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 0 17px;
+  padding: 0 0 4px;
 }
 #compare,
 .personActions .source {
@@ -1340,7 +1340,7 @@ dialog:has(#queuePlot) {
 }
 #discovery {
   width: 100%;
-  margin-top: 8px;
+  margin: 0 0 4px;
   color: #17574b;
 }
 dialog:has(#wikinet) {
@@ -1369,14 +1369,26 @@ dialog:has(#wikinet) :is(h2, button, select) {
 #wikinet span {
   margin-left: auto;
 }
+#wikinet .networkPlot {
+  position: relative;
+  height: clamp(200px, 68vh, calc(90dvh - 165px));
+  margin: 8px 0;
+  background: radial-gradient(ellipse, #20212a, #101017);
+}
 #wikinet canvas {
   display: block;
   width: 100%;
-  height: 68vh;
+  position: absolute;
+  inset: 0;
+  height: 100%;
   touch-action: none;
   cursor: crosshair;
-  background: radial-gradient(ellipse, #20212a, #101017);
-  margin: 8px 0;
+}
+#wikinet .gpu {
+  pointer-events: none;
+}
+#wikinet .gpu[hidden] {
+  display: none;
 }
 #wikinet button,
 #wikinet select {
