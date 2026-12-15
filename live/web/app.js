@@ -2882,7 +2882,7 @@ $("#network").onclick = () => openWeb();
 async function openWeb(id) {
   modal(
     "Réseau",
-    '<section id="wikinet"><div><select aria-label="Liens affichés"><option value="all">Tous les liens</option><option value="mention">Mentions Wikidata</option><option value="family">Famille</option></select><button id="netWatch" aria-pressed="false">Spectateur</button><button id="bridges">Ponts</button><button id="resetNet">Vue globale</button><span></span></div><canvas></canvas><footer>Chargement…</footer></section>',
+    '<section id="wikinet"><div><select aria-label="Liens affichés"><option value="all">Famille et mentions</option><option value="mention">Mentions Wikidata</option><option value="family">Famille</option><option value="review">À vérifier</option></select><button id="netWatch" aria-pressed="false">Spectateur</button><button id="bridges">Ponts</button><button id="resetNet">Vue globale</button><span></span></div><canvas></canvas><footer>Chargement…</footer></section>',
   );
   const el = $("#wikinet"),
     canvas = el.querySelector("canvas"),
@@ -2997,7 +2997,7 @@ async function openWeb(id) {
           if (el.isConnected && dialog.open) {
             data = fresh;
             layout(true);
-            trackLatest();
+            refreshSelection();
           }
         } catch {
         } finally {
@@ -3008,13 +3008,29 @@ async function openWeb(id) {
     );
   };
   function layout(preserve = false) {
-    nodes = new Map(data.people.map((p) => [p.id, { ...p, adj: new Map() }]));
+    const reviewing = filter.value === "review";
+    const leads = reviewing ? data.links.filter((l) => l.review) : data.links;
+    const involved = reviewing
+      ? new Set(leads.flatMap((l) => [l.a, l.b]))
+      : null;
+    const people = reviewing
+      ? data.people.filter((p) => involved.has(p.id))
+      : data.people;
+    nodes = new Map(people.map((p) => [p.id, { ...p, adj: new Map() }]));
     edges = [];
-    for (const { a, b, kind } of data.links) {
+    for (const { a, b, kind, review } of leads) {
+      if (reviewing && a === b) {
+        const node = nodes.get(a);
+        if (node) (node.reasons ??= new Set()).add(review);
+        continue;
+      }
       const mention = kind === "mention";
       if (
         a === b ||
-        (filter.value !== "all" && mention !== (filter.value === "mention"))
+        (!reviewing &&
+          (review ||
+            (filter.value !== "all" &&
+              mention !== (filter.value === "mention"))))
       )
         continue;
       const u = nodes.get(a),
@@ -3027,7 +3043,10 @@ async function openWeb(id) {
         u.adj.set(v, e);
         v.adj.set(u, e);
       }
-      if (mention) e.mention = true;
+      if (review) {
+        e.reasons ??= new Set();
+        e.reasons.add(review);
+      } else if (mention) e.mention = true;
       else e.family = true;
     }
     let t = 0,
@@ -3068,13 +3087,15 @@ async function openWeb(id) {
       groups.push(group);
     }
     groups.sort((a, b) => b.length - a.length);
-    el.querySelector("span").textContent =
-      groups.length +
-      " îlots · " +
-      free.length +
-      " isolés · " +
-      edges.filter((e) => e.bridge).length +
-      " ponts";
+    el.querySelector("span").textContent = reviewing
+      ? leads.length +
+        (leads.length === 1 ? " relation à vérifier" : " relations à vérifier")
+      : groups.length +
+        " îlots · " +
+        free.length +
+        " isolés · " +
+        edges.filter((e) => e.bridge).length +
+        " ponts";
     const clusters = [];
     for (const group of groups) {
       for (const root of group) {
@@ -3212,7 +3233,14 @@ async function openWeb(id) {
       (a, b) =>
         Number(!!b.original) - Number(!!a.original) || b.adj.size - a.adj.size,
     );
-    const scale = Math.min(0.26, unit / 1250);
+    const scale =
+      filter.value === "review"
+        ? Math.min(
+            3.5,
+            unit / (16 * Math.sqrt(Math.max(1, order.length))),
+            unit / (12 * Math.max(1, order[0]?.adj.size || 1)),
+          )
+        : Math.min(0.26, unit / 1250);
     packed = { nodes, w, h, scale, grid };
     for (const n of order) {
       const x = n.x * kx,
@@ -3301,21 +3329,25 @@ async function openWeb(id) {
       const hot =
         (!watching || !trace.size) && (e.u === focus || e.v === focus);
       const trailEdge = watching && trace.has(e);
-      ctx.strokeStyle = trailEdge
-        ? "#72ffe0"
-        : hot
-          ? "#ffda88"
-          : highlight && e.bridge
-            ? "#ff926b"
-            : highlight
-              ? "#ffffff06"
-              : e.cut
-                ? e.family
-                  ? "#aad6ff88"
-                  : "#f5d39988"
-                : e.family
-                  ? "#aad6ff0b"
-                  : "#f5d39912";
+      ctx.strokeStyle = e.reasons
+        ? hot
+          ? "#ffd9af"
+          : "#ff926bc0"
+        : trailEdge
+          ? "#72ffe0"
+          : hot
+            ? "#ffda88"
+            : highlight && e.bridge
+              ? "#ff926b"
+              : highlight
+                ? "#ffffff06"
+                : e.cut
+                  ? e.family
+                    ? "#aad6ff88"
+                    : "#f5d39988"
+                  : e.family
+                    ? "#aad6ff0b"
+                    : "#f5d39912";
       if (watching && !trailEdge && (recent.has(e.u.id) || recent.has(e.v.id)))
         ctx.strokeStyle = "#b7cddd25";
       ctx.lineWidth = trailEdge ? 2.6 : hot ? 1.6 : 0.7;
@@ -3464,8 +3496,16 @@ async function openWeb(id) {
       dialog.close();
       select(key);
     };
+    if (filter.value === "review") {
+      const reasons = new Set(n.reasons);
+      for (const edge of n.adj.values())
+        for (const label of edge.reasons) reasons.add(label);
+      info.append([...reasons].join(" · "));
+      return;
+    }
     const d = await api("web", { id: key }).catch(() => null);
-    if (!d || key !== selected || !el.isConnected) return;
+    if (!d || key !== selected || !el.isConnected || nodes.get(key) !== n)
+      return;
     const origin = d.incoming.find((r) => r.first);
     if (origin) {
       const b = document.createElement("button");
@@ -3478,9 +3518,28 @@ async function openWeb(id) {
       info.append(b);
     }
   }
+  function refreshSelection() {
+    if (watching) return trackLatest();
+    if (nodes.has(selected)) return inspect(selected);
+    info.textContent = {
+      review: nodes.size
+        ? "Sélectionner un point pour voir le motif"
+        : "Aucune relation à vérifier",
+      all: "Bleu · famille     Or · première mention Wikidata",
+      family: "Liens retenus pour le calcul de parenté",
+      mention: "Première mention Wikidata",
+    }[filter.value];
+  }
   filter.onchange = () => {
+    const reviewing = filter.value === "review";
+    if (reviewing) {
+      setWatch(false);
+      highlight = false;
+      $("#bridges").setAttribute("aria-pressed", "false");
+    }
+    watch.hidden = $("#bridges").hidden = reviewing;
     layout();
-    trackLatest();
+    refreshSelection();
   };
   $("#resetNet").onclick = () => {
     setWatch(false);
@@ -3493,9 +3552,7 @@ async function openWeb(id) {
     schedule();
   };
   layout();
-  info.textContent =
-    "Bleu · famille     Or · première mention Wikidata     Molette pour zoomer";
-  if (id && nodes.has(id)) inspect(id);
+  refreshSelection();
   const observer = new ResizeObserver(schedule);
   observer.observe(canvas);
   dialog.addEventListener(

@@ -653,7 +653,12 @@ test("Une boucle écarte uniquement les filiations cycliques et invalide les anc
     child.quality.issues.filter((x) => x.includes("Boucle")).length,
     1,
   );
-  assert.equal((await get("network")).links.length, 4);
+  const cycle = (await get("network")).links;
+  assert.equal(cycle.length, 4);
+  assert.equal(
+    cycle.filter((l) => l.review === "Boucle de filiation").length,
+    3,
+  );
   db.exec(
     "delete from links where a='s4';insert into changes(id) values('s4')",
   );
@@ -720,12 +725,20 @@ test("Les qualificatifs de parenté suivent leurs preuves et la révision du gra
   assert(!JSON.stringify(child).includes("opaque-private"));
   assert.match(l.warning, /Filiation contestée/);
   assert.equal((await get("path?a=s1&b=s3")).people.length, 0);
-  assert.equal((await get("network")).links.length, 2);
+  const net = await get("network");
+  assert.equal(net.links.length, 2);
+  assert.equal(net.links.find((l) => l.a === "s1").review, "Lien contesté");
+  assert.equal(net.links.find((l) => l.a === "s2").review, undefined);
   update(proof("P1039", vocab.possibleFather[0]));
   assert.equal((await get("forest")).links.length, 1);
+  assert.equal(
+    (await get("network")).links.find((l) => l.a === "s1").review,
+    "Lien hypothétique",
+  );
   update(proof("P5102", vocab.hypothesis[0]));
   assert.match((await get("person?id=s1")).links[0].warning, /hypothétique/);
   update(adoption);
+  assert.ok((await get("network")).links.every((l) => !l.review));
   assert.equal((await get("forest")).links.length, 2);
   assert.equal((await get("path?a=s1&b=s3")).kinship.degree, 1);
 });
@@ -751,6 +764,17 @@ test("Une fratrie sociale documentée reste explicite et une union contestée ne
   ]);
   assert.equal((await get("path?a=s1&b=s4")).people.length, 0);
   assert.match((await get("person?id=s4")).links[0].warning, /Union contestée/);
+  db.exec("insert into queue(id,origin,state) values('s4','s1','done')");
+  const pair = (await get("network")).links.filter(
+    (l) => l.a === "s1" && l.b === "s4",
+  );
+  assert.deepEqual(
+    pair.map((l) => [l.kind, l.review]),
+    [
+      ["spouse", "Lien contesté"],
+      ["mention", undefined],
+    ],
+  );
 });
 
 test("Les statistiques et la liste des fiches libres suivent le tracé et les cadenas", async (t) => {
