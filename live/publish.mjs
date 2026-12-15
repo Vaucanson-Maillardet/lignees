@@ -44,27 +44,56 @@ function excluded(db) {
       .map((row) => row.id),
   );
 }
-function publicLeads(current) {
+// A backup can predate the visibility registry. The current proof must cover
+// the same revision in both the working database and the exported edition.
+function visibility(current, blocked) {
+  requireSafe(
+    current
+      .prepare(
+        "select 1 from sqlite_master where type='table' and name='visibility_proofs'",
+      )
+      .get(),
+  );
+  const proofs = new Map();
+  for (const { id, source, basis } of current
+    .prepare(
+      "select p.id,p.source,v.basis from people p left join visibility_proofs v on p.id=v.id and p.source=v.source and v.checked between 1 and unixepoch()",
+    )
+    .iterate()) {
+    if (
+      !blocked.has(id) &&
+      revision.test(source) &&
+      (["P570", "P569", "P1317", "P2031"].includes(basis) ||
+        /^https:\/\/[a-z0-9-]+\.wikipedia\.org\/wiki\/[^?#\s]+$/.test(basis))
+    )
+      proofs.set(id, source);
+    else blocked.add(id);
+  }
+  return proofs;
+}
+function publicLeads(current, proofs) {
   const validated = new Set();
   for (const { id, source } of current
     .prepare(
       "select p.id,p.source from people p join queue q using(id) where q.state='done' and not exists(select 1 from review r where r.id=p.id)",
     )
     .iterate())
-    if (revision.test(source)) validated.add(id);
+    if (proofs.get(id) === source) validated.add(id);
   return validated;
 }
 // The collection may have classified new private identities since a backup.
 // Check all public columns, including nested facts, free text and queue IDs.
 export function checkExclusions(current, out) {
   const blocked = excluded(current);
+  const proofs = visibility(current, blocked);
   for (const person of out
     .prepare("select id,source,facts from people")
     .iterate()) {
+    requireSafe(proofs.get(person.id) === person.source);
     const facts = JSON.parse(person.facts);
     if (facts.some(privatePlace)) requireSafe(historicBasis(person, facts));
   }
-  const validated = publicLeads(current);
+  const validated = publicLeads(current, proofs);
   for (const { id } of out
     .prepare(
       "select id from campaign union select id from queue where state='pending'",
@@ -92,9 +121,12 @@ export function snapshot(src, out, current = src) {
   const blocked = excluded(src);
   // A raw frontier can include unclassified living people. Publish only
   // leads independently reproducible from a newer public classification.
-  const validated = publicLeads(current);
-  const knownTypes = new Set(Object.values(relationVocabulary).flat());
   if (current !== src) for (const id of excluded(current)) blocked.add(id);
+  const proofs = visibility(current, blocked);
+  for (const { id, source } of rows("select id,source from people"))
+    if (proofs.get(id) !== source) blocked.add(id);
+  const validated = publicLeads(current, proofs);
+  const knownTypes = new Set(Object.values(relationVocabulary).flat());
   const safe = (id) => qid.test(id) && !blocked.has(id);
   function publicQualifiers(q) {
     if (!q) return;

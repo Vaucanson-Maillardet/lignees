@@ -140,6 +140,8 @@ Exécuter `node live/visibility.mjs BASE_LOCALE` sur la base de collecte. Le bil
 
 Chaque déclaration doit désigner la même personne et la même révision Wikidata que la fiche. Seuls un décès daté ou une naissance remontant à plus de 130 ans avec une précision au moins annuelle peuvent servir à cette reprise. Les dates calculées, les déclarations obsolètes et les identités en attente de vérification sont exclues. Pour les autres fiches, contrôler séparément la révision, le décès éventuellement non daté, une activité ancienne ou l’article Wikipédia. Une absence de preuve ne signifie pas que la personne est vivante.
 
+Avant de publier une sauvegarde, fournir la base locale active comme troisième argument à `node live/publish.mjs SAUVEGARDE DOSSIER BASE_LOCALE`. Le registre de visibilité doit exister. Chaque fiche doit avoir une preuve datée pour la même révision Wikidata dans la sauvegarde et la base active. Sans cette preuve, la fiche et ses relations restent locales. Les pistes de la campagne nécessitent aussi une preuve dans la base active. Une ancienne édition peut donc échouer au contrôle actuel. Refaire la projection et vérifier les écarts avant diffusion. Ne jamais remplir le registre à la main pour contourner ce contrôle.
+
 L’export écarte les lieux de résidence et de travail sans justification datée dans les déclarations de la fiche. Le contrôle `node live/publish.mjs --check DOSSIER BASE_LOCALE` vérifie de nouveau ce point dans la copie destinée au partage. La base locale conserve les données sources.
 
 ### Vérifier les justificatifs restants auprès de Wikidata

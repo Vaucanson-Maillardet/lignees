@@ -2,7 +2,13 @@ import { track } from "../live/journal.mjs";
 import { contributors } from "../live/metrics.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { init, ingest, plan } from "../live/collect.mjs";
+import { init, ingest, plan, initVisibility } from "../live/collect.mjs";
+function verifyExamples(db) {
+  initVisibility(db);
+  db.exec(
+    "insert into visibility_proofs(id,source,basis) select id,source,'https://fr.wikipedia.org/wiki/Exemple' from people",
+  );
+}
 import { snapshot, checkExclusions } from "../live/publish.mjs";
 import {
   campaignKey,
@@ -82,6 +88,10 @@ test("Projection publique, ordre familial et reprise bornée sans réseau", () =
           .prepare("insert into queue(id,state) values(?,'done')")
           .run(id);
       }
+      verified.exec(
+        "insert into people(id,name,normalized,source,facts) values('Q1','Exemple','exemple','https://www.wikidata.org/w/index.php?oldid=123','[]')",
+      );
+      verifyExamples(verified);
       assert.equal(snapshot(src, out, verified).pending, 101);
     } finally {
       verified.close();
@@ -194,6 +204,10 @@ test("Une piste devenue privée après la sauvegarde disparaît de la campagne e
     label: "GND · parent · concordance",
   });
   src.prepare("update people set facts=?").run(JSON.stringify(previous));
+  current.exec(
+    "insert into people(id,name,normalized,source,facts) values('Q1','Test','test','https://www.wikidata.org/w/index.php?oldid=123','[]')",
+  );
+  verifyExamples(current);
   assert.equal(snapshot(src, out, current).pending, 1);
   assert.doesNotMatch(
     out.prepare("select facts from people").get().facts,
@@ -253,6 +267,49 @@ test("Les ponts ignorent les cycles et les filiations contestées, même déclar
   assert.deepEqual(branchPicks(db, false), []);
 });
 
+test("Export et contrôle exigent une preuve par révision, y compris pour les pistes", (t) => {
+  const src = init(":memory:"),
+    current = init(":memory:"),
+    out = init(":memory:");
+  t.after(() => {
+    src.close();
+    current.close();
+    out.close();
+  });
+  src.exec("create table frontier(source,id,seq);delete from queue");
+  const base = "https://www.wikidata.org/w/index.php?oldid=";
+  for (let i = 1; i <= 7; i++) {
+    const id = "Q" + i;
+    for (const db of [src, current]) {
+      const pending = db === src && i > 5;
+      db.prepare("insert into queue(id,state,priority) values(?,?,1)").run(
+        id,
+        pending ? "pending" : "done",
+      );
+      if (!pending)
+        db.prepare(
+          "insert into people(id,name,normalized,source,facts) values(?,'Test','test',?,'[]')",
+        ).run(id, base + (db === current && i === 2 ? 11 : 10));
+    }
+  }
+  src.exec("insert into links values('Q1','Q2','parent',null,'source','[]')");
+  verifyExamples(current);
+  current.exec(
+    "delete from visibility_proofs where id in ('Q3','Q6');update visibility_proofs set basis='https://fr.wikipedia.org.exemple.test/wiki/Test' where id='Q4';update visibility_proofs set checked=0 where id='Q5'",
+  );
+  const summary = snapshot(src, out, current);
+  assert.deepEqual([summary.people, summary.links, summary.pending], [1, 0, 1]);
+  assert.equal(out.prepare("select id from campaign").get().id, "Q7");
+  assert.equal(out.prepare("select id from people").get().id, "Q1");
+  checkExclusions(current, out);
+  out.prepare("update people set source=?").run(base + 12);
+  assert.throws(() => checkExclusions(current, out), /refusé/);
+  out.prepare("update people set source=?").run(base + 10);
+  current.exec("delete from visibility_proofs where id='Q7'");
+  assert.throws(() => checkExclusions(current, out), /refusé/);
+  current.exec("drop table visibility_proofs");
+  assert.throws(() => checkExclusions(current, out), /refusé/);
+});
 test("La preuve de visibilité est locale et absente du lecteur distribué", () => {
   const src = init(":memory:");
   const out = init(":memory:");
@@ -350,6 +407,9 @@ test("Reprise datée et filtrage indépendant des lieux dans les anciennes édit
     });
     assert.equal(recover(db, true).inserted, 101);
     assert.equal(recover(db, true).examined, 1);
+    db.exec(
+      "insert into visibility_proofs(id,source,basis) select id,source,'https://fr.wikipedia.org/wiki/Exemple' from people where id='Q2'",
+    );
     snapshot(db, out);
     assert.throws(() => recover(out, true), /locale/);
     assert.equal(
