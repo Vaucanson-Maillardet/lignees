@@ -244,8 +244,61 @@ try {
       await $("[data-tab=time]").click();
       await expect($("#caption")).toContainText("événement");
       await expect($("#events")).toContainText("1908");
+      expect(
+        await page.evaluate(() => {
+          const original = places;
+          const list = document.querySelector("#events");
+          showAll = true;
+          places = Array.from({ length: 10000 }, (_, i) => ({
+            id: "row" + i,
+            kind: "workPlace",
+            name: "Exemple",
+            date: "1900",
+            label: "Lieu",
+          }));
+          timeline();
+          list.scrollTop = 5000 * eventHeight + 9;
+          paintChronology(list);
+          const row = list.querySelector('[data-index="5001"]');
+          row.focus({ preventScroll: true });
+          const top = row.getBoundingClientRect().top;
+          places = [
+            { id: "old", kind: "birthPlace", date: "1850", name: "Exemple" },
+            ...places,
+          ];
+          timeline();
+          const result = [
+            list.querySelectorAll(".row").length < 60,
+            document.activeElement.dataset.id,
+            document.activeElement.getBoundingClientRect().top - top,
+          ];
+          document.activeElement.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "End", bubbles: true }),
+          );
+          result.push(document.activeElement.dataset.id);
+          showAll = false;
+          places = original;
+          timeline();
+          return result;
+        }),
+      ).toEqual([true, "row5001", 0, "row9999"]);
       await $("[data-tab=map]").click();
-      await expect($("#stage path").first()).toBeAttached();
+      await expect($("#stage [data-geography=ready] path")).toBeAttached();
+      expect(
+        await page.evaluate(() => {
+          const base = stage.querySelector("[data-geography] path");
+          atlas();
+          const sample = [0, 29, 30, 31, 60, 90, 101].map((lon) => ({
+            lon,
+            lat: 0,
+          }));
+          const groups = clusterEvents(sample, 0, 0, 1, 100, 100);
+          return [
+            stage.querySelector("[data-geography] path") === base,
+            ...[...groups.values()].map((g) => g.events.length),
+          ];
+        }),
+      ).toEqual([true, 2, 2, 1, 1]);
       await expect($("#stage [data-group]").first()).toBeVisible();
       await $("#action").click();
       await expect($("#action")).toContainText("sélection");

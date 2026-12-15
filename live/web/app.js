@@ -1705,6 +1705,12 @@ for (const button of document.querySelectorAll("[data-tab]"))
       loadWorld();
     }
     if (tab === "time") places = [];
+    if (tab !== "time") {
+      chronology = null;
+      const list = $("#events");
+      list.onscroll = list.onkeydown = null;
+      list.replaceChildren();
+    }
     if (tab === "catalog") {
       catalog = [];
       freeOnly = false;
@@ -2215,44 +2221,141 @@ function dated(a, b) {
     String(a.date || "z").localeCompare(b.date || "z")
   );
 }
+const eventHeight = 84;
+let chronology;
+function timelineRow(e, i) {
+  const title =
+    (kinds[e.kind] || "Événement") + (e.label ? " · " + e.label : "");
+  const date = qualifiedDate(e.date, e.dateNote) || "Non daté";
+  return (
+    '<button class="row ' +
+    (showAll && e.id === selected ? "selected" : "") +
+    '" data-index="' +
+    i +
+    '" data-id="' +
+    esc(e.id) +
+    '" title="' +
+    esc([date, title, e.name].join(" · ")) +
+    '"><time>' +
+    esc(date) +
+    "</time>" +
+    icon(
+      e.kind === "birthPlace"
+        ? "birth"
+        : e.kind === "deathPlace"
+          ? "death"
+          : "pin",
+    ) +
+    '<span class="info"><span>' +
+    esc(title) +
+    "</span><small>" +
+    esc(e.name) +
+    "</small></span>" +
+    icon("next") +
+    "</button>"
+  );
+}
+function paintChronology(list, force = false, focusIndex) {
+  const { entries, virtual } = chronology;
+  const first = virtual
+    ? Math.min(
+        entries.length - 1,
+        Math.max(0, Math.floor(list.scrollTop / eventHeight) - 8),
+      )
+    : 0;
+  const last = virtual
+    ? Math.min(
+        entries.length,
+        first + Math.ceil(list.clientHeight / eventHeight) + 17,
+      )
+    : entries.length;
+  if (!force && first === chronology.first && last === chronology.last) return;
+  chronology.first = first;
+  chronology.last = last;
+  const focus =
+    focusIndex ??
+    (list.contains(document.activeElement)
+      ? document.activeElement.dataset.index
+      : null);
+  const html = entries
+    .slice(first, last)
+    .map((e, i) => timelineRow(e, first + i))
+    .join("");
+  list.innerHTML = virtual
+    ? '<div style="height:' +
+      first * eventHeight +
+      'px"></div>' +
+      html +
+      '<div style="height:' +
+      (entries.length - last) * eventHeight +
+      'px"></div>'
+    : html || '<p class="sub">Aucun événement documenté.</p>';
+  if (focus != null)
+    list
+      .querySelector('[data-index="' + focus + '"]')
+      ?.focus({ preventScroll: true });
+}
 function timeline() {
   fit = false;
   const list = $("#events");
-  const entries = [...(places || [])].sort(dated);
-  const key =
-    selected + "-" + showAll + "-" + stats.revision + "-" + entries.length;
-  if (list.dataset.key !== key) {
-    list.dataset.key = key;
-    list.innerHTML =
-      entries
-        .map(
-          (e) =>
-            '<button class="row ' +
-            (showAll && e.id === selected ? "selected" : "") +
-            '" data-id="' +
-            esc(e.id) +
-            '"><time>' +
-            esc(qualifiedDate(e.date, e.dateNote) || "Non daté") +
-            "</time>" +
-            icon(
-              e.kind === "birthPlace"
-                ? "birth"
-                : e.kind === "deathPlace"
-                  ? "death"
-                  : "pin",
-            ) +
-            '<span class="info">' +
-            esc(kinds[e.kind] || "Événement") +
-            (e.label ? " · " + esc(e.label) : "") +
-            "<small>" +
-            esc(e.name) +
-            "</small></span>" +
-            icon("next") +
-            "</button>",
-        )
-        .join("") || '<p class="sub">Aucun événement documenté.</p>';
-    list.scrollTop = 0;
+  const scope = showAll ? "all" : selected;
+  if (chronology?.source !== places || chronology.scope !== scope) {
+    const entries = places.slice().sort(dated);
+    const virtual = showAll && entries.length > 100;
+    const keep = chronology?.scope === scope;
+    let top = keep ? list.scrollTop : 0;
+    const findPrevious = (anchor) =>
+      entries.findIndex(
+        (e) =>
+          e.id === anchor.id &&
+          e.kind === anchor.kind &&
+          e.date === anchor.date &&
+          e.label === anchor.label,
+      );
+    const focused =
+      keep &&
+      list.contains(document.activeElement) &&
+      chronology.entries[document.activeElement.dataset.index];
+    const focusIndex = focused ? findPrevious(focused) : undefined;
+    if (virtual && chronology?.virtual && keep && top > 0) {
+      const i = Math.floor(top / eventHeight),
+        anchor = chronology.entries[i];
+      if (anchor) {
+        const n = findPrevious(anchor);
+        if (n >= 0) top += (n - i) * eventHeight;
+      }
+    }
+    chronology = { entries, source: places, scope, virtual };
+    list.classList.toggle("windowed", virtual);
+    list.onscroll = () => {
+      if (tab === "time" && chronology.virtual) paintChronology(list);
+    };
+    list.onkeydown = (e) => {
+      if (!chronology.virtual || !e.target.matches("[data-index]")) return;
+      const i = Number(e.target.dataset.index);
+      const next = {
+        ArrowDown: i + 1,
+        ArrowUp: i - 1,
+        Home: 0,
+        End: entries.length - 1,
+      }[e.key];
+      if (!Number.isInteger(next) || !entries[next]) return;
+      e.preventDefault();
+      const y = next * eventHeight;
+      if (
+        y < list.scrollTop ||
+        y + eventHeight > list.scrollTop + list.clientHeight
+      )
+        list.scrollTop = y;
+      paintChronology(list);
+      list.querySelector('[data-index="' + next + '"]')?.focus();
+    };
+    paintChronology(list, true, focusIndex);
+    list.scrollTop = top;
+    paintChronology(list, false, focusIndex);
   }
+  paintChronology(list);
+  const { entries } = chronology;
   $("#caption").textContent =
     entries.length + " événement" + (entries.length === 1 ? "" : "s");
   action(showAll ? "Fiche seule" : "Toutes les fiches", () => {
@@ -2265,8 +2368,52 @@ const kinds = {
   birthPlace: "Naissance",
   deathPlace: "Décès",
   residence: "Résidence",
+  workPlace: "Lieu de travail",
   burial: "Sépulture",
 };
+// The first marker within 30 px wins, even at a cell boundary.
+function clusterEvents(points, X, Y, s, w, h) {
+  const groups = new Map(),
+    cells = new Map();
+  const stride = Math.floor(w / 30) + 3;
+  for (const p of points) {
+    const x = X + s * p.lon,
+      y = Y - s * p.lat;
+    if (x < 0 || x > w || y < 0 || y > h) continue;
+    const cell = Math.floor(x / 30) + stride * Math.floor(y / 30);
+    let match;
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++) {
+        const bin = cells.get(cell + i * stride + j);
+        if (!bin) continue;
+        for (const group of bin) {
+          if (match && match.index < group.index) continue;
+          if ((x - group.x) ** 2 + (y - group.y) ** 2 < 900) match = group;
+        }
+      }
+    if (!match) {
+      match = { x, y, events: [], index: groups.size };
+      groups.set(String(match.index), match);
+      if (!cells.has(cell)) cells.set(cell, []);
+      cells.get(cell).push(match);
+    }
+    match.events.push(p);
+  }
+  return groups;
+}
+function atlasLayers() {
+  let base = stage.querySelector("[data-geography]");
+  if (!base) {
+    stage.innerHTML =
+      '<g data-geography=""><rect x="-180" y="-90" width="360" height="180" fill="#e1eff0"/><path fill="#bdd5c7" stroke="#719a86" stroke-width=".34" vector-effect="non-scaling-stroke"/></g><g data-markers=""></g>';
+    base = stage.firstElementChild;
+  }
+  if (world && base.dataset.geography !== "ready") {
+    base.lastElementChild.setAttribute("d", world);
+    base.dataset.geography = "ready";
+  }
+  return [base, base.nextElementSibling];
+}
 function atlas() {
   const w = Math.min(width * 0.98, (height - 96) * 2);
   if (fit && places.length) {
@@ -2297,26 +2444,19 @@ function atlas() {
   pos.y = clamp(pos.y, s * 90 - height / 2 + 60);
   const X = width / 2 + pos.x,
     Y = height / 2 + pos.y;
-  let html =
-    '<g transform="translate(' +
-    X +
-    " " +
-    Y +
-    ") scale(" +
-    s +
-    " " +
-    -s +
-    ')"><rect x="-180" y="-90" width="360" height="180" fill="#e1eff0"/>';
-  if (world)
-    html +=
-      '<path fill="#bdd5c7" stroke="#719a86" stroke-width=".34" vector-effect="non-scaling-stroke" d="' +
-      esc(world) +
-      '"/>';
-  html += "</g>";
-  const groups = new Map();
+  const [base, markers] = atlasLayers();
+  base.setAttribute(
+    "transform",
+    "translate(" + X + " " + Y + ") scale(" + s + " " + -s + ")",
+  );
+  let html = "";
+  const groups = clusterEvents(places, X, Y, s, width, height);
   if (!showAll) {
     const datedPoints = places
-      .filter((p) => p.date && p.kind !== "burial")
+      .filter(
+        (p) =>
+          p.date && ["birthPlace", "residence", "deathPlace"].includes(p.kind),
+      )
       .sort(dated);
     for (let i = 1; i < datedPoints.length; i++) {
       const a = datedPoints[i - 1],
@@ -2334,16 +2474,6 @@ function atlas() {
           '"/>';
     }
   }
-  for (const p of places) {
-    const x = X + s * p.lon,
-      y = Y - s * p.lat;
-    if (x < 0 || x > width || y < 0 || y > height) continue;
-    const key =
-      [...groups].find(([, v]) => Math.hypot(x - v.x, y - v.y) < 30)?.[0] ??
-      String(groups.size);
-    if (!groups.has(key)) groups.set(key, { x, y, events: [] });
-    groups.get(key).events.push(p);
-  }
   const boxes = [];
   for (const [key, { x, y, events }] of groups) {
     const top = events[0];
@@ -2356,7 +2486,7 @@ function atlas() {
           " · " +
           (events.length === 1 ? top.name : events.length + " événements")
         : title + " · " + events.length + " événements";
-    const radius = measure.measureText(title).width / 2 + 6;
+    const radius = showAll ? 0 : measure.measureText(title).width / 2 + 6;
     const showLabel =
       !showAll &&
       y > 38 &&
@@ -2394,8 +2524,8 @@ function atlas() {
         : "") +
       "</g>";
   }
-  stage.innerHTML = html;
-  stage.querySelectorAll("[data-group]").forEach((g) => {
+  markers.innerHTML = html;
+  markers.querySelectorAll("[data-group]").forEach((g) => {
     const show = () => {
       const { events, x, y } = groups.get(g.dataset.group);
       if (

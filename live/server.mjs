@@ -39,7 +39,7 @@ async function world() {
 const fields = "id,name,birth,death,description";
 const edges = 'a as "from",b as "to",kind,role,source';
 const opposite = (e, id) => (e.from === id ? e.to : e.from);
-const places = ["birthPlace", "deathPlace", "residence", "burial"];
+const places = ["birthPlace", "deathPlace", "residence", "burial", "workPlace"];
 const normalize = (s) =>
   s
     .toLowerCase()
@@ -314,7 +314,8 @@ function reader(db, wasm, addresses) {
   coalesce(f.value->>'date',case f.value->>'kind' when 'birthPlace' then p.birth when 'deathPlace' then p.death end) date,l.source placeSource,f.value->>'source' source
   FROM people p CROSS JOIN json_each(p.facts) f JOIN labels l ON l.id=(f.value->>'target')
   WHERE ${id ? "p.id=? AND " : ""}l.lat BETWEEN -90 AND 90 AND l.lon BETWEEN -180 AND 180
-  AND (f.value->>'kind') IN ('birthPlace','deathPlace','residence','burial')
+  AND coalesce(f.value->>'rank','')!='deprecated'
+  AND (f.value->>'kind') IN ('birthPlace','deathPlace','residence','burial','workPlace')
   ORDER BY p.rowid DESC`).all(...(id ? [id] : []));
     const unique = new Map();
     for (const [i, r] of rows.entries()) {
@@ -552,7 +553,7 @@ function reader(db, wasm, addresses) {
           }
           for (const f of facts)
             if (
-              ["burial", "residence"].includes(f.kind) &&
+              ["burial", "residence", "workPlace"].includes(f.kind) &&
               f.rank !== "deprecated"
             )
               add(f.kind, f.date, f);

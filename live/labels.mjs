@@ -6,7 +6,34 @@ import { pathToFileURL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const valid = /^Q[1-9]\d*$/;
-const languages = ["fr", "en", "de", "es", "it", "pt", "ru", "zh", "ja", "ar"];
+const languages = [
+  "fr",
+  "en",
+  "de",
+  "es",
+  "it",
+  "pt",
+  "ru",
+  "zh",
+  "ja",
+  "ar",
+  "nl",
+  "pl",
+  "sv",
+  "da",
+  "nb",
+  "fi",
+  "hu",
+  "el",
+  "cs",
+  "uk",
+  "he",
+  "ca",
+  "la",
+  "tr",
+  "ko",
+  "mul",
+];
 const endpoint = "https://query.wikidata.org/sparql";
 export function labelsFor(ids, rows) {
   const result = new Map();
@@ -62,7 +89,12 @@ export async function fetchLabels(ids, request = fetch) {
       signal: AbortSignal.timeout(65000),
     },
   );
-  if (!res.ok) {
+  if (
+    !res.ok ||
+    res.headers.has("x-sql-state") ||
+    res.headers.has("x-sparql-maxrows")
+  ) {
+    await res.body?.cancel();
     const err = Error("WDQS HTTP " + res.status);
     const retry = res.headers.get("retry-after");
     err.delay = Number(retry) * 1000 || Date.parse(retry) - Date.now() || 0;
@@ -83,6 +115,7 @@ export function storeLabels(db, ids, rows) {
     "INSERT OR IGNORE INTO labels(id,label,lat,lon,source) VALUES(?,?,?,?,?)",
   );
   const defer = db.prepare("INSERT OR REPLACE INTO label_retry VALUES(?,?)");
+  const resolved = db.prepare("DELETE FROM label_retry WHERE id=?");
   const changed = [];
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -92,6 +125,7 @@ export function storeLabels(db, ids, rows) {
         defer.run(id, Date.now() + 86400000);
         continue;
       }
+      resolved.run(id);
       if (insert.run(id, row.label, row.lat, row.lon, row.source).changes)
         changed.push(id);
     }
@@ -110,7 +144,7 @@ export function storeLabels(db, ids, rows) {
 export async function run(db, watch = false) {
   prepareLabels(db);
   const get = db.prepare(
-    `SELECT n.id FROM needs n LEFT JOIN labels l ON l.id=n.id LEFT JOIN label_retry r ON r.id=n.id WHERE l.id IS NULL AND (r.after IS NULL OR r.after<=?) ORDER BY n.geo DESC,n.rowid LIMIT ?`,
+    `SELECT n.id FROM needs n LEFT JOIN labels l ON l.id=n.id LEFT JOIN label_retry r ON r.id=n.id WHERE l.id IS NULL AND NOT EXISTS(SELECT 1 FROM protected_people p WHERE p.id=n.id) AND (r.after IS NULL OR r.after<=?) ORDER BY n.geo DESC,n.rowid LIMIT ?`,
   );
   const status = db.prepare("SELECT value FROM meta WHERE key='status'");
   let size = 25,
@@ -121,7 +155,7 @@ export async function run(db, watch = false) {
     const ids = get.all(Date.now(), size).map((r) => r.id);
     if (!ids.length) {
       if (!watch || done) return;
-      await sleep(4000);
+      await sleep(30000);
       continue;
     }
     await sleep(1000);
@@ -165,7 +199,7 @@ export async function run(db, watch = false) {
     );
     errors = 0;
     size = Math.min(25, size + 10);
-    await sleep(12000);
+    await sleep(watch && ids.length < size ? 45000 : 12000);
   }
 }
 if (

@@ -390,6 +390,25 @@ dialog .route {
   content-visibility: auto;
   contain-intrinsic-size: auto 62px;
 }
+#events.windowed {
+  overflow-anchor: none;
+}
+#events.windowed .row {
+  height: 84px;
+  padding-block: 6px;
+  content-visibility: visible;
+}
+#events.windowed .info > span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#events.windowed small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 #events time {
   min-width: 100px;
   color: var(--pine);

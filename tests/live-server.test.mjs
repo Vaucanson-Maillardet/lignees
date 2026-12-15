@@ -351,3 +351,32 @@ test("Dates approximatives sur les vues et retrait après correction", async (t)
   );
   assert.equal((await get("person?id=s1")).birthNote, undefined);
 });
+test("Carte et chronologie · activité professionnelle géolocalisée, lieu déprécié exclu", async (t) => {
+  const { get, db } = await fixture(t);
+  const facts = [
+    { kind: "workPlace", target: "place", date: "1850", source: "sourceA" },
+    {
+      kind: "residence",
+      target: "place",
+      rank: "deprecated",
+      source: "sourceB",
+    },
+  ];
+  db.prepare("update people set facts=? where id='s2'").run(
+    JSON.stringify(facts),
+  );
+  db.exec("insert into changes(id) values ('s2')");
+  const events = await get("map?id=s2");
+  assert.deepEqual(
+    events.map((e) => [e.kind, e.date, e.lat, e.lon]),
+    [["workPlace", "1850", 0, 1]],
+  );
+  assert.equal(
+    (await get("history?id=s2"))
+      .filter((e) => e.label)
+      .map((e) => e.kind)
+      .join(),
+    "workPlace",
+  );
+  assert.equal((await get("person?id=s2")).facts[0].place.label, "Île fictive");
+});
