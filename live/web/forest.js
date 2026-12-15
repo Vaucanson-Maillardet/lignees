@@ -1635,20 +1635,18 @@ function highlightLineage(layout, model, id) {
   if (layout.highlight === id) return;
   layout.highlight = id;
   const direct = new Set([id]);
+  const index = syncIndex(model);
   for (const up of [true, false]) {
-    const adj = new Map();
-    for (const e of model.links.filter(isParent)) {
-      const a = up ? e.to : e.from,
-        b = up ? e.from : e.to;
-      if (!adj.has(a)) adj.set(a, []);
-      adj.get(a).push(b);
-    }
     const seen = new Set([id]);
-    for (const a of seen)
-      for (const b of adj.get(a) || []) {
+    for (const a of seen) {
+      incident(index, a, (i) => {
+        const e = model.links[i];
+        if (!isParent(e) || (up ? e.to : e.from) !== a) return;
+        const b = up ? e.from : e.to;
         seen.add(b);
         direct.add(b);
-      }
+      });
+    }
   }
   for (const c of layout.components) {
     if (c.descent) {
@@ -1723,6 +1721,233 @@ function emphasizePaths(svg, at) {
     },
   );
 }
+function mergeSnapshot(old, patch) {
+  const { revision, epoch } = patch;
+  if (!old || patch.reset)
+    return { people: patch.people, links: patch.links, revision, epoch };
+  const touched = new Map(patch.people.map((p) => [p.id, p]));
+  const key = (e) => e.from + "|" + e.to + "|" + e.kind;
+  const incoming = new Map(patch.links.map((e) => [key(e), e]));
+  let dirty = false;
+  const people = [];
+  for (const p of old.people) {
+    if (!touched.has(p.id)) {
+      if (p.masked && !patch.sameLocks) dirty = true;
+      else people.push(p);
+      continue;
+    }
+    const next = touched.get(p.id);
+    touched.delete(p.id);
+    if (JSON.stringify(next) !== JSON.stringify(p)) dirty = true;
+    people.push(next);
+  }
+  if (touched.size) {
+    const locks = people.filter((p) => p.masked);
+    const fresh = [...touched.values()];
+    people.length -= locks.length;
+    for (const p of fresh)
+      if (p.masked) locks.push(p);
+      else people.push(p);
+    for (const p of locks.sort((a, b) => a.id.localeCompare(b.id)))
+      people.push(p);
+    dirty = true;
+  }
+  const changed = new Set(patch.people.map((p) => p.id));
+  const links = [];
+  for (const link of old.links) {
+    const locked = link.from.startsWith("lock-") || link.to.startsWith("lock-");
+    if (
+      locked
+        ? patch.sameLocks
+        : !changed.has(link.from) && !changed.has(link.to)
+    ) {
+      links.push(link);
+      continue;
+    }
+    const k = key(link),
+      next = incoming.get(k);
+    if (!next || JSON.stringify(link) !== JSON.stringify(next)) dirty = true;
+    if (next) links.push(next);
+    incoming.delete(k);
+  }
+  if (!dirty && !incoming.size) return old;
+  for (const e of incoming.values()) links.push(e);
+  return { people, links, revision, epoch };
+}
+// Changes are relative to one exact array order. Keep a short chain of
+// edits without retaining earlier graphs, events, or profile details.
+const graphSteps = new WeakMap();
+const syncIndexes = new WeakMap();
+// Two integer slots per link, one offset per person. Keep a small overlay
+// for additions rather than allocating a separate JS array for each card.
+function syncIndex(model) {
+  if (syncIndexes.has(model)) return syncIndexes.get(model);
+  const people = new Map(),
+    offsets = new Uint32Array(model.people.length + 1);
+  let publicCount = 0;
+  for (let i = 0; i < model.people.length; i++) {
+    const p = model.people[i];
+    people.set(p.id, i);
+    if (!p.masked) publicCount++;
+  }
+  for (const e of model.links) {
+    offsets[people.get(e.from) + 1]++;
+    offsets[people.get(e.to) + 1]++;
+  }
+  for (let i = 1; i < offsets.length; i++) offsets[i] += offsets[i - 1];
+  const rows = new Uint32Array(model.links.length * 2);
+  for (let i = 0; i < model.links.length; i++) {
+    const e = model.links[i];
+    rows[offsets[people.get(e.from)]++] = i;
+    rows[offsets[people.get(e.to)]++] = i;
+  }
+  offsets.copyWithin(1, 0);
+  offsets[0] = 0;
+  const idx = {
+    people,
+    offsets,
+    rows,
+    publicCount,
+    added: new Map(),
+    extra: new Map(),
+  };
+  syncIndexes.set(model, idx);
+  return idx;
+}
+function incident(index, id, visit) {
+  const pos = index.people.get(id);
+  if (pos !== undefined) {
+    const end = index.offsets[pos + 1];
+    for (let i = index.offsets[pos]; i < end; i++) visit(index.rows[i]);
+  }
+  const extra = index.extra.get(id);
+  if (extra) for (const i of extra) visit(i);
+}
+function applyStep(old, edit) {
+  const { cards, insert, at, replace, remove, append } = edit;
+  let people = old.people,
+    links = old.links;
+  if (cards.length || insert.length) {
+    people =
+      at === old.people.length ? old.people.concat(insert) : old.people.slice();
+    for (const [i, p] of cards) people[i] = p;
+    if (insert.length && at !== old.people.length)
+      people.splice(at, 0, ...insert);
+  }
+  if (replace.length || remove.length || append.length) {
+    links = old.links.concat(append);
+    for (const [i, e] of replace) links[i] = e;
+    if (remove.length) {
+      const omitted = new Set(remove);
+      links = links.filter((_, i) => !omitted.has(i));
+    }
+  }
+  return { people, links };
+}
+function graphStepsSince(old, next) {
+  if (!old || !next) return null;
+  if (old === next) return [];
+  const from = graphSteps.get(old),
+    to = graphSteps.get(next);
+  if (!from || !to || from.log !== to.log || from.seq >= to.seq) return null;
+  const n = to.seq - from.seq;
+  if (n > to.log.length || to.log.at(-1)?.seq !== to.seq) return null;
+  return to.log.slice(-n);
+}
+function graphMessage(old, model, id) {
+  const steps = graphStepsSince(old, model);
+  if (!steps) return { id, model };
+  return { id, edits: steps.map((s) => s.edit) };
+}
+function mergeGraph(old, patch) {
+  if (
+    !old ||
+    patch.reset ||
+    !patch.sameLocks ||
+    patch.epoch !== old.epoch ||
+    patch.people.length > 128 ||
+    patch.people.some((p) => p.masked)
+  )
+    return mergeSnapshot(old, patch);
+  if (!patch.people.length && !patch.links.length) return old;
+  const index = syncIndex(old),
+    changed = new Set();
+  const edit = {
+    cards: [],
+    insert: [],
+    at: index.publicCount,
+    replace: [],
+    remove: [],
+    append: [],
+  };
+  const key = (e) => e.from + "|" + e.to + "|" + e.kind;
+  const incoming = new Map(patch.links.map((e) => [key(e), e]));
+  const visit = new Set();
+  for (const p of patch.people) {
+    const i = index.people.get(p.id) ?? index.added.get(p.id);
+    if (i === undefined) {
+      edit.insert.push(p);
+      changed.add(p.id);
+    } else if (JSON.stringify(old.people[i]) !== JSON.stringify(p)) {
+      edit.cards.push([i, p]);
+      changed.add(p.id);
+    }
+    incident(index, p.id, (j) => visit.add(j));
+  }
+  for (const i of visit) {
+    const e = old.links[i];
+    if (e.from.startsWith("lock-") || e.to.startsWith("lock-")) continue;
+    const k = key(e),
+      next = incoming.get(k);
+    incoming.delete(k);
+    if (!next) edit.remove.push(i);
+    else if (JSON.stringify(e) !== JSON.stringify(next))
+      edit.replace.push([i, next]);
+    else continue;
+    changed.add(e.from);
+    changed.add(e.to);
+  }
+  for (const e of incoming.values()) {
+    edit.append.push(e);
+    changed.add(e.from);
+    changed.add(e.to);
+  }
+  if (!changed.size) return old;
+  const model = applyStep(old, edit);
+  model.revision = patch.revision;
+  model.epoch = patch.epoch;
+  // Only one snapshot owns a mutable index. Rebuild on removals, which
+  // renumber subsequent links. Masked cards always follow the public ones.
+  if (!edit.remove.length) {
+    syncIndexes.delete(old);
+    if (edit.insert.length) {
+      edit.insert.forEach((p, i) =>
+        index.added.set(p.id, index.publicCount + i),
+      );
+      index.publicCount += edit.insert.length;
+    }
+    edit.append.forEach((e, i) => {
+      for (const id of [e.from, e.to]) {
+        if (!index.extra.has(id)) index.extra.set(id, []);
+        index.extra.get(id).push(old.links.length + i);
+      }
+    });
+    if (
+      index.added.size <= 4096 &&
+      model.links.length - index.rows.length / 2 <= 8192
+    )
+      syncIndexes.set(model, index);
+  }
+  const base = graphSteps.get(old) || { log: [], seq: 0 };
+  if (base.log.length && base.log.at(-1).seq !== base.seq) return model;
+  if (changed.size > 1024 || patch.links.length > 2048) return model;
+  graphSteps.set(old, base);
+  const seq = base.seq + 1;
+  base.log.push({ seq, edit, changed });
+  if (base.log.length > 16) base.log.shift();
+  graphSteps.set(model, { log: base.log, seq });
+  return model;
+}
 let layoutWorker,
   busyLayout = false,
   failedWorker = false,
@@ -1732,6 +1957,12 @@ function sameNeighborhood(previous, next, layout) {
     ...layout.loose.map((p) => p.id),
     ...layout.components.flatMap((c) => c.nodes.map((n) => n.p.id)),
   ]);
+  const steps = graphStepsSince(previous, next);
+  if (steps)
+    return steps.every(({ changed }) => {
+      for (const id of changed) if (ids.has(id)) return false;
+      return true;
+    });
   const relevant = (e) => ids.has(e.from) || ids.has(e.to);
   const subset = (g) => [
     g.people.filter((p) => ids.has(p.id)),
@@ -1803,10 +2034,7 @@ function prepareLayout(focused) {
       if (model === graph) accept(data);
       draw();
     };
-    layoutWorker.postMessage({
-      id,
-      model: workerModel === model ? null : model,
-    });
+    layoutWorker.postMessage(graphMessage(workerModel, model, id));
     workerModel = model;
   }
   $("#caption").textContent = "Disposition en cours…";
@@ -1821,9 +2049,12 @@ if (
   self.isParent = (e) => e.kind === "parent" || e.kind === "adoptive";
   let current;
   const recent = new Map();
-  self.onmessage = ({ data: { id, model } }) => {
+  self.onmessage = ({ data: { id, model, edits } }) => {
     if (model) {
       current = model;
+      recent.clear();
+    } else if (edits?.length) {
+      for (const edit of edits) current = applyStep(current, edit);
       recent.clear();
     }
     if (!recent.has(id)) {

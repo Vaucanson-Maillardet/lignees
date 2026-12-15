@@ -56,3 +56,11 @@ Certaines versions parcouraient les liens de famille avant de vérifier le type 
 ## Classement des pistes
 
 Dans « À explorer », un pont possible désigne une référence familiale en attente citée depuis au moins deux composantes distinctes. Les mentions documentaires ne relient pas ces composantes. Une même référence compte une seule fois par fiche, quel que soit le nombre de preuves. Écarter les identités protégées et les dossiers à revoir. Classer par nombre de ponts possibles, puis par nombre de proches à explorer. Le classement ne valide aucune filiation. Les nouvelles éditions publiques conservent uniquement les décomptes par fiche publique.
+
+## Mesurer la synchronisation de l’arbre
+
+Pour tester localement une addition sur une descendance binaire synthétique, lancer `node --max-old-space-size=440 live/benchmark-sync.mjs 100000`. La taille maximale est de 1 000 000. Le test vérifie la charge et la mémoire libre avant de construire les données. Il ne consulte aucune base ni aucun service.
+
+Le temps d’indexation initial est séparé du temps de mise à jour. Celui-ci couvre l’ajout d’une fiche et de son lien, la copie structurée du message et son application sur le second graphe en mémoire. La taille JSON sert de repère de comparaison. Le navigateur utilise la copie structurée. Les tableaux d’indices ne représentent qu’une partie de la mémoire, dont le pic est donné pour tout le processus. Le test ne mesure ni le transfert réseau, ni le calcul des positions, ni le dessin à l’écran.
+
+Le lecteur conserve au plus seize modifications consécutives pour le calcul en arrière-plan. Les changements de profils verrouillés, les réinitialisations et les historiques trop longs déclenchent une synchronisation complète. Vérifier également `node live/web/check.mjs` pour les parcours en navigateur, la sélection et la stabilité de la caméra.

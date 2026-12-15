@@ -491,6 +491,41 @@ try {
       await $("#plus").click();
       await page.waitForFunction(() => !gestureBase && !renderFrame);
       await expect($("#stage")).toHaveAttribute("data-focus", last.id);
+      const liveCamera = await camera();
+      await page.evaluate(() => {
+        window.sentEdits = [];
+        const send = layoutWorker.postMessage.bind(layoutWorker);
+        layoutWorker.postMessage = (msg) => {
+          window.sentEdits.push({
+            full: !!msg.model,
+            count: msg.edits?.length,
+            bytes: JSON.stringify(msg).length,
+          });
+          send(msg);
+        };
+        window.stopMeasuring = () => {
+          layoutWorker.postMessage = send;
+        };
+      });
+      db.exec("BEGIN");
+      add({ id: "next-live", name: "Exemple ajouté" });
+      db.prepare(
+        "insert into links(a,b,kind,source,evidence) values(?,?,?,?,?)",
+      ).run("test1", "next-live", "parent", source, "[]");
+      db.exec("COMMIT");
+      await page.waitForFunction(
+        () => !busyLayout && !renderFrame && packed?.points.has("next-live"),
+      );
+      const messages = await page.evaluate(() => {
+        window.stopMeasuring();
+        return window.sentEdits;
+      });
+      expect(
+        messages.some((m) => !m.full && m.count === 1 && m.bytes < 1500),
+      ).toBe(true);
+      expect(messages.some((m) => m.full)).toBe(false);
+      expect(await camera()).toEqual(liveCamera);
+      await expect($("#stage")).toHaveAttribute("data-focus", last.id);
       const mergedNetwork = await page.evaluate(() => {
         const initial = {
           epoch: "x",
