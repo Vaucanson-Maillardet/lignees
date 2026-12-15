@@ -23,6 +23,7 @@ test("Lots versionnés et réservations strictes", () => {
     ["atlas-2026-12-15", 367],
     ["atlas-2e618eeb079b", 382],
     ["atlas-28aecf54745d", 397],
+    ["atlas-37c09417c72c", 2],
   ]) {
     for (const f of readdirSync(
       new URL("../campagnes/" + version + "/", import.meta.url),
@@ -65,7 +66,25 @@ test("Projection publique, ordre familial et reprise bornée sans réseau", () =
       );
     for (let i = 10; i < 110; i++)
       src.prepare("insert into queue(id,priority) values(?,9)").run("Q" + i);
-    assert.equal(snapshot(src, out).pending, 101);
+    const verified = init(":memory:");
+    try {
+      for (const { id } of src
+        .prepare("select id from queue where state='pending'")
+        .iterate()) {
+        verified
+          .prepare(
+            "insert into people(id,name,normalized,source,facts) values(?, 'Test','test','https://www.wikidata.org/w/index.php?oldid=123','[]')",
+          )
+          .run(id);
+        verified
+          .prepare("insert into queue(id,state) values(?,'done')")
+          .run(id);
+      }
+      assert.equal(snapshot(src, out, verified).pending, 101);
+    } finally {
+      verified.close();
+    }
+
     assert.doesNotMatch(
       out.prepare("select facts from people").get().facts,
       /secret|Q8/,
@@ -144,16 +163,25 @@ test("Une piste devenue privée après la sauvegarde disparaît de la campagne e
       JSON.stringify([
         {
           source: "https://www.wikidata.org/w/index.php?oldid=123#Q1$abc",
-          qualifiers: { P1: [{ id: "Q2" }] },
+          qualifiers: { P1: [{ id: "Q2" }], P2: [{ id: "Q5" }] },
         },
       ]),
     );
   current.exec(
-    "insert into protected_people values('Q2','private');insert into queue values('Q2','pending',1,'Q1'),('Q3','done',1,'Q1'),('Q4','pending',1,'Q1')",
+    "insert into protected_people values('Q2','private');insert into queue values('Q2','pending',1,'Q1'),('Q3','done',1,'Q1'),('Q4','done',1,'Q1');insert into people(id,name,normalized,source,facts) values('Q4','Test','test','https://www.wikidata.org/w/index.php?oldid=123','[]')",
   );
+  src.exec("insert into queue values('Q5','pending',1,'Q1')");
+  current.exec("insert into queue values('Q5','pending',1,'Q1')");
   assert.equal(snapshot(src, out, current).pending, 1);
+  assert.doesNotMatch(
+    out.prepare("select facts from people").get().facts,
+    /Q5/,
+  );
   assert.equal(checkExclusions(current, out), 1);
   assert.equal(out.prepare("select id from campaign").get().id, "Q4");
+  current.exec("update queue set state='pending' where id='Q4'");
+  assert.throws(() => checkExclusions(current, out), /refusé/);
+  current.exec("update queue set state='done' where id='Q4'");
   current.exec("insert into review values('Q4','identity','test')");
   assert.throws(() => checkExclusions(current, out), /refusé/);
   current.exec("delete from review");
