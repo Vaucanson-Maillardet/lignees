@@ -1999,6 +1999,7 @@ function draw() {
             ) + " %";
       stage.dataset.focus = selected;
       stage.dataset.zoom = pos.k;
+      stage.dataset.ring = pos.ring || 1;
       stage.dataset.x = pos.x;
       stage.dataset.y = pos.y;
     });
@@ -2012,10 +2013,12 @@ function action(text, fn) {
 // During a gesture reuse the current SVG, then recompute visible detail once.
 let gestureBase, settleTimer;
 function cameraFrame() {
+  const ring =
+    tab === "circle" && pos.k === 1 && stage.dataset.shape === "circle";
   if (
     !graph ||
     graph.people.length < 500 ||
-    !["tree", "catalog", "map"].includes(tab) ||
+    (!ring && !["tree", "catalog", "map"].includes(tab)) ||
     !stage.dataset.zoom ||
     busyLayout
   )
@@ -2023,14 +2026,16 @@ function cameraFrame() {
   gestureBase ??= {
     x: Number(stage.dataset.x),
     y: Number(stage.dataset.y),
-    k: Number(stage.dataset.zoom),
+    k: Number(ring ? stage.dataset.ring : stage.dataset.zoom),
   };
-  const r = gestureBase.k / pos.k;
+  const scale = ring ? pos.ring || 1 : pos.k;
+  const r = gestureBase.k / scale;
+  const midY = ring ? (height - 44) / 2 : height / 2;
   stage.setAttribute(
     "viewBox",
     [
       width / 2 + gestureBase.x - (width / 2 + pos.x) * r,
-      height / 2 + gestureBase.y - (height / 2 + pos.y) * r,
+      midY + gestureBase.y - (midY + pos.y) * r,
       width * r,
       height * r,
     ].join(" "),
@@ -2039,7 +2044,7 @@ function cameraFrame() {
   stage.dataset.x = pos.x;
   stage.dataset.y = pos.y;
   $("#percent").textContent =
-    tab === "map" ? "× " + pos.k.toFixed(1) : Math.round(100 * pos.k) + " %";
+    tab === "map" ? "× " + pos.k.toFixed(1) : Math.round(100 * scale) + " %";
   clearTimeout(settleTimer);
   settleTimer = setTimeout(draw, 110);
 }
@@ -2124,13 +2129,14 @@ stage.onwheel = (e) => {
         ),
       );
     if (next > 2.5) {
+      const ratio = gestureBase ? gestureBase.k / old : 1;
+      const box = stage.viewBox.baseVal;
+      const x = px * ratio + box.x,
+        y = py * ratio + box.y;
       let nearest = null,
-        best = 30;
+        best = 30 * ratio;
       for (const el of stage.querySelectorAll("circle[data-id]")) {
-        const d = Math.hypot(
-          px - el.cx.baseVal.value,
-          py - el.cy.baseVal.value,
-        );
+        const d = Math.hypot(x - el.cx.baseVal.value, y - el.cy.baseVal.value);
         if (d < best) {
           best = d;
           nearest = el.dataset.id;
@@ -2147,7 +2153,7 @@ stage.onwheel = (e) => {
       next === 1 ? 0 : (py - (height - 44) / 2) * (1 - ratio) + pos.y * ratio;
     pos.ring = next;
     fit = false;
-    draw();
+    cameraFrame();
     return;
   }
   zoom(e.deltaY < 0 ? 1.14 : 0.88, px, py);
@@ -2331,7 +2337,7 @@ function directory() {
   const cols = Math.max(
     1,
     Math.ceil(
-      Math.sqrt((list.length * width * 0.5) / Math.max(1, height - 64)),
+      Math.sqrt((list.length * width * 0.5) / Math.max(1, height - 120)),
     ),
   );
   const rows = Math.ceil(list.length / cols);
@@ -2339,7 +2345,7 @@ function directory() {
     pos.k = Math.min(
       1,
       (width - 24) / (cols * 194),
-      (height - 72) / (rows * 96),
+      Math.max(1, height - 120) / (rows * 96),
     );
     fit = false;
   }
@@ -2348,26 +2354,32 @@ function directory() {
   const dx = 194 * k,
     dy = 96 * k;
   const left = width / 2 + pos.x - (cols * dx) / 2,
-    top = (height - 48) / 2 + pos.y - (rows * dy) / 2;
+    top = height / 2 + pos.y - (rows * dy) / 2;
   const x0 = Math.max(0, Math.floor(-left / dx)),
     x1 = Math.min(cols, Math.ceil((width - left) / dx));
   const y0 = Math.max(0, Math.floor(-top / dy)),
     y1 = Math.min(rows, Math.ceil((height - top) / dy));
   const grouped = (x1 - x0) * (y1 - y0) > 3000 && k < 0.18;
-  const step = grouped ? Math.ceil(44 / dy) : 1;
+  // Split leftover rows evenly so the last group still has room for a count.
+  const band = (length, pixels, target) =>
+    grouped ? length / Math.max(1, Math.floor((length * pixels) / target)) : 1;
+  const rowStep = band(rows, dy, 44),
+    colStep = band(cols, dx, 84);
   if (grouped && (directory.selected !== selected || directory.list !== list)) {
     directory.index = list.findIndex((p) => p.id === selected);
     directory.selected = selected;
     directory.list = list;
   }
   const focus = directory.index;
-  for (let row = Math.floor(y0 / step) * step; row < y1; row += step) {
-    for (let col = Math.floor(x0 / step) * step; col < x1; col += step) {
+  for (let r = Math.floor(y0 / rowStep); Math.round(r * rowStep) < y1; r++) {
+    const row = Math.round(r * rowStep);
+    for (let c = Math.floor(x0 / colStep); Math.round(c * colStep) < x1; c++) {
+      const col = Math.round(c * colStep);
       const i = row * cols + col;
       if (i >= list.length) break;
       if (grouped) {
-        const w = Math.min(cols - col, step),
-          h = Math.min(rows - row, step);
+        const w = Math.min(cols, Math.round((c + 1) * colStep)) - col,
+          h = Math.min(rows, Math.round((r + 1) * rowStep)) - row;
         const n =
           w * h -
           (row + h === rows

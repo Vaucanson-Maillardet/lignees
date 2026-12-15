@@ -792,12 +792,14 @@ try {
         return {
           zoom: pos.k,
           count: bins.length,
+          labelled: bins.every((b) => b.querySelector("text")),
           total: bins.reduce((n, b) => n + Number(b.dataset.cluster), 0),
           ms: performance.now() - t,
         };
       });
       console.log("Fiches, test de charge", measured);
       expect(measured.total).toBe(1000003);
+      expect(measured.labelled).toBe(true);
       expect(measured.count).toBeLessThan(500);
       await $("#stage [data-cluster]")
         .nth(Math.floor(measured.count / 2))
