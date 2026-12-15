@@ -26,6 +26,22 @@ test("Dates partielles, calendriers et filiation avant notre ère", () => {
   assert.equal(support({ source: "x", refs: ["a"] }), "Références citées");
 });
 import { dateNotes } from "../live/date.mjs";
+test("Périodes sans année inventée et déclarations incertaines", () => {
+  const birth = { kind: "birth", date: "-1500", time: { precision: 6 } };
+  const death = { kind: "death", date: "1856", time: { precision: 8 } };
+  assert.deepEqual(dateNotes([birth], {}), {
+    birthPeriod: "2e millénaire av. J.-C.",
+  });
+  assert.deepEqual(dateNotes([death], {}), { deathPeriod: "Années 1850" });
+  assert.deepEqual(dateNotes([death], { death: "1854" }), {});
+  for (const other of [
+    { ...death, time: { precision: 9 } },
+    { ...death, time: { precision: 8, after: 1 } },
+    { ...death, qualifiers: { P1480: [{ id: "Q5727902" }] } },
+    { ...death, date: "0000" },
+  ])
+    assert.deepEqual(dateNotes([death, other], {}), {});
+});
 test("Une date estimée reste distincte d’une date exacte ou d’une indication de calendrier", () => {
   const p = { birth: "0755", death: "0822" };
   const fact = (kind, date, id) => ({

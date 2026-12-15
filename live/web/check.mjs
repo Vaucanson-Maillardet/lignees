@@ -74,12 +74,19 @@ try {
       expect(
         await page.evaluate(() => [
           life({ birth: "-0006", death: "0030" }),
+          life({ birthPeriod: "12e siècle", deathPeriod: "12e siècle" }),
+          cardYears({
+            birthPeriod: "2e siècle av. J.-C.",
+            deathPeriod: "1er siècle av. J.-C.",
+          }),
           cardYears({ birth: "0755", death: "0834", birthNote: "Vers" }),
           euro("0066-05-04"),
           euro("1926-04-21"),
         ]),
       ).toEqual([
         "6 av. J.-C. – 30 ap. J.-C.",
+        "12e siècle",
+        "2e s. – 1er s. av. J.-C.",
         "≈755 – 834 ap. J.-C.",
         "04/05/66 ap. J.-C.",
         "21/04/1926",

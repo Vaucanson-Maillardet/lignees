@@ -361,6 +361,33 @@ test("Le graphique distingue les reclassements, les identités à revoir et les 
   assert.ok(events.every((e) => e.id === null));
   assert.doesNotMatch(JSON.stringify(events), /secret|prive|system:legacy/);
 });
+test("Période commune sur les cartes, retrait lors d’une contradiction", async (t) => {
+  const { db, get } = await fixture(t);
+  const edit = (...dates) => {
+    db.prepare("update people set birth=null, facts=? where id='s1'").run(
+      JSON.stringify(
+        dates.map((date) => ({ kind: "birth", date, time: { precision: 7 } })),
+      ),
+    );
+    db.exec("insert into changes(id) values('s1')");
+  };
+  edit("-0200", "-0150");
+  for (const route of [
+    "forest",
+    "catalog",
+    "search?q=etoile",
+    "person?id=s1",
+  ]) {
+    const data = await get(route);
+    const p = (data.people || (Array.isArray(data) ? data : [data])).find(
+      (r) => r.id === "s1",
+    );
+    assert.equal(p?.birthPeriod, "2e siècle av. J.-C.", route);
+    assert.equal(p.birth, null);
+  }
+  edit("-0200", "-0100");
+  assert.equal((await get("person?id=s1")).birthPeriod, undefined);
+});
 test("Dates approximatives sur les vues et retrait après correction", async (t) => {
   const { db, get } = await fixture(t);
   const f = {
