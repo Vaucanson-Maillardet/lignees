@@ -84,6 +84,15 @@ function add(db, id, p, origin) {
     );
   }
 }
+export function wikipediaArticle(e) {
+  return Object.values(e.sitelinks ?? {}).find(
+    (link) =>
+      link?.title?.trim() &&
+      !/[:#]/.test(link.title) &&
+      /^https:\/\/[a-z0-9-]+\.wikipedia\.org\/wiki\/[^?#]+$/.test(link.url) &&
+      !link.badges?.includes("Q70893996"),
+  );
+}
 export function ingest(db, e) {
   const id = e.id,
     cs = e.claims || {},
@@ -169,7 +178,8 @@ export function ingest(db, e) {
         c.mainsnak?.snaktype === "somevalue" &&
         !c.qualifiers?.P1480,
     );
-  if (!historic && !knownDead) {
+  const recent = !historic && !knownDead;
+  if (recent && !wikipediaArticle(e)) {
     run(
       "insert or replace into protected_people(id,source) values(?,?)",
       id,
@@ -182,6 +192,7 @@ export function ingest(db, e) {
   const facts = [];
   for (const [p, arr] of Object.entries(cs)) {
     if (!fields[p] && !family[p]) continue;
+    if (recent && ["P551", "P937"].includes(p)) continue;
     for (const c of arr) {
       const v = claim(c);
       if (!v || !c.id) continue;
@@ -409,7 +420,7 @@ async function collect(file, lot, owner) {
         url.search = new URLSearchParams({
           action: "wbgetentities",
           format: "json",
-          props: "info|labels|descriptions|claims",
+          props: "info|labels|descriptions|claims|sitelinks|sitelinks/urls",
           ids: ids.join("|"),
           languages: "fr|en|de|es|it|ja|zh|ar|ru|pt|nl",
           maxlag: 5,

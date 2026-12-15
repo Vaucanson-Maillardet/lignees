@@ -116,6 +116,37 @@ test("Identité sans décès, visibilité et dates inconnues", async () => {
     2,
   );
   assert.equal(db.prepare("select id from protected_people").get().id, "Q12");
+  const person = entry("Q12", { P551: [claim({ id: "Q99" }, "home")] });
+  for (const url of [
+    "https://commons.wikimedia.org/wiki/Example",
+    "https://fr.wikipedia.org/wiki/Example",
+  ]) {
+    ingest(db, {
+      ...person,
+      sitelinks: { frwiki: { title: "Example", url, badges: ["Q70893996"] } },
+    });
+    assert.equal(
+      db.prepare("select count(*) n from protected_people").get().n,
+      1,
+    );
+  }
+  ingest(db, {
+    ...person,
+    sitelinks: {
+      itwiki: {
+        title: "Example",
+        url: "https://it.wikipedia.org/wiki/Example",
+      },
+    },
+  });
+  assert.equal(
+    db.prepare("select count(*) n from protected_people").get().n,
+    0,
+  );
+  assert.equal(
+    db.prepare("select facts from people where id='Q12'").get().facts,
+    "[]",
+  );
   assert.equal(
     db.prepare("select birth from people where id='Q13'").get().birth,
     null,
