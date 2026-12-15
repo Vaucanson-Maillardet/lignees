@@ -229,6 +229,7 @@ function select(id, automatic = false) {
   level = 2;
   selectedRefresh = true;
   if (!automatic) {
+    syncedView = null;
     stage.replaceChildren();
     empty("Chargement de la fiche…");
     detail.replaceChildren();
@@ -249,7 +250,11 @@ function liveRefresh() {
 document.addEventListener(
   "visibilitychange",
   () => {
-    if (!document.hidden && stats && graph?.revision !== stats.revision)
+    if (
+      !document.hidden &&
+      stats &&
+      (graph?.revision !== stats.revision || graph?.epoch !== stats.epoch)
+    )
       liveRefresh();
   },
   { signal: lifecycle.signal },
@@ -318,7 +323,12 @@ function update(counts) {
     empty("En attente de la première fiche publique…");
     return;
   }
-  if (!graph || old?.revision !== counts.revision || counts.changed?.length)
+  if (
+    !graph ||
+    old?.epoch !== counts.epoch ||
+    old?.revision !== counts.revision ||
+    counts.changed?.length
+  )
     liveRefresh();
 }
 $("#spectate").onclick = () => {
@@ -1426,6 +1436,130 @@ function profile(p) {
   $("#compare").onclick = () => search(true);
   bindPortrait(p);
 }
+let syncedView = null;
+function mergeGraph(old, patch) {
+  const { revision, epoch } = patch;
+  if (!old || patch.reset)
+    return { people: patch.people, links: patch.links, revision, epoch };
+  const touched = new Map(patch.people.map((p) => [p.id, p]));
+  const key = (e) => e.from + "|" + e.to + "|" + e.kind;
+  const incoming = new Map(patch.links.map((e) => [key(e), e]));
+  let dirty = false;
+  const people = [];
+  for (const p of old.people) {
+    if (!touched.has(p.id)) {
+      if (p.masked && !patch.sameLocks) dirty = true;
+      else people.push(p);
+      continue;
+    }
+    const next = touched.get(p.id);
+    touched.delete(p.id);
+    if (JSON.stringify(next) !== JSON.stringify(p)) dirty = true;
+    people.push(next);
+  }
+  if (touched.size) {
+    const locks = people.filter((p) => p.masked);
+    const fresh = [...touched.values()];
+    people.splice(
+      people.length - locks.length,
+      locks.length,
+      ...fresh.filter((p) => !p.masked),
+      ...[...locks, ...fresh.filter((p) => p.masked)].sort((a, b) =>
+        a.id.localeCompare(b.id),
+      ),
+    );
+    dirty = true;
+  }
+  const changed = new Set(patch.people.map((p) => p.id));
+  const links = [];
+  for (const link of old.links) {
+    const locked = link.from.startsWith("lock-") || link.to.startsWith("lock-");
+    if (
+      locked
+        ? patch.sameLocks
+        : !changed.has(link.from) && !changed.has(link.to)
+    ) {
+      links.push(link);
+      continue;
+    }
+    const k = key(link),
+      next = incoming.get(k);
+    if (!next || link.role !== next.role) dirty = true;
+    if (next) links.push(next);
+    incoming.delete(k);
+  }
+  if (!dirty && !incoming.size) return old;
+  for (const e of incoming.values()) links.push(e);
+  return { people, links, revision, epoch };
+}
+function mergeEvents(previous, patch, g) {
+  if (patch.fullEvents) return patch.events;
+  const changed = new Set(
+    patch.people.filter((p) => !p.masked).map((p) => p.id),
+  );
+  const affected = previous.filter((e) => changed.has(e.id));
+  if (!affected.length && !patch.events.length) return previous;
+  const order = new Map(g.people.map((p, i) => [p.id, i]));
+  const direction = patch.view === "map" ? -1 : 1;
+  const compare = (a, b) => direction * (order.get(a.id) - order.get(b.id));
+  const updates = patch.events.sort(compare);
+  if (JSON.stringify(affected) === JSON.stringify(updates)) return previous;
+  const result = [];
+  let i = 0;
+  for (const e of previous) {
+    if (changed.has(e.id)) continue;
+    while (i < updates.length && compare(updates[i], e) < 0)
+      result.push(updates[i++]);
+    result.push(e);
+  }
+  while (i < updates.length) result.push(updates[i++]);
+  return result;
+}
+// The directory only needs fields already in the graph. Retain the sorted
+// rows and insert changed names in order without fetching a second catalogue.
+const frenchOrder = new Intl.Collator("fr", { sensitivity: "base" });
+function directoryRows(g, previous) {
+  const linked = new Set();
+  for (const e of g.links) {
+    linked.add(e.from);
+    linked.add(e.to);
+  }
+  const byId = new Map(g.people.map((p) => [p.id, p]));
+  const compare = (a, b) =>
+    Number(!!a.masked) - Number(!!b.masked) ||
+    frenchOrder.compare(a.name, b.name) ||
+    a.id.localeCompare(b.id);
+  const old = [];
+  for (const p of previous) {
+    const value = byId.get(p.id);
+    if (!value || value.name !== p.name || value.masked !== p.masked) continue;
+    byId.delete(p.id);
+    const isolated = !linked.has(p.id);
+    old.push(
+      p.isolated === isolated &&
+        p.birth === value.birth &&
+        p.death === value.death &&
+        p.birthNote === value.birthNote &&
+        p.deathNote === value.deathNote
+        ? p
+        : { ...value, isolated },
+    );
+  }
+  const fresh = Array.from(byId.values(), (p) => ({
+    ...p,
+    isolated: !linked.has(p.id),
+  })).sort(compare);
+  if (!old.length) return fresh;
+  if (!fresh.length) return old;
+  const rows = [];
+  let i = 0;
+  for (const p of old) {
+    while (i < fresh.length && compare(fresh[i], p) < 0) rows.push(fresh[i++]);
+    rows.push(p);
+  }
+  while (i < fresh.length) rows.push(fresh[i++]);
+  return rows;
+}
 async function refresh() {
   if (lifecycle.signal.aborted) return;
   if (loading) {
@@ -1438,48 +1572,45 @@ async function refresh() {
     revision = stats?.revision,
     version = requestVersion;
   try {
-    const [g, p, m, list] = await Promise.all([
-      graph && graph.revision === revision
-        ? graph
-        : api("forest", { masked: 1 }).then((g) => {
-            // Label and source changes should not invalidate the layout.
-            if (
-              graph &&
-              graph.people.length === g.people.length &&
-              graph.links.length === g.links.length &&
-              g.people.every((p, i) => {
-                const a = graph.people[i];
-                return (
-                  a.id === p.id &&
-                  a.name === p.name &&
-                  a.birth === p.birth &&
-                  a.death === p.death
-                );
-              }) &&
-              g.links.every((e, i) => {
-                const a = graph.links[i];
-                return (
-                  a.from === e.from &&
-                  a.to === e.to &&
-                  a.kind === e.kind &&
-                  a.role === e.role
-                );
-              })
-            ) {
-              graph.revision = revision;
-              return graph;
-            }
-            return { ...g, revision };
+    const view = showAll
+      ? tab === "map"
+        ? "map"
+        : tab === "time"
+          ? "history"
+          : ""
+      : "";
+    const previous = syncedView?.events === places ? syncedView.view : "";
+    const [patch, p, personal] = await Promise.all([
+      graph &&
+      graph.revision === revision &&
+      graph.epoch === stats?.epoch &&
+      (!view || previous === view)
+        ? null
+        : api("sync", {
+            ...(graph
+              ? {
+                  since: graph.revision,
+                  epoch: graph.epoch,
+                  locks: graph.locks,
+                }
+              : {}),
+            view,
+            previous,
           }),
       api("person", { id }),
-      tab === "time"
-        ? api("history", showAll ? {} : { id })
-        : tab === "map"
-          ? api("map", showAll ? {} : { id })
+      !view && tab === "time"
+        ? api("history", { id })
+        : !view && tab === "map"
+          ? api("map", { id })
           : null,
-      tab === "catalog" ? api("catalog", { masked: 1 }) : null,
     ]);
     if (version !== requestVersion) return;
+    const g = patch ? mergeGraph(graph, patch) : graph;
+    const m = view
+      ? patch
+        ? mergeEvents(places, patch, g)
+        : places
+      : personal;
     if (!p?.id || !g?.people?.length) {
       empty("Aucune fiche disponible pour cette sélection.");
       return;
@@ -1488,10 +1619,21 @@ async function refresh() {
       profile(p);
       person = p;
     }
+    if (patch) {
+      g.revision = patch.revision;
+      g.epoch = patch.epoch;
+      g.locks = patch.locks;
+    }
+    syncedView = view ? { view, events: m } : null;
     const same =
-      graph === g && (!m || JSON.stringify(m) === JSON.stringify(places));
+      graph === g &&
+      (!m ||
+        m === places ||
+        (!view && JSON.stringify(m) === JSON.stringify(places)));
+    const list = tab === "catalog";
+    if (list && (graph !== g || !catalog.length))
+      catalog = directoryRows(g, catalog);
     if (!same || !graph) graph = g;
-    if (list) catalog = list;
     if (m) places = m;
     if (!list && same && !fit && !selectedRefresh) return;
     selectedRefresh = false;
@@ -1698,6 +1840,7 @@ for (const button of document.querySelectorAll("[data-tab]"))
       b.setAttribute("aria-pressed", String(b === button));
     requestVersion++;
     $("#action").hidden = true;
+    syncedView = null;
     stage.replaceChildren();
     showAll = false;
     if (tab === "map") {

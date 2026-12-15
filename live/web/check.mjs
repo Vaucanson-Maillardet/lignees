@@ -194,6 +194,29 @@ try {
       await expect($("#detail")).toBeHidden();
       await $("#reopen").click();
       await expect($("#detail")).toBeVisible();
+      expect(
+        await page.evaluate(() => {
+          const initial = {
+            people: [
+              { id: "b", name: "B" },
+              { id: "z", name: "Z" },
+              { id: "lock-1", name: "Fiche privée", masked: true },
+            ],
+            links: [],
+          };
+          const before = directoryRows(initial, []);
+          const next = {
+            people: [...initial.people, { id: "a", name: "A" }],
+            links: [{ from: "a", to: "lock-1" }],
+          };
+          return directoryRows(next, before).map((p) => [p.id, p.isolated]);
+        }),
+      ).toEqual([
+        ["a", false],
+        ["b", true],
+        ["z", true],
+        ["lock-1", false],
+      ]);
       await $("[data-tab=catalog]").click();
       await expect($("#stage [data-id]")).toHaveCount(people.length);
       await $("#action").click();
@@ -302,6 +325,35 @@ try {
       await expect($("#stage [data-group]").first()).toBeVisible();
       await $("#action").click();
       await expect($("#action")).toContainText("sélection");
+      await page.waitForFunction(() => syncedView?.view === "map");
+      const delta = page.waitForResponse(
+        (r) =>
+          r.url().includes("/api/sync?") && r.url().includes("previous=map"),
+      );
+      db.prepare("UPDATE people SET facts=? WHERE id=?").run("[]", last.id);
+      db.prepare("INSERT INTO changes(id) VALUES (?)").run(last.id);
+      const change = await (await delta).json();
+      expect(change.reset).toBe(false);
+      expect(change.sameLocks).toBe(true);
+      expect(change.people.map((p) => p.id)).toEqual([last.id]);
+      await page.waitForFunction(
+        (rev) => graph.revision === rev,
+        change.revision,
+      );
+      expect(
+        await page.evaluate(async () => {
+          const full = await api("sync", { view: "map" });
+          const ordered = (a) => a.map((x) => JSON.stringify(x)).sort();
+          return [
+            [graph.people, full.people],
+            [graph.links, full.links],
+            [places, full.events],
+          ].every(
+            ([a, b]) =>
+              JSON.stringify(ordered(a)) === JSON.stringify(ordered(b)),
+          );
+        }),
+      ).toBe(true);
       await $("[data-tab=tree]").click();
       await $("#compare").click();
       await $("dialog input").fill("iris");

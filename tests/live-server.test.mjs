@@ -380,3 +380,57 @@ test("Carte et chronologie · activité professionnelle géolocalisée, lieu dé
   );
   assert.equal((await get("person?id=s2")).facts[0].place.label, "Île fictive");
 });
+test("Synchronisation · changements groupés, redémarrage, protection et rattrapage", async (t) => {
+  const { get, db } = await fixture(t);
+  db.exec(
+    "insert into protected_people values('secret-id','secret-source');insert into edges values('s1','secret-id','parent',null,'secret-source','{}')",
+  );
+  const initial = await get("sync?view=map");
+  assert.equal(initial.reset, true);
+  assert.deepEqual(initial.events, await get("map"));
+  const locked = initial.people.find((p) => p.masked);
+  const query = "sync?epoch=" + initial.epoch + "&since=" + initial.revision;
+  db.exec(
+    "update people set name='Modifié' where id='s2';insert into changes(id) values ('s2'),('s2')",
+  );
+  const patch = await get(query + "&view=map&previous=map");
+  assert.equal(patch.reset, false);
+  const sparse = await get(query + "&locks=" + initial.locks);
+  assert.equal(sparse.sameLocks, true);
+  assert.deepEqual(
+    sparse.people.map((p) => p.id),
+    ["s2"],
+  );
+  assert.equal(sparse.links.length, 1);
+  db.exec(
+    "insert into edges values('s2','secret-id','sibling',null,'secret-source2','{}')",
+  );
+  const changed = await get(query + "&locks=" + initial.locks);
+  assert.equal(changed.sameLocks, false);
+  assert.ok(changed.links.some((e) => e.from === "s2" && e.to === locked.id));
+  assert.doesNotMatch(JSON.stringify(changed), /secret-id|secret-source/);
+  assert.deepEqual(
+    patch.people.map((p) => p.id),
+    ["s2", locked.id],
+  );
+  assert.equal(patch.people[0].name, "Modifié");
+  assert.equal(patch.links.length, 2);
+  assert.equal(patch.links.find((e) => e.from === "s1").to, locked.id);
+  assert.deepEqual(patch.events, []);
+  assert.deepEqual(
+    (await get(query + "&view=history&previous=map")).events,
+    await get("history"),
+  );
+  assert.equal((await get("sync?epoch=stale&since=0")).reset, true);
+  assert.equal(
+    (await get("sync?epoch=" + initial.epoch + "&since=999999")).reset,
+    true,
+  );
+  db.exec("insert into changes(id) values('secret-id')");
+  const hidden = await get(query);
+  assert.equal(hidden.reset, true);
+  assert.doesNotMatch(
+    JSON.stringify([patch, hidden]),
+    /secret-id|secret-source/,
+  );
+});

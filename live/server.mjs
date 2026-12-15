@@ -1,6 +1,6 @@
 import { branchPicks } from "./branches.mjs";
 import { quality, support } from "./quality.mjs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { frenchName, frenchText, needsFrench } from "./french.mjs";
 import { metrics, contributors } from "./metrics.mjs";
 import {
@@ -146,6 +146,7 @@ function reader(db, wasm, addresses) {
   const revision = () =>
     sql("SELECT coalesce(max(seq),0) n FROM changes").get().n;
   const count = (query) => sql("SELECT count(*) n FROM " + query).get().n;
+  const epoch = randomUUID();
   function stats() {
     const meta = Object.fromEntries(
       sql("SELECT key,value FROM meta")
@@ -170,6 +171,7 @@ function reader(db, wasm, addresses) {
         ? sql("SELECT max(seq) n FROM queue_events").get().n
         : 0,
       revision: revision(),
+      epoch,
       status: meta.status || "En attente",
       target: Number(meta.target || 10000),
     };
@@ -339,7 +341,7 @@ function reader(db, wasm, addresses) {
     "select 1 from sqlite_master where type='table' and name='protected_people'",
   ).get();
   const tokens = new Map();
-  function withLocks(data, catalog) {
+  function withLocks(data, catalog, partial = false) {
     if (!supportsLocks) return data;
     const people = catalog ? data : data.people;
     const visible = new Set(people.map((p) => p.id));
@@ -351,6 +353,9 @@ function reader(db, wasm, addresses) {
       hidden.set(id, tokens.get(id));
     }
     if (!hidden.size) return data;
+    const isPublic = (id) =>
+      visible.has(id) ||
+      (partial && !!sql("SELECT 1 FROM people WHERE id=?").get(id));
     const linked = new Set(),
       seen = new Set();
     const edges = sql(
@@ -359,8 +364,8 @@ function reader(db, wasm, addresses) {
     for (const { a, b, kind } of edges) {
       if (a === b || !["parent", "sibling", "spouse", "divorce"].includes(kind))
         continue;
-      const from = hidden.get(a) || (visible.has(a) ? a : null),
-        to = hidden.get(b) || (visible.has(b) ? b : null);
+      const from = hidden.get(a) || (isPublic(a) ? a : null),
+        to = hidden.get(b) || (isPublic(b) ? b : null);
       if (!from || !to) continue;
       const key =
         kind +
@@ -393,7 +398,85 @@ function reader(db, wasm, addresses) {
     row.name = displayNames.get(row.name);
     return row;
   }
+  // Serve a consistent graph and its events from the same SQLite snapshot.
+  // Never send a removed or protected identifier, even as a deletion marker.
+  function sync(q) {
+    const rev = revision(),
+      since = Number(q.get("since"));
+    notes.refresh(rev);
+    const view = ["map", "history"].includes(q.get("view"))
+      ? q.get("view")
+      : "";
+    const valid =
+      q.get("epoch") === epoch &&
+      q.has("since") &&
+      Number.isSafeInteger(since) &&
+      since >= 0 &&
+      since <= rev &&
+      rev - since <= 512;
+    const ids = valid
+      ? sql(
+          "SELECT DISTINCT id FROM changes WHERE seq>? ORDER BY seq LIMIT 129",
+        )
+          .all(since)
+          .map((r) => r.id)
+      : [];
+    const json = JSON.stringify(ids);
+    const people =
+      valid && ids.length <= 128
+        ? sql(
+            "SELECT id,name,birth,death FROM people WHERE id IN (SELECT value FROM json_each(?)) ORDER BY rowid",
+          )
+            .all(json)
+            .map(resolveDates)
+            .map(local)
+        : [];
+    const reset = !valid || people.length !== ids.length;
+    const graph = reset
+      ? api("/api/forest", new URLSearchParams({ masked: "1" }))
+      : {
+          people,
+          links: sql(
+            'SELECT a as "from",b as "to",kind,role FROM links WHERE a IN (SELECT value FROM json_each(?)) OR b IN (SELECT value FROM json_each(?)) ORDER BY rowid',
+          ).all(json, json),
+        };
+    if (!reset) withLocks(graph, false, true);
+    // Only anonymous, per-session tokens participate in the lock signature.
+    const maskedEdge = (e) =>
+      e.from.startsWith("lock-") || e.to.startsWith("lock-");
+    const locks = createHash("sha256")
+      .update(
+        JSON.stringify([
+          graph.people.filter((p) => p.masked),
+          graph.links.filter(maskedEdge),
+        ]),
+      )
+      .digest("base64url");
+    const sameLocks = !reset && locks === q.get("locks");
+    if (sameLocks) {
+      graph.people = graph.people.filter((p) => !p.masked);
+      graph.links = graph.links.filter((e) => !maskedEdge(e));
+    }
+    const fullEvents = !!view && (reset || q.get("previous") !== view);
+    const events = !view
+      ? undefined
+      : fullEvents
+        ? api("/api/" + view, new URLSearchParams())
+        : ids.flatMap((id) => api("/api/" + view, new URLSearchParams({ id })));
+    return {
+      ...graph,
+      epoch,
+      revision: rev,
+      reset,
+      view,
+      events,
+      fullEvents,
+      locks,
+      sameLocks,
+    };
+  }
   function api(route, q) {
+    if (route === "/api/sync") return sync(q);
     if (
       [
         "/api/forest",
