@@ -401,8 +401,22 @@ try {
         const proto = CanvasRenderingContext2D.prototype,
           arc = proto.arc,
           clear = proto.clearRect;
+        const move = proto.moveTo,
+          line = proto.lineTo;
+        proto.moveTo = function (x, y) {
+          if (this.canvas.closest("#wikinet")) window.netStart = [x, y];
+          return move.call(this, x, y);
+        };
+        proto.lineTo = function (x, y) {
+          if (this.canvas.closest("#wikinet"))
+            window.netLines.push([...window.netStart, x, y]);
+          return line.call(this, x, y);
+        };
         proto.clearRect = function (...args) {
-          if (this.canvas.closest("#wikinet")) window.networkDots = [];
+          if (this.canvas.closest("#wikinet")) {
+            window.networkDots = [];
+            window.netLines = [];
+          }
           return clear.apply(this, args);
         };
         proto.arc = function (x, y, r, ...args) {
@@ -427,6 +441,52 @@ try {
       expect(result.count).toBe(300);
       expect(result.gap).toBeGreaterThan(0);
       expect(result.ratio).toBeCloseTo(40);
+      const graph = $("#wikinet canvas");
+      const zoomed = await page.evaluate(async () => {
+        const c = document.querySelector("#wikinet canvas");
+        const { x, y } = window.networkDots[0],
+          box = c.getBoundingClientRect();
+        const lines = window.netLines;
+        c.dispatchEvent(
+          new WheelEvent("wheel", {
+            clientX: Math.round(box.left + x),
+            clientY: Math.round(box.top + y),
+            deltaY: -1500,
+          }),
+        );
+        await new Promise(requestAnimationFrame);
+        const point = window.networkDots[0];
+        const k = Math.exp(3);
+        // Independent segment clipping against each axis.
+        const expected = lines.filter(([a, b, d, e]) => {
+          let lo = 0,
+            hi = 1;
+          for (const [p, v, max] of [
+            [point.x + (a - x) * k, (d - a) * k, c.clientWidth],
+            [point.y + (b - y) * k, (e - b) * k, c.clientHeight],
+          ]) {
+            if (!v) {
+              if (p < -2 || p > max + 2) return false;
+              continue;
+            }
+            const t = (-2 - p) / v,
+              u = (max + 2 - p) / v;
+            lo = Math.max(lo, Math.min(t, u));
+            hi = Math.min(hi, Math.max(t, u));
+          }
+          return lo <= hi;
+        });
+        return {
+          count: window.netLines.length,
+          expected: expected.length,
+          point,
+        };
+      });
+      expect(zoomed.count).toBe(zoomed.expected);
+      expect(zoomed.count).toBeLessThan(299);
+      expect(zoomed.count).toBeGreaterThan(0);
+      await graph.click({ position: { x: zoomed.point.x, y: zoomed.point.y } });
+      await expect($("#netPerson")).toHaveText("Exemple 0");
       await page.keyboard.press("Escape");
       await $("[data-tab=catalog]").click();
       await page.waitForFunction(() => catalog.length >= 510 && !renderFrame);
