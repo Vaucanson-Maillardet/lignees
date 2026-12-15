@@ -2219,7 +2219,7 @@ $("#network").onclick = () => openWeb();
 async function openWeb(id) {
   modal(
     "Réseau",
-    '<section id="wikinet"><div><select aria-label="Liens affichés"><option value="all">Tous les liens</option><option value="mention">Mentions Wikidata</option><option value="family">Famille</option></select><button id="netWatch" aria-pressed="false">Spectateur</button><button id="bridges">Ponts</button><button id="resetNet">Vue globale</button><span></span></div><aside id="netTrail" hidden></aside><canvas></canvas><footer>Chargement…</footer></section>',
+    '<section id="wikinet"><div><select aria-label="Liens affichés"><option value="all">Tous les liens</option><option value="mention">Mentions Wikidata</option><option value="family">Famille</option></select><button id="netWatch" aria-pressed="false">Spectateur</button><button id="bridges">Ponts</button><button id="resetNet">Vue globale</button><span></span></div><canvas></canvas><footer>Chargement…</footer></section>',
   );
   const el = $("#wikinet"),
     canvas = el.querySelector("canvas"),
@@ -2247,53 +2247,58 @@ async function openWeb(id) {
   let pending,
     watching = false;
   const watch = $("#netWatch");
-  const trail = $("#netTrail");
   let recent = new Set(),
     previous;
-  function historyStrip(key) {
+  const trace = new Set();
+  let start;
+  function restoreTrace() {
+    for (const n of nodes.values())
+      if (n.original) {
+        [n.x, n.y] = n.original;
+        delete n.original;
+      }
+  }
+  function alignTrace(key) {
+    restoreTrace();
     const last = data.people.findLastIndex((p) => p.id === key);
     const items = data.people
       .slice(Math.max(0, last - 7), last + 1)
       .map((p) => nodes.get(p.id));
     recent = new Set(items.map((n) => n.id));
-    previous = items.at(-2);
-    trail.hidden = false;
-    trail.replaceChildren();
-    items.forEach((n, i) => {
-      const edge = items[i - 1]?.adj.get(n);
-      if (i) {
-        const label = document.createElement("small");
-        const middle =
-          !edge && [...items[i - 1].adj.keys()].find((v) => n.adj.has(v));
-        if (middle) recent.add(middle.id);
-        label.textContent = !edge
-          ? middle
-            ? "Via " + middle.name
-            : "Sans lien direct"
-          : edge.family && edge.mention
-            ? "Famille + mention"
-            : edge.family
-              ? "Famille"
-              : "Mention";
-        trail.append(label);
+    trace.clear();
+    const chain = [items.at(-1)];
+    for (let i = items.length - 2; i >= 0; i--) {
+      const from = items[i],
+        to = chain[0];
+      if (chain.includes(from)) break;
+      if (!from.adj.has(to)) {
+        const via = [...from.adj.keys()].find(
+          (v) => to.adj.has(v) && !chain.includes(v),
+        );
+        if (!via) break;
+        chain.unshift(via);
+        recent.add(via.id);
       }
-      const b = document.createElement("button");
-      b.textContent = n.name;
-      b.title = n.name;
-      b.setAttribute("aria-pressed", String(n.id === key));
-      b.onclick = () => {
-        setWatch(false);
-        zoom = 5;
-        const w = canvas.clientWidth,
-          h = canvas.clientHeight,
-          k = Math.min(w, h) * 0.47 * zoom;
-        dx = -n.x * k * Math.min(1.7, w / Math.min(w, h));
-        dy = -n.y * k * Math.min(1.4, h / Math.min(w, h));
-        inspect(n.id);
-      };
-      trail.append(b);
+      chain.unshift(from);
+    }
+    start = chain[0];
+    previous = chain.at(-2);
+    if (!previous) return;
+    const w = canvas.clientWidth,
+      h = canvas.clientHeight,
+      unit = Math.min(w, h);
+    const step =
+      Math.min(105, (w * 0.62) / (chain.length - 1)) /
+      (unit * 0.47 * zoom * Math.min(1.7, w / unit));
+    const end = chain.at(-1);
+    const x = end.x,
+      y = end.y;
+    chain.forEach((v, i) => {
+      v.original = [v.x, v.y];
+      v.x = x - (chain.length - 1 - i) * step;
+      v.y = y;
+      if (i) trace.add(v.adj.get(chain[i - 1]));
     });
-    trail.scrollLeft = trail.scrollWidth;
   }
   function trackLatest() {
     if (!watching) return;
@@ -2302,24 +2307,8 @@ async function openWeb(id) {
       : data.people.at(-1)?.id;
     if (!key) return;
     hover = null;
-    historyStrip(key);
-    const n = nodes.get(key);
-    if (previous && !previous.adj.has(n)) {
-      const via = [...previous.adj.keys()].find((v) => n.adj.has(v));
-      if (via) previous = via;
-    }
-    const pair = previous?.adj.has(n);
-    zoom = pair
-      ? Math.min(
-          5,
-          0.82 /
-            Math.max(
-              0.01,
-              Math.abs(n.x - previous.x),
-              Math.abs(n.y - previous.y),
-            ),
-        )
-      : 5;
+    zoom = 5;
+    alignTrace(key);
     inspect(key);
   }
   function setWatch(on) {
@@ -2564,7 +2553,7 @@ async function openWeb(id) {
     ctx.clearRect(0, 0, w, h);
     const focus = (watching ? null : hover) || nodes.get(selected);
     if (watching && focus) {
-      const prior = previous?.adj.has(focus) ? previous : focus;
+      const prior = start || focus;
       dx = (-(focus.x + prior.x) / 2) * k * Math.min(1.7, w / Math.min(w, h));
       dy = (-(focus.y + prior.y) / 2) * k * Math.min(1.4, h / Math.min(w, h));
     }
@@ -2573,8 +2562,9 @@ async function openWeb(id) {
       n.sy = h / 2 + dy + n.y * k * Math.min(1.4, h / Math.min(w, h));
     }
     for (const e of edges) {
-      const hot = e.u === focus || e.v === focus;
-      const trailEdge = watching && recent.has(e.u.id) && recent.has(e.v.id);
+      const hot =
+        (!watching || !trace.size) && (e.u === focus || e.v === focus);
+      const trailEdge = watching && trace.has(e);
       ctx.strokeStyle = trailEdge
         ? "#72ffe0"
         : hot
@@ -2590,6 +2580,8 @@ async function openWeb(id) {
                 : e.family
                   ? "#aad6ff0b"
                   : "#f5d39912";
+      if (watching && !trailEdge && (recent.has(e.u.id) || recent.has(e.v.id)))
+        ctx.strokeStyle = "#b7cddd25";
       ctx.lineWidth = trailEdge ? 2.6 : hot ? 1.6 : 0.7;
       ctx.beginPath();
       ctx.moveTo(e.u.sx, e.u.sy);
@@ -2600,7 +2592,7 @@ async function openWeb(id) {
       const x = n.sx,
         y = n.sy;
       if (x < 0 || x > w || y < 0 || y > h) continue;
-      const hot = n === focus || focus?.adj.has(n),
+      const hot = n === focus || focus?.adj.has(n) || (watching && n.original),
         r = hot
           ? 3.5
           : n.free
@@ -2717,7 +2709,7 @@ async function openWeb(id) {
       esc(n.name) +
       "</button> · " +
       n.adj.size +
-      " voisins · " +
+      (n.adj.size === 1 ? " voisin · " : " voisins · ") +
       source("https://www.wikidata.org/wiki/" + key, "Wikidata");
     $("#netPerson").onclick = () => {
       dialog.close();
@@ -2743,7 +2735,7 @@ async function openWeb(id) {
   };
   $("#resetNet").onclick = () => {
     setWatch(false);
-    trail.hidden = true;
+    restoreTrace();
     reset();
   };
   $("#bridges").onclick = (e) => {
