@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { branchPicks } from "./branches.mjs";
 import { quality, support, chronologyIssue } from "./quality.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -763,7 +764,51 @@ function reader(db, wasm, addresses) {
   return { api, batch };
 }
 
-export async function liveServer(filename, interval = 900) {
+// Only the isolated public edition is immutable. Never key the cache by
+// arbitrary user input, or share a delta, a personal view or a live response.
+function editionKey(route, q, stamp) {
+  if (route === "/api/sync" && q.has("since") && stamp) {
+    const view = q.get("view");
+    if (
+      (view === "map" || view === "history") &&
+      q.get("previous") !== view &&
+      q.get("since") === String(stamp.revision) &&
+      q.get("epoch") === stamp.epoch &&
+      q.get("locks") === stamp.locks
+    )
+      return route + "/events/" + view;
+    return null;
+  }
+  if (route === "/api/sync" && !q.has("since")) {
+    const view = q.get("view");
+    return route + (view === "map" || view === "history" ? "/" + view : "");
+  }
+  if (route === "/api/forest")
+    return route + (q.get("masked") === "1" ? "/masked" : "");
+  if (route === "/api/network" || route === "/world.json") return route;
+  if ((route === "/api/map" || route === "/api/history") && !q.has("id"))
+    return route;
+  return null;
+}
+function acceptsGzip(header = "") {
+  return header
+    .split(",")
+    .some((item) =>
+      /^gzip(?:\s*;\s*q=(?:1(?:\.0{0,3})?|0\.(?=\d*[1-9])\d{1,3}))?$/i.test(
+        item.trim(),
+      ),
+    );
+}
+
+export async function liveServer(
+  filename,
+  interval = 900,
+  { edition = false } = {},
+) {
+  const saved = new Map();
+  let stamp;
+  let bytes = 0;
+  const maxBytes = 24 * 1024 * 1024;
   const [wasm, atlas, notice] = await Promise.all([
     compile(),
     world(),
@@ -844,6 +889,34 @@ export async function liveServer(filename, interval = 900) {
         req.url,
         "http://" + host,
       );
+      const key = edition && editionKey(route, q, stamp);
+      if (key) {
+        let item = saved.get(key);
+        if (!item) {
+          const result =
+            route === "/world.json" ? atlas : snapshot(() => api(route, q));
+          if (route === "/api/sync" && result.reset) {
+            const { epoch, revision, locks } = result;
+            stamp = { epoch, revision, locks };
+          }
+          const plain = Buffer.from(
+            route === "/world.json" ? result : JSON.stringify(result),
+          );
+          const zipped = gzipSync(plain, { level: 2 });
+          item = { plain, zipped };
+          const size = plain.length + zipped.length;
+          if (bytes + size <= maxBytes) {
+            saved.set(key, item);
+            bytes += size;
+          }
+        }
+        res.setHeader("Vary", "Accept-Encoding");
+        const compress = acceptsGzip(req.headers["accept-encoding"]);
+        if (compress) res.setHeader("Content-Encoding", "gzip");
+        const body = compress ? item.zipped : item.plain;
+        res.setHeader("Content-Length", body.length);
+        return send(200, body);
+      }
       if (route === "/api/ui" || route === "/reader.mjs") {
         const files = [
           "../ui/geometry.js",

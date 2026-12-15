@@ -56,7 +56,7 @@ export async function verifyEdition(dir, source = false) {
   return file;
 }
 export async function publicReader(dir) {
-  return liveServer(await verifyEdition(dir), 5000);
+  return liveServer(await verifyEdition(dir), 5000, { edition: true });
 }
 if (
   process.argv[1] &&
