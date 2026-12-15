@@ -127,3 +127,9 @@ Dans le réseau, le filtre « Famille » reprend les liens retenus pour le calcu
 ### Mentions familiales GND
 
 Vérifier le renvoi réciproque, l’unicité des identifiants et le sens de la relation. Une mention de parent, d’enfant, de conjoint ou de fratrie ne crée aucun lien familial à elle seule. Conserver la notice et sa date de consultation. Le lecteur recalcule la concordance en fonction du lien actuel. Si le lien manque, est inversé ou fait l’objet d’une alerte, la mention reste à vérifier. Les personnes protégées et les identités en cours de révision sont exclues des recherches et des rapprochements.
+
+## Justifier la visibilité
+
+Pour chaque nouvelle fiche publique ajoutée par le collecteur, la table locale `visibility_proofs` conserve la révision Wikidata, la date du contrôle et son motif. Le motif est la propriété de décès P570, une propriété de naissance ou d’activité suffisamment ancienne (P569, P1317 ou P2031), ou le lien de l’article Wikipédia retenu. Une date inconnue reste inconnue. La présence d’un article ne rend jamais publiables les résidences privées d’une personne susceptible d’être en vie.
+
+Les anciennes fiches sans justificatif enregistré exigent un contrôle séparé. Ne jamais fabriquer de motif à partir du nom ou de la seule présence dans la base. Ne pas joindre ce registre local aux éditions publiques, aux propositions de modification ou aux journaux partagés.

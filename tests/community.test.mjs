@@ -2,7 +2,7 @@ import { track } from "../live/journal.mjs";
 import { contributors } from "../live/metrics.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { init } from "../live/collect.mjs";
+import { init, ingest, plan } from "../live/collect.mjs";
 import { snapshot, checkExclusions } from "../live/publish.mjs";
 import {
   campaignKey,
@@ -250,4 +250,35 @@ test("Les ponts ignorent les cycles et les filiations contestées, même déclar
     "delete from links where a='B';insert into protected_people values('A','test')",
   );
   assert.deepEqual(branchPicks(db, false), []);
+});
+
+test("La preuve de visibilité est locale et absente du lecteur distribué", () => {
+  const src = init(":memory:");
+  const out = init(":memory:");
+  try {
+    plan(src);
+    const url = "https://fr.wikipedia.org/wiki/Exemple";
+    ingest(src, {
+      id: "Q11",
+      lastrevid: 15,
+      labels: { fr: { value: "Exemple" } },
+      claims: { P31: [{ mainsnak: { datavalue: { value: { id: "Q5" } } } }] },
+      sitelinks: { frwiki: { title: "Exemple", url } },
+    });
+    assert.equal(
+      src.prepare("select basis from visibility_proofs").get().basis,
+      url,
+    );
+    assert.equal(snapshot(src, out).people, 1);
+    assert.equal(
+      out
+        .prepare("select 1 from sqlite_master where name='visibility_proofs'")
+        .get(),
+      undefined,
+    );
+    assert.equal(out.prepare("select facts from people").get().facts, "[]");
+  } finally {
+    src.close();
+    out.close();
+  }
 });
