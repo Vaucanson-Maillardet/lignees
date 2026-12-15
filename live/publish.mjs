@@ -1,3 +1,4 @@
+import { dateVocabulary, dateNotes } from "./date.mjs";
 import { campaignKey } from "./campaign.mjs";
 import { familyIndex, relationVocabulary } from "./quality.mjs";
 import { branchScores } from "./branches.mjs";
@@ -9,6 +10,7 @@ import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 
+const lotSize = 20;
 const qid = /^Q[1-9][0-9]*$/;
 const revision = /^https:\/\/www\.wikidata\.org\/w\/index\.php\?oldid=\d+$/;
 const statement =
@@ -89,15 +91,34 @@ export function snapshot(src, out, current = src) {
   const safe = (id) => qid.test(id) && !blocked.has(id);
   function publicQualifiers(q) {
     if (!q) return;
-    return Object.fromEntries(
-      Object.entries(q).filter(
-        ([, v]) =>
-          !(JSON.stringify(v).match(/Q[0-9]+/g) || []).some(
-            (id) =>
-              blocked.has(id) || (!knownTypes.has(id) && !validated.has(id)),
-          ),
-      ),
-    );
+    const result = {};
+    for (const [key, values] of Object.entries(q)) {
+      if (!Array.isArray(values)) continue;
+      const keep = [];
+      for (const value of values) {
+        const id = value?.id;
+        // Only copy controlled vocabulary as an ID. Do not retain nested metadata.
+        if (
+          id &&
+          !blocked.has(id) &&
+          ((key === "P1480" && dateVocabulary.has(id)) || knownTypes.has(id))
+        ) {
+          keep.push({ id });
+        } else if (
+          !(JSON.stringify(value).match(/Q[0-9]+/gi) || []).some(
+            (ref) =>
+              blocked.has(ref.toUpperCase()) ||
+              !validated.has(ref.toUpperCase()),
+          )
+        ) {
+          keep.push(value);
+        } else if (key === "P1480") {
+          keep.push({});
+        }
+      }
+      if (keep.length) result[key] = keep;
+    }
+    return Object.keys(result).length ? result : undefined;
   }
   const ids = new Set(),
     targets = new Set();
@@ -168,6 +189,10 @@ export function snapshot(src, out, current = src) {
         qualifiers: publicQualifiers(qualifiers),
       });
     }
+    requireSafe(
+      JSON.stringify(dateNotes(facts, p)) ===
+        JSON.stringify(dateNotes(JSON.parse(p.facts), p)),
+    );
     person({ ...p, facts: JSON.stringify(facts) });
     ids.add(p.id);
   }
@@ -228,7 +253,7 @@ export function snapshot(src, out, current = src) {
     requireSafe([0, 1, 2, 9].includes(r.priority));
     pending.run(r.id, r.priority);
     queued.add(r.id);
-    add.run(++pos, r.id, Math.ceil(pos / 100));
+    add.run(++pos, r.id, Math.ceil(pos / lotSize));
   }
   out.exec(
     "create table branch_totals(id text primary key,pending integer,bridges integer)",
@@ -250,7 +275,7 @@ export function snapshot(src, out, current = src) {
     links: out.prepare("select count(*) n from links").get().n,
     labels: out.prepare("select count(*) n from labels").get().n,
     pending: pos,
-    lots: Math.ceil(pos / 100),
+    lots: Math.ceil(pos / lotSize),
   };
 }
 if (

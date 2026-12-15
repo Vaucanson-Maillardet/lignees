@@ -83,7 +83,7 @@ Un registre fictif indique « Jeanne Marie Lorme, née à Val-des-Pins en mars 1
 - [ ] Noms, libellés, dates, lieux et liens relus en français. Les originaux sont conservés.
 - [ ] Confidentialité, licences, doublons, chronologie et sens des filiations contrôlés.
 - [ ] Les pistes nouvelles restent dans la file. Les incertitudes sont indiquées à la personne chargée de la révision.
-- [ ] Dans GitHub, transmettre uniquement le numéro de lot, son état et les totaux autorisés par le [guide de campagne](../campagnes/atlas-37c09417c72c/README.md). Ne joindre aucune donnée familiale ou pièce nominative.
+- [ ] Dans GitHub, transmettre uniquement le numéro de lot, son état et les totaux autorisés par le [guide de campagne](../campagnes/atlas-6063f338b9c3/README.md). Ne joindre aucune donnée familiale ou pièce nominative.
 
 ## Dates et comparaison des notices
 
@@ -105,6 +105,7 @@ Conserver chaque date exploitable avec sa précision, le lien ARK et la date de 
 
 - Garder le jour, la précision et le calendrier déclarés par la source. Pour un jour julien exact à partir du 5 octobre 1582 julien, le lecteur calcule un équivalent grégorien pour le tri. La fiche conserve le jour d’origine et indique la conversion. Voir les [conventions de Wikidata](https://www.wikidata.org/wiki/Help:Dates) et les [règles de calcul des années bissextiles](https://aa.usno.navy.mil/faq/calendars).
 - Si chaque déclaration active donne un jour exact dans un calendrier explicite et que les jours julien et grégorien correspondent après conversion, afficher le jour grégorien attesté et indiquer son équivalent julien. Ce rapprochement concerne uniquement la lecture. Il conserve les deux déclarations et ne modifie aucune date en base. Une troisième date incompatible ou incertaine suspend ce rapprochement.
+- À l’export, conserver les réserves de datation même si leur identifiant doit être masqué. Une réserve non publiable reste un marqueur anonyme. Par prudence, le lecteur renonce au rapprochement lorsque les anciennes éditions contiennent un qualificatif vidé.
 - Ne pas convertir les dates approximatives, partielles ou attribuées à plusieurs calendriers. Si une notice d’autorité sans calendrier explicite donne exactement le jour grégorien calculé, signaler « calendrier à vérifier ». Conserver les deux déclarations en attendant une preuve.
 - Pour chaque alerte parent-enfant, consulter les références du lien dans les deux sens et celles des dates. Examiner notamment les homonymes, le sens de la relation, les dates approximatives et les adoptions. Ne jamais inverser ou supprimer un lien sur la seule base de ce contrôle.
 

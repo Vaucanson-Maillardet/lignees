@@ -5,13 +5,15 @@ export function consistentDate(values) {
     ? dates[0]
     : null;
 }
-const qualifiers = new Map([
+export const dateVocabulary = new Map([
   ["Q5727902", "Vers"],
   ["Q18122778", "Date présumée"],
   ["Q56644435", "Probablement"],
 ]);
 export function dateNote(f) {
-  return f.qualifiers?.P1480?.map((v) => qualifiers.get(v.id)).find(Boolean);
+  return f.qualifiers?.P1480?.map((v) => dateVocabulary.get(v.id)).find(
+    Boolean,
+  );
 }
 // Compare modern day-precision Julian dates without rewriting source values.
 // A century changes the offset in March. Date.UTC also carries Julian 29 Feb
@@ -33,6 +35,14 @@ export function julianToGregorian(value) {
   const converted = new Date(Date.UTC(y, m - 1, d + delta)).toISOString();
   if (!converted.startsWith("+")) return converted.slice(0, 10);
 }
+// Older public editions could redact a qualifier and leave an empty object.
+// Its meaning is unknown, so it cannot establish an exact calendar day.
+function uncertainDay(f) {
+  return (
+    f.qualifiers?.P1480?.length ||
+    (f.qualifiers && !Object.keys(f.qualifiers).length)
+  );
+}
 // A second source must explicitly give the matching Gregorian day.
 // Never choose between competing days or infer the calendar of an archive.
 function matchingDays(facts, kind) {
@@ -44,7 +54,7 @@ function matchingDays(facts, kind) {
       f.time?.precision !== 11 ||
       f.time.before ||
       f.time.after ||
-      f.qualifiers?.P1480?.length
+      uncertainDay(f)
     )
       return;
     if (f.time.calendarmodel?.endsWith("/Q1985786")) {
@@ -80,7 +90,7 @@ export function dateNotes(facts, person) {
           f.time.calendarmodel?.endsWith("/Q1985786") &&
           !f.time.before &&
           !f.time.after &&
-          !f.qualifiers?.P1480?.length,
+          !uncertainDay(f),
       )
     ) {
       const converted = julianToGregorian(person[k]);

@@ -24,6 +24,7 @@ test("Lots versionnés et réservations strictes", () => {
     ["atlas-2e618eeb079b", 382],
     ["atlas-28aecf54745d", 397],
     ["atlas-37c09417c72c", 2],
+    ["atlas-6063f338b9c3", 3],
   ]) {
     for (const f of readdirSync(
       new URL("../campagnes/" + version + "/", import.meta.url),
@@ -112,8 +113,10 @@ test("Projection publique, ordre familial et reprise bornée sans réseau", () =
     out.exec("UPDATE campaign SET lot=22 WHERE position=1");
     assert.throws(() => edition(out), /pistes/);
     out.exec("UPDATE campaign SET lot=1 WHERE position=1");
-    assert.equal(lotPlan(out, 2).next().id, "Q109");
-    assert.throws(() => lotPlan(out, 3));
+    assert.equal(receipt(out, 1).processed, 20);
+    assert.equal(lotPlan(out, 2).next().id, "Q29");
+    assert.equal(lotPlan(out, 6).next().id, "Q109");
+    assert.throws(() => lotPlan(out, 7));
   } finally {
     src.close();
     out.close();
@@ -163,7 +166,14 @@ test("Une piste devenue privée après la sauvegarde disparaît de la campagne e
       JSON.stringify([
         {
           source: "https://www.wikidata.org/w/index.php?oldid=123#Q1$abc",
-          qualifiers: { P1: [{ id: "Q2" }], P2: [{ id: "Q5" }] },
+          qualifiers: {
+            P1: [{ id: "Q2" }],
+            P2: [{ id: "Q5" }],
+            P1480: [
+              { id: "Q2", "numeric-id": 2 },
+              { id: "Q5727902", hidden: "Q5" },
+            ],
+          },
         },
       ]),
     );
@@ -175,7 +185,12 @@ test("Une piste devenue privée après la sauvegarde disparaît de la campagne e
   assert.equal(snapshot(src, out, current).pending, 1);
   assert.doesNotMatch(
     out.prepare("select facts from people").get().facts,
-    /Q5/,
+    /Q5\b|numeric-id|hidden/,
+  );
+  assert.deepEqual(
+    JSON.parse(out.prepare("select facts from people").get().facts)[0]
+      .qualifiers.P1480,
+    [{}, { id: "Q5727902" }],
   );
   assert.equal(checkExclusions(current, out), 1);
   assert.equal(out.prepare("select id from campaign").get().id, "Q4");
