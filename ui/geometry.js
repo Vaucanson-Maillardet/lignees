@@ -13,6 +13,7 @@ function familyGeometry({
   tab,
   graph,
   anchorFamily = false,
+  positionsOnly = false,
 }) {
   // Keep the same layout when a different person is selected. Neutral connections
   // in the visitor edition describe graph distance, never inferred parenthood.
@@ -61,10 +62,14 @@ function familyGeometry({
         if (left === right) continue;
         const shift =
           depth.get(from) + (parentLink(edge) ? 1 : 0) - depth.get(to);
-        for (const id of right) {
-          depth.set(id, depth.get(id) + shift);
-          groups[id] = left;
-          left.add(id);
+        // Only relative depths matter. Move the smaller set at each union.
+        const small = right.size <= left.size ? right : left;
+        const large = small === right ? left : right;
+        const delta = small === right ? shift : -shift;
+        for (const id of small) {
+          if (delta) depth.set(id, depth.get(id) + delta);
+          groups[id] = large;
+          large.add(id);
         }
       }
       for (let i = 0; i < people.length; i++) {
@@ -277,8 +282,10 @@ function familyGeometry({
       ),
     );
   }
-  if (wide || tab === "circle")
-    rows.splice(0, rows.length, ...completeRows(children));
+  if (wide || tab === "circle") {
+    rows.length = 0;
+    for (const row of completeRows(children)) rows.push(row);
+  }
   // A deferred spouse must never disappear, even in a pedigree with intermarriage.
   if (wide || tab === "circle") {
     const included = new Set(rows.flat());
@@ -304,7 +311,7 @@ function familyGeometry({
   );
 
   // Move couples as units. Align the midpoint of their gap with the span of their children.
-  const longest = Math.max(...rows.map((r) => r.length));
+  const longest = rows.reduce((m, r) => Math.max(m, r.length), 0);
   const center = rows.findIndex((r) => r.length === longest);
   // Reserve space above short sibling groups for both parents.
   const spans = new Map();
@@ -393,6 +400,7 @@ function familyGeometry({
   }
   for (let i = center - 1; i >= 0; i--) align(rows[i], children, true);
   for (let i = center + 1; i < rows.length; i++) align(rows[i], parents, false);
+  const rowKin = new Map();
   if (data.publicAtlas) {
     // Restore the birth order after moving couples. A spouse who has
     // no siblings on this row travels with their partner.
@@ -416,6 +424,7 @@ function familyGeometry({
             }
           }
       }
+      rowKin.set(row, peers);
       const taken = new Set();
       for (const cluster of new Set(peers.values())) {
         if (cluster.size < 2) continue;
@@ -458,36 +467,26 @@ function familyGeometry({
       if (!childSets.has(k)) childSets.set(k, { ps: unique(ps), kids: [] });
       childSets.get(k).kids.push(id);
     }
+    // Keep insertion order within each row so equal weights retain their order.
+    const candidatesByY = new Map();
+    const heightOf = (id) => points.get(id)[1];
+    function candidate(pair, weight) {
+      const y = heightOf(pair[0]);
+      if (!candidatesByY.has(y)) candidatesByY.set(y, []);
+      candidatesByY.get(y).push({ pair, weight });
+    }
+    for (const { ps, kids } of childSets.values())
+      if (ps.length === 2) candidate(ps, 100 + kids.length);
+    for (const e of links)
+      if (
+        ["spouse", "divorce"].includes(e.kind) &&
+        heightOf(e.from) === heightOf(e.to)
+      )
+        candidate([e.from, e.to], 1);
     for (const row of rows) {
-      const inRow = new Set(row);
-      const candidates = [];
-      for (const { ps, kids } of childSets.values())
-        if (ps.length === 2 && inRow.has(ps[0]))
-          candidates.push({ pair: ps, weight: 100 + kids.length });
-      for (const e of links)
-        if (
-          inRow.has(e.from) &&
-          inRow.has(e.to) &&
-          ["spouse", "divorce"].includes(e.kind)
-        )
-          candidates.push({ pair: [e.from, e.to], weight: 1 });
-      const kin = new Map(row.map((id) => [id, new Set([id])]));
-      for (const id of row) {
-        const peers = [
-          ...parents(id).flatMap(children),
-          ...family(id)
-            .filter((e) => ["sibling", "twin"].includes(e.kind))
-            .map((e) => other(e, id)),
-        ];
-        for (const v of peers)
-          if (inRow.has(v) && kin.get(v) !== kin.get(id)) {
-            const cluster = kin.get(id);
-            for (const j of kin.get(v)) {
-              cluster.add(j);
-              kin.set(j, cluster);
-            }
-          }
-      }
+      if (!row.length) continue;
+      const candidates = candidatesByY.get(heightOf(row[0])) || [];
+      const kin = rowKin.get(row);
       const units = [];
       function unit(ids) {
         const u = {
@@ -579,14 +578,27 @@ function familyGeometry({
         ? 1
         : 0.5;
     }
+    const byParents = new Map(),
+      byKids = new Map();
+    for (const g of groups) {
+      for (const [index, ids] of [
+        [byParents, g.ps],
+        [byKids, g.kids],
+      ]) {
+        const y = heightOf(ids[0]);
+        if (!index.has(y)) index.set(y, []);
+        index.get(y).push(g);
+      }
+    }
     // Alternate downward and upward sweeps. Move only the family involved.
     for (let pass = 0; pass < 4; pass++) {
       const downward = pass % 2 === 1;
       for (const units of downward ? layers : layers.slice().reverse()) {
-        const layerSet = new Set(units);
+        if (!units.length) continue;
+        const layer =
+          (downward ? byKids : byParents).get(heightOf(units[0].ids[0])) || [];
         const targets = new Map();
-        for (const { ps, kids, slots } of groups) {
-          if (!layerSet.has(unitOf.get((downward ? kids : ps)[0]))) continue;
+        for (const { ps, kids, slots } of layer) {
           if (downward) {
             const center = midpoint(ps);
             for (const [u, delta] of slots) {
@@ -637,7 +649,7 @@ function familyGeometry({
           }
         }
         if (order.length !== units.length) continue;
-        units.splice(0, units.length, ...order);
+        for (let i = 0; i < order.length; i++) units[i] = order[i];
         let right = -Infinity;
         for (const u of order) {
           u.x = Math.max(target(u), right + gap + u.half);
@@ -667,12 +679,9 @@ function familyGeometry({
       }
       for (const units of layers) {
         const ordered = units.slice().sort((a, b) => a.x - b.x);
-        if (
-          ordered.every((u, i) =>
-            [...u.prev].every((v) => ordered.indexOf(v) < i),
-          )
-        )
-          units.splice(0, units.length, ...ordered);
+        for (let i = 0; i < ordered.length; i++) ordered[i].index = i;
+        if (ordered.every((u, i) => [...u.prev].every((v) => v.index < i)))
+          for (let i = 0; i < ordered.length; i++) units[i] = ordered[i];
         for (let i = 1; i < units.length; i++) {
           const a = units[i - 1],
             b = units[i];
@@ -802,9 +811,10 @@ function familyGeometry({
           (a, b) => points.get(b[0].ids[0])[1] - points.get(a[0].ids[0])[1],
         )) {
         const targets = new Map();
-        for (const { ps, kids } of groups) {
+        for (const { ps, kids } of byParents.get(heightOf(row[0].ids[0])) ||
+          []) {
           const u = unitOf.get(ps[0]);
-          if (!row.includes(u) || ps.some((i) => unitOf.get(i) !== u)) continue;
+          if (ps.some((i) => unitOf.get(i) !== u)) continue;
           const rank = kids.includes(focus) ? 3 : kids.length === 1 ? 2 : 1;
           if ((targets.get(u)?.rank || 0) < rank)
             targets.set(u, { rank, dx: middle(kids) - middle(ps) });
@@ -836,10 +846,15 @@ function familyGeometry({
       }
     }
   }
-  const xsAll = [...points.values()].map((p) => p[0]);
-  const left = Math.min(...xsAll),
-    right = Math.max(...xsAll);
+  // Worker stacks are smaller than the main thread. Avoid an argument per card.
+  let left = Infinity,
+    right = -Infinity;
+  for (const [x] of points.values()) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+  }
   for (const p of points.values()) p[0] -= (left + right) / 2;
+  if (positionsOnly) return { points, rows, left, right };
   const lines = [];
   const path = (d, dashed = false, color = "#709585") =>
     lines.push(

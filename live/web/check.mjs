@@ -802,6 +802,58 @@ try {
           await page.evaluate(() => /NaN|Infinity/.test(stage.innerHTML)),
         ).toBe(false);
       }
+      // Exercise the general solver in an actual worker. A stack overflow
+      // here used to trigger a silent retry on the browser's main thread.
+      if (width === 1280) {
+        await page.evaluate(() => {
+          const links = graph.links.slice();
+          for (let i = 8; i < graph.people.length - 4; i += 94) {
+            links.push(
+              { from: "s" + i, to: "s" + (i + 3), kind: "divorce" },
+              {
+                from: "s" + (Math.floor((i - 2) / 4) * 2 + 2),
+                to: "s" + (i + 1),
+                kind: "parent",
+              },
+            );
+          }
+          graph = { people: graph.people, links };
+          selected = "s99998";
+          tab = "tree";
+          zoomToSelection = false;
+          window.layoutStart = performance.now();
+          reset();
+        });
+        await page.waitForFunction(
+          () =>
+            !busyLayout &&
+            landscape?.components[0]?.ranges &&
+            stage.querySelector("[data-cluster]"),
+        );
+        const stats = await page.evaluate(() => ({
+          ms: Math.round(performance.now() - window.layoutStart),
+          failedWorker,
+          count: Array.from(stage.querySelectorAll("[data-cluster]")).reduce(
+            (n, c) => n + Number(c.dataset.cluster),
+            stage.querySelectorAll("[data-id]").length,
+          ),
+        }));
+        console.log("Unions multiples", stats);
+        expect(stats.failedWorker).toBe(false);
+        expect(stats.count).toBe(100000);
+        await page.evaluate(() => {
+          const point = packed.points.get(selected);
+          fit = false;
+          pos = { k: 0.86, x: -point.x * 0.86, y: -point.y * 0.86 };
+          draw();
+        });
+        await page.waitForFunction(
+          () => !renderFrame && stage.querySelector('[data-id="s99998"]'),
+        );
+        const paths = await $("#stage path").count();
+        expect(paths).toBeGreaterThan(0);
+        expect(paths).toBeLessThan(500);
+      }
       expect(navigations).toBe(1);
       expect(errors).toEqual([]);
       console.log(

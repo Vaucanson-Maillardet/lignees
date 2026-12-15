@@ -470,3 +470,60 @@ test("Grande descendance continue, centrée et sans croisement", () => {
   }
   assert.ok(!descentLayout({ ...model, links: model.links.slice(0, -1) }));
 });
+test("Unions multiples, ancêtres communs et découpage sans perte des tracés", () => {
+  const {
+    forestLayout,
+    highlightLineage,
+    visiblePaths,
+    emphasizePaths,
+    packForest,
+  } = runInNewContext(
+    src +
+      "\n({forestLayout,highlightLineage,visiblePaths,emphasizePaths,packForest})",
+    { isParent: (e) => e.kind === "parent" },
+  );
+  const model = family(4096);
+  for (let i = 8; i < 4092; i += 94) {
+    model.links.push(
+      { from: "s" + i, to: "s" + (i + 3), kind: "divorce" },
+      {
+        from: "s" + (Math.floor((i - 2) / 4) * 2 + 2),
+        to: "s" + (i + 1),
+        kind: "parent",
+      },
+    );
+  }
+  const layout = forestLayout(model, false, true);
+  const c = layout.components[0];
+  assert.ok(c.ranges.length > 0);
+  assert.equal(
+    visiblePaths(c, () => true),
+    c.svg,
+  );
+  assert.equal(
+    visiblePaths(c, () => false),
+    "",
+  );
+  const packed = packForest(layout, 1.6);
+  assert.equal(packed.points.size, model.people.length);
+  const root = c.nodes[0];
+  const near = (l, r, t, d) =>
+    l <= root.x + 600 &&
+    r >= root.x - 600 &&
+    t <= root.y + 300 &&
+    d >= root.y - 300;
+  const part = visiblePaths(c, near);
+  assert.ok(part.length > 0 && part.length < c.svg.length / 10);
+  assert.equal(
+    (part.match(/<g /g) || []).length,
+    (part.match(/<\/g>/g) || []).length,
+  );
+  for (const id of ["s0", "s4094"]) {
+    highlightLineage(layout, model, id);
+    assert.equal(
+      visiblePaths(packed.blocks[0].component, () => true),
+      emphasizePaths(c.svg, c.lineage),
+    );
+    assert.equal(visiblePaths(c, near), emphasizePaths(part, c.lineage));
+  }
+});

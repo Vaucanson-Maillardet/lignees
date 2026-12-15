@@ -3,7 +3,7 @@
 function radial({ components, loose }) {
   const t = pos.k >= 2.8 ? 1 : Math.max(0, (pos.k - 1) / 1.8),
     bend = 1 - t;
-  const N = Math.max(1, ...components.map((c) => c.levels));
+  const N = components.reduce((m, c) => Math.max(m, c.levels), 1);
   const R = Math.max(35, Math.min(width, height - 54) / 2 - 12);
   const step = R / (N + 4),
     tau = Math.PI * 2;
@@ -91,20 +91,22 @@ function radial({ components, loose }) {
       (X + (cx + c.w / 2) * scale < 0 || X + (cx - c.w / 2) * scale > width)
     )
       continue;
-    const drawing = c.descent
-      ? t === 0
-        ? ""
-        : descentPaths(c, (l, r, top, bottom) => {
-            const [u, v] = xy(cx + (l + r) / 2, cy + (top + bottom) / 2);
-            const stretch = bend
-              ? ((radius + ((cy + bottom) / 250) * spacing * bend) * tau) / span
-              : 1;
-            const pad = (110 + spacing + ((r - l) / 2) * stretch) * scale;
-            return (
-              u >= -pad && v >= -pad && u <= width + pad && v <= height + pad
-            );
-          })
-      : c.lit || c.svg;
+    const drawing =
+      c.descent || c.ranges
+        ? t === 0 && (c.descent || coords.length > 15000)
+          ? ""
+          : visiblePaths(c, (l, r, top, bottom) => {
+              const [u, v] = xy(cx + (l + r) / 2, cy + (top + bottom) / 2);
+              const stretch = bend
+                ? ((radius + ((cy + bottom) / 250) * spacing * bend) * tau) /
+                  span
+                : 1;
+              const pad = (110 + spacing + ((r - l) / 2) * stretch) * scale;
+              return (
+                u >= -pad && v >= -pad && u <= width + pad && v <= height + pad
+              );
+            })
+        : c.lit || c.svg;
     html += drawing
       .replace(/<path fill="none" [^>]+?d="([^"]+)"\/>/g, (path, d) => {
         let x = 0,
@@ -137,7 +139,8 @@ function radial({ components, loose }) {
           ")",
       );
   }
-  const cells = components[0]?.descent && !t ? new Set() : null;
+  const cells =
+    (components[0]?.descent || coords.length > 15000) && !t ? new Set() : null;
   if (cells) stage.dataset.count = coords.length;
   for (const { x, y, p } of coords) {
     const [u, v] = xy(x, y);
@@ -202,10 +205,20 @@ function unionSymbol(x, y, broken) {
     "</g></g>"
   );
 }
-function routeOverview(nodes, links, focus = null) {
+function routeOverview(nodes, links, focus = null, ranges = null) {
+  let offset = 0;
+  // Each group is self-contained SVG. Store its bounds once in the worker.
+  function append(svg, l, r, t, b) {
+    lines.push(svg);
+    if (ranges) {
+      offset += svg.length;
+      ranges.push(offset, l, r, t, b);
+    }
+  }
   const at = new Map(nodes.map((n) => [n.p.id, n]));
   const pair = (a, b) => [a, b].sort().join(":");
   const unions = new Map(),
+    unionLinks = new Map(),
     parents = new Map(),
     branches = new Map(),
     shown = new Set(),
@@ -217,6 +230,8 @@ function routeOverview(nodes, links, focus = null) {
   for (const e of links) {
     if (partners(e)) {
       const key = pair(e.from, e.to);
+      if (!unionLinks.has(key)) unionLinks.set(key, []);
+      unionLinks.get(key).push(e);
       if (e.kind === "divorce" || !unions.has(key)) unions.set(key, e);
     }
     if (isParent(e)) {
@@ -294,21 +309,36 @@ function routeOverview(nodes, links, focus = null) {
       )
     )
       return false;
+    let left = Infinity,
+      right = -Infinity,
+      top = Infinity,
+      bottom = -Infinity;
     for (const rect of segments) {
       const [l, t, r, d] = rect;
       placed(l, r, t, d, rect);
+      if (focus) segmentGroups.push(rect);
+      if (ranges) {
+        left = Math.min(left, l);
+        right = Math.max(right, r);
+        top = Math.min(top, t);
+        bottom = Math.max(bottom, d);
+      }
     }
-    segmentGroups.push(...segments);
-    lines.push(svg);
+    append(svg, left, right, top, bottom);
     edges.forEach((e) => shown.add(e));
     return true;
   }
   function ring(key, x, y) {
     const e = unions.get(key);
     if (!e) return;
-    lines.push(unionSymbol(x, y, e.kind === "divorce"));
-    for (const v of links)
-      if (partners(v) && pair(v.from, v.to) === key) shown.add(v);
+    append(
+      unionSymbol(x, y, e.kind === "divorce"),
+      x - 18,
+      x + 18,
+      y - 18,
+      y + 18,
+    );
+    for (const v of unionLinks.get(key)) shown.add(v);
   }
   const level = new Map();
   if (focus) {
@@ -509,6 +539,20 @@ function routeOverview(nodes, links, focus = null) {
   return lines.join("");
 }
 const componentCache = new Map();
+let cachedNodes = 0;
+function visiblePaths(c, visible) {
+  if (c.descent) return descentPaths(c, visible);
+  if (!c.ranges) return c.lit || c.svg;
+  const a = c.ranges;
+  let svg = "",
+    start = 0;
+  for (let i = 0; i < a.length; i += 5) {
+    if (visible(a[i + 1], a[i + 2], a[i + 3], a[i + 4]))
+      svg += c.svg.slice(start, a[i]);
+    start = a[i];
+  }
+  return c.lineage?.size ? emphasizePaths(svg, c.lineage) : svg;
+}
 // A connected descent with one household per person can be laid out in two
 // passes. Reject ambiguous structures before assigning any coordinates.
 const largeLayouts = new WeakMap();
@@ -756,7 +800,9 @@ function forestLayout(model, anchorFamily = false, overview = false) {
     const members = [...ids].map((id) => people.get(id)),
       index = new Map(members.map((p, i) => [p.id, i]));
     const key =
-      overview && !anchorFamily ? JSON.stringify([members, [...edges]]) : null;
+      overview && !anchorFamily && members.length <= 16000
+        ? JSON.stringify([members, [...edges]])
+        : null;
     if (key && componentCache.has(key)) {
       components.push(componentCache.get(key));
       continue;
@@ -800,6 +846,7 @@ function forestLayout(model, anchorFamily = false, overview = false) {
       tab: "tree",
       graph: { kinship: () => null },
       anchorFamily,
+      positionsOnly: overview,
     });
     const nodes = [...geo.points].map(([i, [x, y]]) => ({
       p: members[i],
@@ -808,10 +855,12 @@ function forestLayout(model, anchorFamily = false, overview = false) {
     }));
     if (overview) spaceRows(nodes);
     if (anchorFamily && overview) alignPedigree(nodes, edges, start);
+    const ranges =
+      overview && !anchorFamily && nodes.length >= 2048 ? [] : null;
     components.push({
       nodes,
       svg: overview
-        ? routeOverview(nodes, [...edges], anchorFamily ? start : null)
+        ? routeOverview(nodes, [...edges], anchorFamily ? start : null, ranges)
         : geo.lines.join(""),
       w: overview
         ? nodes.reduce((w, n) => Math.max(w, Math.abs(n.x)), 0) * 2 + 340
@@ -819,10 +868,15 @@ function forestLayout(model, anchorFamily = false, overview = false) {
       h: (geo.rows.length - 1) * 250 + 245,
       levels: geo.rows.length,
     });
+    if (ranges) components.at(-1).ranges = new Float64Array(ranges);
     if (key) {
       componentCache.set(key, components.at(-1));
-      if (componentCache.size > 512)
-        componentCache.delete(componentCache.keys().next().value);
+      cachedNodes += nodes.length;
+      while (componentCache.size > 512 || cachedNodes > 16000) {
+        const oldest = componentCache.keys().next().value;
+        cachedNodes -= componentCache.get(oldest).nodes.length;
+        componentCache.delete(oldest);
+      }
     }
   }
   components.sort((a, b) => b.h - a.h || b.w - a.w);
@@ -850,7 +904,13 @@ function packForest(layout, aspect) {
         y += lineHeight;
         lineHeight = 0;
       }
-      blocks.push({ ...c, cx: x + c.w / 2, cy: y + c.h / 2 });
+      blocks.push({
+        component: c,
+        w: c.w,
+        h: c.h,
+        cx: x + c.w / 2,
+        cy: y + c.h / 2,
+      });
       lineHeight = Math.max(lineHeight, c.h);
       x += c.w;
       w = Math.max(w, x);
@@ -868,7 +928,7 @@ function packForest(layout, aspect) {
   for (const c of blocks) {
     c.cx -= w / 2;
     c.cy -= h / 2;
-    for (const n of c.nodes)
+    for (const n of c.component.nodes)
       points.set(n.p.id, { p: n.p, x: n.x + c.cx, y: n.y + c.cy });
   }
   loose.forEach((p, i) =>
@@ -1600,64 +1660,68 @@ function highlightLineage(layout, model, id) {
         .filter((n) => direct.has(n.p.id))
         .map((n) => [n.x + "," + n.y, n.p.id]),
     );
-    c.lit = c.svg.replace(
-      /<g data-parents="(\d+)"[^>]*>(?:<g [^>]*>.*?<\/g>|<path [^>]*>)*<\/g>/g,
-      (group, count) => {
-        const paths = [
-          ...group.matchAll(/ d="M([-\d.]+) ([-\d.]+) V([-\d.]+)([^"]*)"/g),
-        ];
-        const trunk = paths.find((p) => p[4].includes(" M"));
-        if (!trunk) return group;
-        const [, cx, y, bar] = trunk;
-        const parentXs =
-          count === "1"
-            ? [cx]
-            : group.match(/ d="M([-\d.]+) [-\d.]+ H([-\d.]+)"/)?.slice(1) || [];
-        if (!parentXs.some((x) => at.has(x + "," + y))) return group;
-        const xs = paths
-          .filter(([, x, a, v]) => a === bar && at.has(x + "," + v))
-          .map((p) => Number(p[1]));
-        const strong = (path) =>
-          path
-            .replace('stroke-width="1.8"', 'stroke-width="4.4"')
-            .replace("#709585", "#155746");
-        if (group.includes("Gémellité")) {
-          group = group.replace(
-            /<path fill="none" [^>]+?d="M([-\d.]+) [-\d.]+ L([-\d.]+) ([-\d.]+)"\/>/g,
-            (path, fork, x, v) => {
-              if (!at.has(x + "," + (+v + 48))) return path;
-              xs.push(+fork);
-              return strong(path);
-            },
-          );
-        }
-        if (!xs.length) return group;
-        const d =
-          "M" +
-          cx +
-          " " +
-          y +
-          " V" +
-          bar +
-          " M" +
-          Math.min(+cx, ...xs) +
-          " " +
-          bar +
-          " H" +
-          Math.max(+cx, ...xs);
-        return group.replace(
-          /<path fill="none" [^>]+?d="M([-\d.]+) ([-\d.]+) V([-\d.]+)([^"]*)"\/>/g,
-          (path, x, a, b, rest) => {
-            return rest.includes(" M")
-              ? path + strong(path).replace(/ d="[^"]+"/, ' d="' + d + '"')
-              : a === bar && xs.includes(+x)
-                ? strong(path)
-                : path;
+    if (c.ranges) c.lineage = at;
+    else c.lit = emphasizePaths(c.svg, at);
+  }
+}
+function emphasizePaths(svg, at) {
+  return svg.replace(
+    /<g data-parents="(\d+)"[^>]*>(?:<g [^>]*>.*?<\/g>|<path [^>]*>)*<\/g>/g,
+    (group, count) => {
+      const paths = [
+        ...group.matchAll(/ d="M([-\d.]+) ([-\d.]+) V([-\d.]+)([^"]*)"/g),
+      ];
+      const trunk = paths.find((p) => p[4].includes(" M"));
+      if (!trunk) return group;
+      const [, cx, y, bar] = trunk;
+      const parentXs =
+        count === "1"
+          ? [cx]
+          : group.match(/ d="M([-\d.]+) [-\d.]+ H([-\d.]+)"/)?.slice(1) || [];
+      if (!parentXs.some((x) => at.has(x + "," + y))) return group;
+      const xs = paths
+        .filter(([, x, a, v]) => a === bar && at.has(x + "," + v))
+        .map((p) => Number(p[1]));
+      const strong = (path) =>
+        path
+          .replace('stroke-width="1.8"', 'stroke-width="4.4"')
+          .replace("#709585", "#155746");
+      if (group.includes("Gémellité")) {
+        group = group.replace(
+          /<path fill="none" [^>]+?d="M([-\d.]+) [-\d.]+ L([-\d.]+) ([-\d.]+)"\/>/g,
+          (path, fork, x, v) => {
+            if (!at.has(x + "," + (+v + 48))) return path;
+            xs.push(+fork);
+            return strong(path);
           },
         );
-      },
-    );
-  }
+      }
+      if (!xs.length) return group;
+      const d =
+        "M" +
+        cx +
+        " " +
+        y +
+        " V" +
+        bar +
+        " M" +
+        Math.min(+cx, ...xs) +
+        " " +
+        bar +
+        " H" +
+        Math.max(+cx, ...xs);
+      return group.replace(
+        /<path fill="none" [^>]+?d="M([-\d.]+) ([-\d.]+) V([-\d.]+)([^"]*)"\/>/g,
+        (path, x, a, b, rest) => {
+          return rest.includes(" M")
+            ? path + strong(path).replace(/ d="[^"]+"/, ' d="' + d + '"')
+            : a === bar && xs.includes(+x)
+              ? strong(path)
+              : path;
+        },
+      );
+    },
+  );
 }
 let layoutWorker,
   busyLayout = false,
@@ -1807,8 +1871,6 @@ function tree() {
   stage.removeAttribute("aria-busy");
   const aspect = width / Math.max(1, height - 52);
   const layout = focused ? localLayout : landscape;
-  if (layout.components[0]?.descent && layout.highlight !== selected)
-    packed = null;
   highlightLineage(layout, graph, selected);
   if (tab === "circle") {
     radial(layout);
@@ -1840,11 +1902,12 @@ function tree() {
   let paths = "",
     cards = "",
     visible = 0;
-  const largeTree = !!layout.components[0]?.descent;
+  const largeTree = !!layout.components[0]?.descent || points.size > 15000;
   if (k >= 0.04 || (zoomToSelection && !largeTree))
-    for (const c of blocks) {
-      const x = X + c.cx * k,
-        y = Y + c.cy * k;
+    for (const block of blocks) {
+      const c = block.component,
+        x = X + block.cx * k,
+        y = Y + block.cy * k;
       if (
         x + (c.w * k) / 2 < 0 ||
         x - (c.w * k) / 2 > width ||
@@ -1852,16 +1915,17 @@ function tree() {
         y - (c.h * k) / 2 > height
       )
         continue;
-      const drawing = c.descent
-        ? descentPaths(
-            c,
-            (l, r, t, d) =>
-              x + r * k >= -20 &&
-              x + l * k <= width + 20 &&
-              y + d * k >= -20 &&
-              y + t * k <= height + 20,
-          )
-        : c.lit || c.svg;
+      const drawing =
+        c.descent || c.ranges
+          ? visiblePaths(
+              c,
+              (l, r, t, d) =>
+                x + r * k >= -20 &&
+                x + l * k <= width + 20 &&
+                y + d * k >= -20 &&
+                y + t * k <= height + 20,
+            )
+          : c.lit || c.svg;
       paths +=
         '<g transform="translate(' +
         x +
@@ -2010,7 +2074,8 @@ function alignPedigree(nodes, edges, focus) {
     }
   const direct = new Set([focus]);
   for (const id of direct) for (const p of parents.get(id) || []) direct.add(p);
-  for (let y = row - 250; y >= Math.min(...nodes.map((n) => n.y)); y -= 250) {
+  const top = nodes.reduce((v, n) => Math.min(v, n.y), Infinity);
+  for (let y = row - 250; y >= top; y -= 250) {
     const groups = new Map();
     for (const [id, ps] of parents) {
       const c = byId.get(id);
