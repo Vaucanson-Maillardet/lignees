@@ -71,6 +71,7 @@ export function traversal(db, source, owner) {
     close(row.root);
   }
   return {
+    reserve: () => lock(Math.floor(Date.now() / 1000)),
     next,
     finish,
     release: () =>
