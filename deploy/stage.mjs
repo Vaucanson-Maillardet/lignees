@@ -30,6 +30,7 @@ for (const name of [
   "engine/graph.mjs",
   "ui/geometry.js",
   "deploy/public.mjs",
+  "deploy/check.mjs",
   "deploy/lignees.service",
   "deploy/nginx.inc",
   "live/server.mjs",
