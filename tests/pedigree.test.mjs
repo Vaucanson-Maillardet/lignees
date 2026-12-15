@@ -291,6 +291,60 @@ test("La lignée directe en gras traverse la fourche sans épaissir les collaté
   assert.match(c.lit, /stroke-width="4.4"/);
 });
 
+test("Deux foyers intercalés retrouvent leurs liens en conservant les rangs de naissance", () => {
+  const { routeOverview, regroupLeaves } = runInNewContext(
+    src + "\n({routeOverview,regroupLeaves})",
+    { isParent: (e) => e.kind === "parent" },
+  );
+  const nodes = [
+    ["p", 106, 0],
+    ["q", 530, 0],
+    ["a", 0, 250],
+    ["b", 212, 250],
+    ["c", 424, 250],
+    ["d", 636, 250],
+  ].map(([id, x, y]) => ({ p: { id }, x, y }));
+  const links = [
+    ["p", "a"],
+    ["p", "c"],
+    ["q", "b"],
+    ["q", "d"],
+  ].map(([from, to]) => ({ from, to, kind: "parent" }));
+  const component = { nodes, svg: routeOverview(nodes, links, "p") };
+  assert(nodes.some((n) => n.p.hiddenIds?.length));
+  const improved = regroupLeaves(component, links, "p");
+  assert(improved);
+  const attached = new Set();
+  assert(clearDrawing(improved, false, attached));
+  assert.equal(attached.size, 6);
+  assert.deepEqual(
+    [...improved.nodes]
+      .sort((a, b) => a.y - b.y || a.x - b.x)
+      .map((n) => n.p.id),
+    ["p", "q", "a", "c", "b", "d"],
+  );
+  assert.deepEqual(
+    nodes.map((n) => n.x),
+    [106, 530, 0, 212, 424, 636],
+  );
+  assert.equal(
+    regroupLeaves(
+      component,
+      [...links, { from: "b", to: "c", kind: "sibling" }],
+      "p",
+    ),
+    undefined,
+  );
+  assert.equal(
+    regroupLeaves(
+      component,
+      [...links, { from: "a", to: "b", kind: "spouse" }],
+      "p",
+    ),
+    undefined,
+  );
+});
+
 test("Les contrôles spatiaux couvrent les frontières de cases et les longues branches", () => {
   const nodes = Array.from({ length: 64 }, (_, i) => ({ x: i * 210, y: 1000 }));
   const path = (d) =>

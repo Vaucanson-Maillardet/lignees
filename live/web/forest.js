@@ -974,6 +974,121 @@ function branchIndex(model) {
   branchIndexes.set(model, result);
   return result;
 }
+// Try stable permutations of existing slots after the branch has finished
+// growing. Never move a couple or a parent, or reorder a shared sibling group.
+function regroupLeaves(component, links, focus) {
+  const { nodes } = component;
+  const old = new Map(nodes.map((n) => [n.p.id, n]));
+  const parents = new Map(),
+    fixed = new Set(),
+    rows = new Map();
+  for (const e of links) {
+    if (isParent(e)) {
+      fixed.add(e.from);
+      if (!parents.has(e.to)) parents.set(e.to, []);
+      parents.get(e.to).push(e.from);
+    } else if (e.kind !== "sibling") {
+      fixed.add(e.from);
+      fixed.add(e.to);
+    }
+  }
+  const options = [];
+  for (const n of [...nodes].sort((a, b) => a.x - b.x)) {
+    const ps = parents.get(n.p.id);
+    if (!rows.has(n.y)) rows.set(n.y, []);
+    if (
+      fixed.has(n.p.id) ||
+      !ps?.length ||
+      ps.length > 2 ||
+      ps.some((p) => old.get(p).y !== n.y - 250)
+    ) {
+      rows.get(n.y).push(null);
+      continue;
+    }
+    rows.get(n.y).push({
+      n,
+      center: ps.reduce((s, p) => s + old.get(p).x, 0) / ps.length,
+    });
+  }
+  function order(row) {
+    if (
+      row.length < 2 ||
+      !row.some(({ n }) =>
+        parents.get(n.p.id).some((id) => n.p.hiddenIds?.includes(id)),
+      )
+    )
+      return;
+    const slots = row.map(({ n }) => n.x);
+    row.sort((a, b) => a.center - b.center);
+    const moved = new Map();
+    row.forEach(({ n }, i) => {
+      if (n.x !== slots[i]) moved.set(n.p.id, slots[i]);
+    });
+    if (moved.size) options.push(moved);
+  }
+  for (const row of rows.values()) {
+    let part = [];
+    for (const child of row) {
+      if (child) part.push(child);
+      else {
+        order(part);
+        part = [];
+      }
+    }
+    order(part);
+  }
+  if (!options.length) return;
+  const sorted = [...nodes].sort((a, b) => a.y - b.y || a.x - b.x);
+  function attempt(moved) {
+    const x = (id) => moved.get(id) ?? old.get(id).x;
+    const last = new Map();
+    for (const n of sorted) {
+      const id = n.p.id;
+      for (const p of parents.get(id) || []) {
+        const prev = last.get(p);
+        if (prev && prev.y === n.y && x(prev.p.id) >= x(id)) return;
+        last.set(p, n);
+      }
+    }
+    for (const e of links)
+      if (
+        e.kind === "sibling" &&
+        (x(e.from) - x(e.to)) * (old.get(e.from).x - old.get(e.to).x) < 0
+      )
+        return;
+    const trial = nodes.map((n) => ({
+      ...n,
+      x: x(n.p.id),
+      p: { ...n.p, hiddenIds: undefined, continued: 0 },
+    }));
+    const svg = routeOverview(trial, links, focus);
+    let restored = 0;
+    for (const n of trial) {
+      const prior = old.get(n.p.id).p.hiddenIds || [];
+      const now = n.p.hiddenIds || [];
+      if (now.some((id) => !prior.includes(id))) return;
+      restored += prior.length - now.length;
+    }
+    if (!restored) return;
+    const before = new Set(),
+      after = new Set();
+    if (
+      !clearDrawing({ nodes: trial, svg }, false, after) ||
+      !clearDrawing(component, false, before) ||
+      after.size <= before.size ||
+      trial.some((n) => !after.has(n) && before.has(old.get(n.p.id)))
+    )
+      return;
+    return { ...component, nodes: trial, svg };
+  }
+  // Keep the extra routing work bounded even on very large branches.
+  for (const moved of options
+    .sort((a, b) => a.size - b.size)
+    .slice(0, nodes.length > 256 ? 1 : 3)) {
+    const result = attempt(moved);
+    if (result) return result;
+  }
+}
 function clearBranch(model, id) {
   const { people, edges } = branchIndex(model);
   const core = requiredBranch(edges, id);
@@ -1131,6 +1246,14 @@ function clearBranch(model, id) {
     }
   } while (picked.size > previous);
   if (mustRoute && !compact) {
+    const c = best.components[0];
+    if (c.nodes.some((n) => n.p.hiddenIds?.length)) {
+      const links = [...picked].flatMap((p) =>
+        edges.get(p).filter((l) => l.from === p && picked.has(l.to)),
+      );
+      const improved = regroupLeaves(c, links, id);
+      if (improved) best.components[0] = improved;
+    }
     const omitted = new Map(
       best.components[0].nodes.map((n) => [n.p.id, new Set(n.p.hiddenIds)]),
     );
