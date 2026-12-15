@@ -1623,6 +1623,7 @@ $("#find").onclick = () => search();
 document.addEventListener(
   "click",
   (e) => {
+    if ((e.type === "keydown" || !moved) && expandCluster(e)) return;
     const badge = e.target.closest("[data-hidden]");
     if (badge && !moved) {
       showHidden(badge);
@@ -1897,6 +1898,7 @@ stage.onwheel = (e) => {
 stage.onkeydown = (e) => {
   if (e.key === "Enter" || e.key === " ") {
     e.preventDefault();
+    if ((e.type === "keydown" || !moved) && expandCluster(e)) return;
     const badge = e.target.closest("[data-hidden]");
     if (badge) {
       showHidden(badge);
@@ -2025,8 +2027,33 @@ function node(p, x, y, k) {
     "</g>"
   );
 }
+function clusterCard(x, y, w, h, n, active, free) {
+  const fill = active ? "#165849" : free ? "#fbe6cb" : "#dcece5";
+  const color = active ? "white" : free ? "#85420d" : "#18594b";
+  const label = n.toLocaleString("fr-FR");
+  return `<g role="button" tabindex="0" data-cluster="${n}" data-x="${x}" data-y="${y}" aria-label="Zoomer sur ${label} fiches" style="cursor:zoom-in"><rect x="${x - w / 2 + 1}" y="${y - h / 2 + 1}" width="${Math.max(1, w - 2)}" height="${Math.max(1, h - 2)}" rx="5" fill="${fill}"/>${w > label.length * 7 + 6 && h > 17 ? '<text text-anchor="middle" x="' + x + '" y="' + (y + 4) + '" fill="' + color + '" font-size="12">' + label + "</text>" : ""}<title>${label} fiches</title></g>`;
+}
+function expandCluster(e) {
+  const tile = e.target.closest("[data-cluster]");
+  if (!tile) return false;
+  const factor = Math.min(
+    5 / pos.k,
+    Math.max(2, Math.min(width / 105, height / 65)),
+  );
+  pos.x = (width / 2 + pos.x - Number(tile.dataset.x)) * factor;
+  pos.y = (height / 2 + pos.y - Number(tile.dataset.y)) * factor;
+  pos.k *= factor;
+  fit = false;
+  draw();
+  return true;
+}
 function directory() {
-  const list = freeOnly ? catalog.filter((p) => p.isolated) : catalog;
+  if (directory.source !== catalog) {
+    directory.source = catalog;
+    directory.loose = catalog.filter((p) => p.isolated);
+    directory.list = null;
+  }
+  const list = freeOnly ? directory.loose : catalog;
   const cols = Math.max(
     1,
     Math.ceil(
@@ -2044,42 +2071,81 @@ function directory() {
   }
   const k = pos.k;
   let html = "";
-  list.forEach((p, i) => {
-    const x = width / 2 + pos.x + ((i % cols) - (cols - 1) / 2) * 194 * k;
-    const y =
-      (height - 48) / 2 +
-      pos.y +
-      (Math.floor(i / cols) - (rows - 1) / 2) * 96 * k;
-    if (x < -90 * k || x > width + 90 * k || y < -40 * k || y > height + 40 * k)
-      return;
-    if (p.masked) html += lockedCard(p, x, y, k, 0, 78);
-    else if (k < 0.34)
-      html +=
-        '<g data-id="' +
-        esc(p.id) +
-        '" tabindex="0" role="button" aria-label="' +
-        esc(p.name) +
-        '"><title>' +
-        esc(p.name + " · " + life(p)) +
-        '</title><circle cx="' +
-        x +
-        '" cy="' +
-        y +
-        '" r="' +
-        Math.min(7, k * 34) +
-        '" fill="' +
-        (p.id === selected ? "#172d21" : p.isolated ? "#bb6829" : "#328271") +
-        '"/></g>';
-    else html += node(p, x, y, k);
-  });
+  const dx = 194 * k,
+    dy = 96 * k;
+  const left = width / 2 + pos.x - (cols * dx) / 2,
+    top = (height - 48) / 2 + pos.y - (rows * dy) / 2;
+  const x0 = Math.max(0, Math.floor(-left / dx)),
+    x1 = Math.min(cols, Math.ceil((width - left) / dx));
+  const y0 = Math.max(0, Math.floor(-top / dy)),
+    y1 = Math.min(rows, Math.ceil((height - top) / dy));
+  const grouped = (x1 - x0) * (y1 - y0) > 3000 && k < 0.18;
+  const step = grouped ? Math.ceil(44 / dy) : 1;
+  if (grouped && (directory.selected !== selected || directory.list !== list)) {
+    directory.index = list.findIndex((p) => p.id === selected);
+    directory.selected = selected;
+    directory.list = list;
+  }
+  const focus = directory.index;
+  for (let row = Math.floor(y0 / step) * step; row < y1; row += step) {
+    for (let col = Math.floor(x0 / step) * step; col < x1; col += step) {
+      const i = row * cols + col;
+      if (i >= list.length) break;
+      if (grouped) {
+        const w = Math.min(cols - col, step),
+          h = Math.min(rows - row, step);
+        const n =
+          w * h -
+          (row + h === rows
+            ? Math.min(
+                w,
+                Math.max(0, col + w - (list.length - (rows - 1) * cols)),
+              )
+            : 0);
+        if (!n) continue;
+        const active =
+          focus >= 0 &&
+          focus % cols >= col &&
+          focus % cols < col + w &&
+          Math.floor(focus / cols) >= row &&
+          Math.floor(focus / cols) < row + h;
+        const x = left + (col + w / 2) * dx,
+          y = top + (row + h / 2) * dy;
+        html += clusterCard(x, y, w * dx, h * dy, n, active, freeOnly);
+        continue;
+      }
+      const p = list[i],
+        x = left + (col + 0.5) * dx,
+        y = top + (row + 0.5) * dy;
+      if (p.masked) html += lockedCard(p, x, y, k, 0, 78);
+      else if (k < 0.34)
+        html +=
+          '<g data-id="' +
+          esc(p.id) +
+          '" tabindex="0" role="button" aria-label="' +
+          esc(p.name) +
+          '"><title>' +
+          esc(p.name + " · " + life(p)) +
+          '</title><circle cx="' +
+          x +
+          '" cy="' +
+          y +
+          '" r="' +
+          Math.min(7, k * 34) +
+          '" fill="' +
+          (p.id === selected ? "#172d21" : p.isolated ? "#bb6829" : "#328271") +
+          '"/></g>';
+      else html += node(p, x, y, k);
+    }
+  }
   stage.innerHTML = html;
   $("#caption").textContent =
     list.length +
     " / " +
     catalog.length +
     " fiches · " +
-    catalog.filter((p) => p.isolated).length +
-    " libres en orange";
+    directory.loose.length +
+    (grouped ? " libres · Zoomer sur une zone" : " libres en orange");
   action(freeOnly ? "Toutes les fiches" : "Fiches libres", () => {
     freeOnly = !freeOnly;
     reset();

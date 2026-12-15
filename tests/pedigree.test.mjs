@@ -107,3 +107,33 @@ test("Deux branches avec neuf enfants communs restent reliées au foyer initial"
   assert.equal(layout.deferred.length, 9);
   assert.equal(new Set(layout.deferred.map((e) => e.to)).size, 9);
 });
+
+test("Les cases spatiales couvrent toutes les cartes qui touchent les bords", () => {
+  const visible = runInNewContext(src + "\nvisiblePoints");
+  const layout = {
+    points: new Map(
+      Array.from({ length: 5000 }, (_, i) => [
+        i,
+        { x: ((i % 100) - 50) * 200, y: (Math.floor(i / 100) - 25) * 110 },
+      ]),
+    ),
+  };
+  for (const [x, y, k] of [
+    [90, 53, 1],
+    [-300, -220, 2],
+    [1024, 1024, 0.5],
+    [0, 0, 0.001],
+  ]) {
+    const found = new Set(visible(layout, x, y, k, 1100, 700));
+    for (const p of layout.points.values()) {
+      if (
+        x + k * (p.x + 90) >= 0 &&
+        x + k * (p.x - 90) <= 1100 &&
+        y + k * (p.y + 53) >= 0 &&
+        y + k * (p.y - 53) <= 700
+      )
+        assert.ok(found.has(p));
+    }
+    if (k >= 1) assert.ok(found.size < 500);
+  }
+});

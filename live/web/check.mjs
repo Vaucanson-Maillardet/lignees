@@ -281,6 +281,45 @@ try {
       expect(result.gap).toBeGreaterThan(0);
       expect(result.ratio).toBeCloseTo(40);
       await page.keyboard.press("Escape");
+      await $("[data-tab=catalog]").click();
+      await page.waitForFunction(() => catalog.length >= 510 && !renderFrame);
+      const measured = await page.evaluate(() => {
+        stream.close();
+        requestVersion++;
+        const sample = { name: "Exemple", id: "sample" };
+        catalog = new Array(1000003).fill(sample);
+        fit = true;
+        pos = { x: 0, y: 0, k: 1 };
+        const t = performance.now();
+        directory();
+        const bins = Array.from(stage.querySelectorAll("[data-cluster]"));
+        return {
+          zoom: pos.k,
+          count: bins.length,
+          total: bins.reduce((n, b) => n + Number(b.dataset.cluster), 0),
+          ms: performance.now() - t,
+        };
+      });
+      console.log("Fiches, test de charge", measured);
+      expect(measured.total).toBe(1000003);
+      expect(measured.count).toBeLessThan(500);
+      await $("#stage [data-cluster]")
+        .nth(Math.floor(measured.count / 2))
+        .press("Enter");
+      await page.waitForFunction(() => !renderFrame);
+      expect(await page.evaluate(() => pos.k)).toBeGreaterThan(
+        measured.zoom * 1.9,
+      );
+      for (let i = 0; i < 6; i++) {
+        const tiles = $("#stage [data-cluster]");
+        const count = await tiles.count();
+        if (!count) break;
+        await tiles.nth(Math.floor(count / 2)).press("Enter");
+        await page.waitForFunction(() => !renderFrame);
+      }
+      const individual = await $("#stage [data-id]").count();
+      expect(individual).toBeGreaterThan(0);
+      expect(individual).toBeLessThanOrEqual(3000);
       expect(navigations).toBe(1);
       expect(errors).toEqual([]);
       console.log(

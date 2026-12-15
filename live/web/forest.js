@@ -511,7 +511,7 @@ function forestLayout(model, anchorFamily = false, overview = false) {
 function packForest(layout, aspect) {
   const { components, loose } = layout;
   const area = components.reduce((s, c) => s + c.w * c.h, 0);
-  const maxW = Math.max(212, ...components.map((c) => c.w));
+  const maxW = components.reduce((m, c) => Math.max(m, c.w), 212);
   let best;
   for (let factor = 0.55; factor <= 2.4; factor += 0.08) {
     const limit = Math.max(
@@ -1122,6 +1122,35 @@ if (
     self.postMessage(recent.get(id));
   };
 }
+// World-space buckets are rebuilt only when the packed layout changes.
+function visiblePoints(layout, x, y, k, w, h) {
+  const { points } = layout;
+  const size = 1024;
+  const minX = Math.floor((-x / k - 90) / size),
+    maxX = Math.floor(((w - x) / k + 90) / size);
+  const minY = Math.floor((-y / k - 53) / size),
+    maxY = Math.floor(((h - y) / k + 53) / size);
+  if (
+    points.size < 1000 ||
+    (maxX - minX + 1) * (maxY - minY + 1) > points.size / 8
+  )
+    return points.values();
+  if (!layout.grid) {
+    const grid = (layout.grid = new Map());
+    for (const p of points.values()) {
+      const key = Math.floor(p.x / size) + "," + Math.floor(p.y / size);
+      if (!grid.has(key)) grid.set(key, []);
+      grid.get(key).push(p);
+    }
+  }
+  const result = [];
+  for (let i = minX; i <= maxX; i++)
+    for (let j = minY; j <= maxY; j++) {
+      const bucket = layout.grid.get(i + "," + j);
+      if (bucket) for (const p of bucket) result.push(p);
+    }
+  return result;
+}
 function tree() {
   const focused = tab === "circle" ? pos.k > 1 : zoomToSelection;
   if (!prepareLayout(focused)) return;
@@ -1181,7 +1210,10 @@ function tree() {
         (c.lit || c.svg) +
         "</g>";
     }
-  for (const { p, x, y } of points.values()) {
+  const candidates = zoomToSelection
+    ? points.values()
+    : visiblePoints(packed, X, Y, k, width, height);
+  for (const { p, x, y } of candidates) {
     const u = X + k * x,
       v = Y + k * y;
     if (
