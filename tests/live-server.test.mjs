@@ -604,3 +604,61 @@ test("Collecte · une nouvelle fiche apparaît dès la lecture suivante", async 
   );
   assert.equal((await get("sync")).people.length, 5);
 });
+
+test("Une boucle écarte uniquement les filiations cycliques et invalide les anciens tracés", async (t) => {
+  const { db, get } = await fixture(t);
+  const a = await get("sync");
+  db.exec(
+    "insert into links values('s3','s4','parent',null,'sourceC','[]'),('s4','s1','parent',null,'sourceD','[]');insert into changes(id) values('s4')",
+  );
+  const b = await get("sync?epoch=" + a.epoch + "&since=" + a.revision);
+  assert.equal(b.reset, true);
+  assert.deepEqual(
+    b.links.map((l) => [l.from, l.to]),
+    [["s2", "s3"]],
+  );
+  assert.equal((await get("graph?id=s1")).links.length, 0);
+  assert.equal((await get("path?a=s1&b=s3")).people.length, 0);
+  assert.equal((await get("path?a=s2&b=s3")).kinship.degree, 1);
+  const child = await get("person?id=s3");
+  assert.equal(child.links.length, 3);
+  assert.equal(
+    child.links.filter((l) => l.warning?.includes("Boucle")).length,
+    2,
+  );
+  assert.equal(
+    child.quality.issues.filter((x) => x.includes("Boucle")).length,
+    1,
+  );
+  assert.equal((await get("network")).links.length, 4);
+  db.exec(
+    "delete from links where a='s4';insert into changes(id) values('s4')",
+  );
+  const c = await get("sync?epoch=" + b.epoch + "&since=" + b.revision);
+  assert.equal(c.reset, true);
+  assert.equal(c.links.length, 3);
+  assert.equal((await get("path?a=s1&b=s4")).kinship.degree, 2);
+  assert.equal(
+    (await get("person?id=s3")).quality.issues.some((x) =>
+      x.includes("Boucle"),
+    ),
+    false,
+  );
+});
+test("Les rôles multiples restent documentés sur les deux fiches", async (t) => {
+  const { db, get } = await fixture(t);
+  db.exec(
+    "update links set role='father'; insert into links values('s3','s1','sibling',null,'sourceC','[]'),('s4','s3','parent','mother','sourceD','[]');insert into changes(id) values('s3')",
+  );
+  for (const id of ["s1", "s3"]) {
+    const p = await get("person?id=" + id);
+    assert(p.quality.issues.some((x) => x.includes("fratrie")));
+    assert(p.quality.issues.some((x) => x.includes("pères")));
+  }
+  assert.equal((await get("forest")).links.length, 4);
+  assert(
+    (await get("person?id=s4")).quality.issues.some((x) =>
+      x.includes("deux parents"),
+    ),
+  );
+});

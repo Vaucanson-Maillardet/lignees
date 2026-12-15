@@ -1297,7 +1297,11 @@ function profile(p) {
             ),
           ];
           const refs = evidence.get(q.id) || [];
-          const warning = ls.find((l) => l.warning)?.warning;
+          const warning = [
+            ...new Set(
+              ls.flatMap((l) => l.issues ?? (l.warning ? [l.warning] : [])),
+            ),
+          ].join(" · ");
           const extra = types.filter(
             (t) => !["Parent", "Enfant", "Fratrie"].includes(t),
           );

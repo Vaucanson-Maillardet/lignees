@@ -63,6 +63,7 @@ export function quality(p) {
       issues.add("Lieux de " + label + " à comparer");
   }
   for (const l of p.links) {
+    for (const message of l.issues ?? []) issues.add(message);
     const issue = chronologyIssue(p, l);
     if (issue) issues.add(issue);
   }
@@ -91,4 +92,113 @@ export function chronologyIssue(p, l) {
     return parent.deathNote || child.birthNote
       ? "Chronologie parent-enfant à vérifier · date estimée"
       : "Enfant né plus d’un an après le décès du parent";
+}
+
+// Two iterative traversals keep deep lineages off the call stack. Only edges
+// within a strongly connected component are cyclic, not its descendants.
+export function lineageChecks(rows) {
+  const vertices = new Map(),
+    conflicts = new Map();
+  function vertex(id) {
+    if (!vertices.has(id))
+      vertices.set(id, { id, up: [], down: [], cursor: 0 });
+    return vertices.get(id);
+  }
+  for (const { a, b, role } of rows) {
+    const from = vertex(a),
+      to = vertex(b);
+    from.down.push(to);
+    to.up.push(from);
+    if (role === "father" || role === "mother") to[role] = (to[role] || 0) + 1;
+  }
+  const order = [],
+    stack = [];
+  for (const root of vertices.values()) {
+    if (root.seen) continue;
+    root.seen = true;
+    stack.push(root);
+    while (stack.length) {
+      const v = stack.at(-1);
+      if (v.cursor === v.down.length) {
+        order.push(stack.pop());
+        continue;
+      }
+      const next = v.down[v.cursor++];
+      if (!next.seen) {
+        next.seen = true;
+        stack.push(next);
+      }
+    }
+  }
+  let group = 0;
+  while (order.length) {
+    const root = order.pop();
+    if (root.group) continue;
+    root.group = ++group;
+    stack.push(root);
+    while (stack.length) {
+      for (const parent of stack.pop().up) {
+        if (!parent.group) {
+          parent.group = group;
+          stack.push(parent);
+        }
+      }
+    }
+  }
+  const cycles = new Set();
+  for (const v of vertices.values()) {
+    if (v.up.length > 2 || v.father > 1 || v.mother > 1)
+      conflicts.set(v.id, {
+        father: v.father > 1,
+        mother: v.mother > 1,
+        many: v.up.length > 2,
+      });
+    for (const child of v.down)
+      if (v.group === child.group) cycles.add(JSON.stringify([v.id, child.id]));
+  }
+  return { cycles, conflicts };
+}
+export function cyclic(checks, link) {
+  return (
+    link.kind === "parent" &&
+    checks.cycles.size > 0 &&
+    checks.cycles.has(JSON.stringify([link.from, link.to]))
+  );
+}
+export function annotateFamily(p, checks) {
+  const kinds = new Map();
+  for (const l of p.links) {
+    if (!l.other) continue;
+    if (!kinds.has(l.other.id)) kinds.set(l.other.id, new Set());
+    kinds.get(l.other.id).add(l.kind);
+  }
+  for (const l of p.links) {
+    if (!l.other) continue;
+    const issues = [];
+    const types = kinds.get(l.other.id);
+    if (l.kind === "parent") {
+      if (cyclic(checks, l))
+        issues.push(
+          "Boucle de filiation · lien écarté de l’arbre et du calcul de parenté",
+        );
+      const c = checks.conflicts.get(l.to);
+      if (c?.father && l.role === "father")
+        issues.push("Plusieurs pères indiqués");
+      else if (c?.mother && l.role === "mother")
+        issues.push("Plusieurs mères indiquées");
+      else if (c?.many) issues.push("Plus de deux parents indiqués");
+      const date = chronologyIssue(p, l);
+      if (date) issues.push(date);
+    }
+    if (
+      ["parent", "sibling"].includes(l.kind) &&
+      types.has("parent") &&
+      types.has("sibling")
+    )
+      issues.push("Filiation et fratrie indiquées pour la même paire");
+    if (issues.length) {
+      l.issues = issues;
+      l.warning = issues.join(" · ");
+    }
+  }
 }

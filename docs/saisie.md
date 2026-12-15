@@ -104,3 +104,9 @@ Conserver chaque date exploitable avec sa précision, le lien ARK et la date de 
 - Garder le jour, la précision et le calendrier déclarés par la source. Pour un jour julien exact à partir du 5 octobre 1582 julien, le lecteur calcule un équivalent grégorien pour le tri. La fiche conserve le jour d’origine et indique la conversion. Voir les [conventions de Wikidata](https://www.wikidata.org/wiki/Help:Dates) et les [règles de calcul des années bissextiles](https://aa.usno.navy.mil/faq/calendars).
 - Ne pas convertir les dates approximatives, partielles ou attribuées à plusieurs calendriers. Si une notice d’autorité sans calendrier explicite donne exactement le jour grégorien calculé, signaler « calendrier à vérifier ». Conserver les deux déclarations en attendant une preuve.
 - Pour chaque alerte parent-enfant, consulter les références du lien dans les deux sens et celles des dates. Examiner notamment les homonymes, le sens de la relation, les dates approximatives et les adoptions. Ne jamais inverser ou supprimer un lien sur la seule base de ce contrôle.
+
+### Filiations à vérifier
+
+Une personne ne peut pas être son propre ancêtre. Le lecteur écarte du tracé et des calculs de parenté chaque filiation qui appartient à une boucle. Les fiches, les références et le réseau conservent les déclarations originales. La levée du conflit rétablit les liens au prochain calcul. Pour examiner les alertes sur une copie de travail, utiliser `node live/check-quality.mjs BASE`. Le nombre indiqué correspond aux fiches concernées, plusieurs fiches peuvent signaler une même relation.
+
+Plusieurs pères, plusieurs mères, plus de deux parents ou une fratrie également décrite comme une filiation demandent une lecture des références et des qualificatifs. Vérifier notamment les adoptions et les hypothèses concurrentes. Conserver les liens et ne déduire aucun statut biologique de leur ordre. Une correction doit être justifiée par une source et rester réversible.

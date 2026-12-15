@@ -1,6 +1,12 @@
 import { gzipSync } from "node:zlib";
 import { branchPicks } from "./branches.mjs";
-import { quality, support, chronologyIssue } from "./quality.mjs";
+import {
+  quality,
+  support,
+  lineageChecks,
+  cyclic,
+  annotateFamily,
+} from "./quality.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { frenchName, frenchText, needsFrench } from "./french.mjs";
 import { metrics, contributors } from "./metrics.mjs";
@@ -143,8 +149,36 @@ function reader(db, wasm, addresses) {
   }
   const person = (id) =>
     resolveDates(sql("SELECT " + fields + " FROM people WHERE id=?").get(id));
+  let checks,
+    checkedRevision,
+    cycleChange = 0;
+  function lineage() {
+    const rev = revision();
+    if (checkedRevision !== rev) {
+      const updated = lineageChecks(
+        sql("select a,b,role from links where kind='parent'").iterate(),
+      );
+      if (
+        checks &&
+        (checks.cycles.size !== updated.cycles.size ||
+          [...checks.cycles].some((key) => !updated.cycles.has(key)))
+      )
+        cycleChange = rev;
+      checks = updated;
+      checkedRevision = rev;
+    }
+    return checks;
+  }
+  function drawable(links) {
+    const current = lineage();
+    return current.cycles.size
+      ? links.filter((l) => !cyclic(current, l))
+      : links;
+  }
   const near = (id) =>
-    sql("SELECT " + edges + " FROM links WHERE a=? OR b=?").all(id, id);
+    drawable(
+      sql("SELECT " + edges + " FROM links WHERE a=? OR b=?").all(id, id),
+    );
   const revision = () =>
     sql("SELECT coalesce(max(seq),0) n FROM changes").get().n;
   const count = (query) => sql("SELECT count(*) n FROM " + query).get().n;
@@ -292,7 +326,7 @@ function reader(db, wasm, addresses) {
           return { ...e, sources, other: person(opposite(e, id)) };
         }),
     };
-    for (const l of profile.links) l.warning = chronologyIssue(profile, l);
+    annotateFamily(profile, lineage());
     normalizeComparisons(facts, profile);
     calendarReview(facts, profile);
     for (const f of facts) {
@@ -308,9 +342,13 @@ function reader(db, wasm, addresses) {
     const rev = revision();
     if (version !== rev) {
       const pairs = sql('SELECT a as "from",b as "to",kind FROM links');
+      const current = lineage();
       // Both passes share the request snapshot.
       index = makeGraph(wasm, sql("SELECT id FROM people").iterate(), {
-        [Symbol.iterator]: () => pairs.iterate(),
+        *[Symbol.iterator]() {
+          for (const link of pairs.iterate())
+            if (!cyclic(current, link)) yield link;
+        },
       });
       version = rev;
     }
@@ -427,7 +465,9 @@ function reader(db, wasm, addresses) {
     const view = ["map", "history"].includes(q.get("view"))
       ? q.get("view")
       : "";
+    lineage();
     const valid =
+      since >= cycleChange &&
       q.get("epoch") === epoch &&
       q.has("since") &&
       Number.isSafeInteger(since) &&
@@ -460,7 +500,10 @@ function reader(db, wasm, addresses) {
             'SELECT a as "from",b as "to",kind,role FROM links WHERE a IN (SELECT value FROM json_each(?)) OR b IN (SELECT value FROM json_each(?)) ORDER BY rowid',
           ).all(json, json),
         };
-    if (!reset) withLocks(graph, false, true);
+    if (!reset) {
+      graph.links = drawable(graph.links);
+      withLocks(graph, false, true);
+    }
     // Only anonymous, per-session tokens participate in the lock signature.
     const maskedEdge = (e) =>
       e.from.startsWith("lock-") || e.to.startsWith("lock-");
@@ -692,7 +735,9 @@ function reader(db, wasm, addresses) {
           people: sql("SELECT id,name,birth,death FROM people ORDER BY rowid")
             .all()
             .map(resolveDates),
-          links: sql('SELECT a as "from",b as "to",kind,role FROM links').all(),
+          links: drawable(
+            sql('SELECT a as "from",b as "to",kind,role FROM links').all(),
+          ),
         };
       case "/api/catalog":
         return sql(
