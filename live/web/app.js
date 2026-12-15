@@ -3787,6 +3787,31 @@ function openMetrics(kind) {
       }
       const reviewName = (p) =>
         '<button data-id="' + esc(p.id) + '">' + esc(p.name) + "</button>";
+      const reviewSources = (r) => {
+        const statements = r.statements || [],
+          mentions = r.mentions || [];
+        if (!statements.length && !mentions.length) return "";
+        return (
+          '<span class="reviewSources">' +
+          statements
+            .map((f, i) =>
+              source(
+                f.source,
+                "Wikidata" + (statements.length > 1 ? " " + (i + 1) : ""),
+              ),
+            )
+            .join("") +
+          mentions
+            .map((f, i) =>
+              source(
+                f.source,
+                "Mention GND" + (mentions.length > 1 ? " " + (i + 1) : ""),
+              ),
+            )
+            .join("") +
+          "</span>"
+        );
+      };
       const reviewList =
         review && excluded
           ? '<section id="reviewLinks">' +
@@ -3801,7 +3826,9 @@ function openMetrics(kind) {
                   esc(labels[r.kind] || "Relation") +
                   " · " +
                   esc(r.reason) +
-                  "</small></div>",
+                  "</small>" +
+                  reviewSources(r) +
+                  "</div>",
               )
               .join("") +
             (excluded > review.size

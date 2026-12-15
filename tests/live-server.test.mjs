@@ -834,6 +834,56 @@ test("Les statistiques et la liste des fiches libres suivent le tracé et les ca
   await check(1, 2, 0, 2);
 });
 
+test("Une mention GND ciblée complète la révision sans rétablir la filiation", async (t) => {
+  const { db, get } = await fixture(t);
+  const notice = "https://lobid.org/gnd/12345.json";
+  const mention = {
+    kind: "archive",
+    property: "hasChild",
+    value: "Q42 (GND 98765)",
+    source: notice,
+    captured: "2020-05-01",
+    label: "private-note",
+  };
+  const child = [{ kind: "gnd", value: "98765" }];
+  const parent = [
+    { kind: "gnd", value: "12345" },
+    { ...mention, property: "hasParent" },
+    { ...mention, source: notice + "?private" },
+    { ...mention, value: "Q42 (GND 98764)" },
+  ];
+  const add = db.prepare(
+    "insert into people(id,name,normalized,source,facts) values(?,?,?,'test',?)",
+  );
+  add.run("Q41", "A", "a", JSON.stringify(parent));
+  add.run("Q42", "B", "b", JSON.stringify(child));
+  const url = "https://www.wikidata.org/w/index.php?oldid=123#Q41$fiction";
+  db.prepare("insert into links values('Q41','Q42','parent',null,?,?)").run(
+    url,
+    JSON.stringify([
+      { source: url, qualifiers: { P5102: [{ id: vocab.disputed[0] }] } },
+    ]),
+  );
+  db.exec("insert into changes(id) values('Q41')");
+  const row = async () => (await get("reviews")).rows[0];
+  assert.deepEqual((await row()).mentions, []);
+  db.prepare("update people set facts=? where id='Q41'").run(
+    JSON.stringify([...parent, mention, mention]),
+  );
+  const review = await row();
+  assert.deepEqual(review.mentions, [
+    { id: "Q41", source: notice, property: "hasChild", captured: "2020-05-01" },
+  ]);
+  assert.equal(review.statements[0].source, url);
+  assert(!JSON.stringify(review).includes("private"));
+  const metrics = await get("metrics?kind=links&reviewOffset=0");
+  assert.deepEqual(metrics.review.rows, [review]);
+  assert.equal(metrics.excluded, 1);
+  assert(!(await get("forest")).links.some((l) => l.from === "Q41"));
+  db.exec("insert into review values('Q42','identity','test')");
+  assert.deepEqual((await row()).mentions, []);
+});
+
 test("Les relations à vérifier sont paginées et ne révèlent aucune preuve brute", async (t) => {
   const { db, get } = await fixture(t);
   const insert = db.prepare(

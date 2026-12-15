@@ -237,6 +237,44 @@ try {
           ).run(e.from, e.to, e.kind, source, "[]");
       db.exec("COMMIT");
       await expect($("#detail h1")).toHaveText(people[0].name);
+      const metricRoute = "**/api/metrics*";
+      await page.route(metricRoute, async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        json.excluded = 1;
+        if (json.review)
+          json.review.rows = [
+            {
+              kind: "spouse",
+              reason: "Lien contesté",
+              from: people[0],
+              to: people[1],
+              statements: [
+                {
+                  source:
+                    "https://www.wikidata.org/w/index.php?oldid=123#Q41$fiction",
+                },
+              ],
+              mentions: [{ source: "https://lobid.org/gnd/12345.json" }],
+            },
+          ];
+        await route.fulfill({ response, json });
+      });
+      await $("#relationsStats").click();
+      await $("#reviewToggle").click();
+      await expect($(".reviewPair .source")).toHaveText([
+        "Wikidata",
+        "Mention GND",
+      ]);
+      await expect($(".reviewPair .source").last()).toHaveAttribute(
+        "href",
+        "https://lobid.org/gnd/12345.json",
+      );
+      expect(
+        await $("dialog").evaluate((el) => el.scrollWidth === el.clientWidth),
+      ).toBe(true);
+      await page.keyboard.press("Escape");
+      await page.unroute(metricRoute);
       await $("#totalStats").click();
       await expect($("#metrics .contributions")).toContainText("Agent · demo");
       await page.keyboard.press("Escape");

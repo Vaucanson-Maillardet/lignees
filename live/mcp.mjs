@@ -106,7 +106,7 @@ register(
 );
 register(
   "lignees_relations_a_verifier",
-  "Lire dix liens écartés du tracé avec leurs motifs et leurs déclarations Wikidata. Pour partager le travail, choisir une partition de 0 à 15. Aucun changement ni réservation.",
+  "Lire dix liens écartés du tracé avec leurs motifs, déclarations Wikidata et mentions GND éventuelles. Pour partager le travail, choisir une partition de 0 à 15. Aucun changement ni réservation.",
   "reviews",
   { offset, partition: { type: "integer", minimum: 0, maximum: 15 } },
   [],

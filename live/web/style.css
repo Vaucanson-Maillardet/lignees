@@ -1411,7 +1411,7 @@ dialog:has(#metrics) {
   width: min(94vw, 1060px);
   max-height: 92dvh;
 }
-#metrics svg {
+#metrics > svg {
   display: block;
   width: 100%;
   margin-top: 8px;
@@ -1485,6 +1485,15 @@ dialog:has(#metrics) {
 }
 .reviewPair small {
   color: #924318;
+}
+.reviewSources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.reviewSources a {
+  padding: 5px 0;
+  color: var(--pine);
 }
 .reviewNav button:disabled {
   opacity: 0.45;
