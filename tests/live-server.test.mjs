@@ -171,11 +171,15 @@ test(
   },
 );
 test(
-  "MCP stdio : initialisation, 7 lectures et refus des écritures",
+  "MCP stdio : initialisation, 10 lectures et refus des écritures",
   { timeout: 15000 },
   async (t) => {
     const { port, db, get } = await fixture(t);
     assert.equal((await get("exploration")).initialized, false);
+    assert.equal((await get("campaign")).campaign, null);
+    db.exec(
+      "create table campaign(id text,lot integer);insert into campaign values('secret',1);insert into meta values('campaign','atlas-0123456789ab')",
+    );
     const walk = traversal(db, "demo", "agent");
     walk.next(() => "s1");
     const child = spawn(
@@ -208,6 +212,8 @@ test(
       arbres: {},
       chronologie: { id: "s1" },
       contributions: {},
+      branches: {},
+      campagne: {},
       supprimer: { id: "s1" },
     }))
       send("tools/call", ++id, { name: "lignees_" + tool, arguments: args });
@@ -221,7 +227,7 @@ test(
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
-    assert.equal(rows.length, 12);
+    assert.equal(rows.length, 14);
     assert.equal(rows[0].result.protocolVersion, "2025-11-25");
     for (const term of [
       "lecture seule",
@@ -232,9 +238,9 @@ test(
       "données privées",
     ])
       assert.ok(rows[0].result.instructions.includes(term));
-    assert.equal(rows[1].result.tools.length, 8);
+    assert.equal(rows[1].result.tools.length, 10);
     assert(rows[1].result.tools.every((t) => t.annotations.readOnlyHint));
-    const data = rows.slice(2, 10).map((r) => {
+    const data = rows.slice(2, 12).map((r) => {
       assert.equal(r.result.isError, false);
       return JSON.parse(r.result.content[0].text);
     });
@@ -246,8 +252,12 @@ test(
     assert.equal(data[5].trees[0].reserved, 1);
     assert.equal(data[6][0].date, "1810-06");
     assert.deepEqual(data[7], []);
-    assert.equal(rows[11].error.code, -32602);
-    assert.equal(rows[10].error.code, -32602);
+    assert.deepEqual(data[8], []);
+    assert.equal(data[9].campaign, "atlas-0123456789ab");
+    assert.equal(data[9].lots[0].pending, 1);
+    assert.match(data[9].lots[0].reservation, /vérifier/);
+    assert.equal(rows[13].error.code, -32602);
+    assert.equal(rows[12].error.code, -32602);
     assert(!output.includes("secret"));
   },
 );
@@ -503,4 +513,24 @@ test("Une alerte de filiation identifie le lien concerné et préserve ses sourc
   assert.equal(child.links.find((l) => l.from === "s2").warning, undefined);
   assert.equal((await get("person?id=s1")).links[0].warning, suspect.warning);
   assert.equal((await get("forest")).links[0].sources, undefined);
+});
+test("Campagne · pagination bornée des lots, sans identifiant des pistes", async (t) => {
+  const { get, db } = await fixture(t);
+  db.exec(
+    "create table campaign(id text,lot integer);insert into meta values('campaign','atlas-0123456789ab')",
+  );
+  for (let lot = 1; lot <= 21; lot++) {
+    const id = "hidden" + lot;
+    db.prepare("insert into queue(id) values(?)").run(id);
+    db.prepare("insert into campaign values(?,?)").run(id, lot);
+  }
+  const first = await get("campaign?offset=-20");
+  assert.equal(first.lots.length, 20);
+  assert.equal(first.nextOffset, 20);
+  const last = await get("campaign?offset=" + first.nextOffset);
+  assert.deepEqual(last.lots, [
+    { lot: 21, total: 1, pending: 1, unresolved: 0 },
+  ]);
+  assert.equal(last.nextOffset, null);
+  assert.doesNotMatch(JSON.stringify([first, last]), /hidden/);
 });

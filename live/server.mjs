@@ -553,6 +553,30 @@ function reader(db, wasm, addresses) {
         return contributors(db);
       case "/api/metrics":
         return metrics(db, q.get("kind") === "links");
+      case "/api/campaign": {
+        if (
+          !sql(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign'",
+          ).get()
+        )
+          return { campaign: null, lots: [], nextOffset: null };
+        const campaign =
+          sql("SELECT value FROM meta WHERE key='campaign'").get()?.value ??
+          "atlas-2026-12-15";
+        if (!/^atlas-(?:2026-12-15|[0-9a-f]{12})$/.test(campaign)) return null;
+        const offset = Math.max(
+          0,
+          Math.min(10000000, Number.parseInt(q.get("offset"), 10) || 0),
+        );
+        const lots = sql(
+          "SELECT c.lot,count(*) total,sum(q.state='pending') pending,sum(q.state='unresolved') unresolved FROM campaign c JOIN queue q USING(id) GROUP BY c.lot ORDER BY c.lot LIMIT 21 OFFSET ?",
+        ).all(offset);
+        return {
+          campaign,
+          lots: lots.slice(0, 20),
+          nextOffset: lots.length === 21 ? offset + 20 : null,
+        };
+      }
       case "/api/branches":
         return branchPicks(db, q.get("sort") === "potential");
       case "/api/queue-history": {
