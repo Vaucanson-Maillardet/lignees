@@ -743,17 +743,54 @@ function forestCard(p, x, y, k, active, angle = 0) {
   );
 }
 // Intersect the actual drawing, ignoring the decorative paths inside rings.
+// Index only large branches. Keep exceptionally long paths in a separate
+// list so a single distant ancestor cannot allocate an unbounded grid.
+function drawingIndex(indexed) {
+  const all = [],
+    long = [],
+    cells = new Map();
+  function visit(l, r, t, d, add) {
+    if (add) all.push(add);
+    if (!indexed) return all;
+    const left = Math.floor(l / 420),
+      right = Math.floor(r / 420),
+      top = Math.floor(t / 250),
+      bottom = Math.floor(d / 250);
+    if (
+      !Number.isSafeInteger(left) ||
+      !Number.isSafeInteger(right) ||
+      !Number.isSafeInteger(top) ||
+      !Number.isSafeInteger(bottom) ||
+      (right - left + 1) * (bottom - top + 1) > 64
+    ) {
+      if (add) long.push(add);
+      return all;
+    }
+    const result = add ? null : long.slice();
+    for (let i = left; i <= right; i++)
+      for (let j = top; j <= bottom; j++) {
+        const key = i + ":" + j;
+        const bucket = cells.get(key);
+        if (add) {
+          if (bucket) bucket.push(add);
+          else cells.set(key, [add]);
+        } else if (bucket) for (const entry of bucket) result.push(entry);
+      }
+    return result;
+  }
+  return visit;
+}
 function clearDrawing({ nodes, svg }, fixed = false) {
-  if (!fixed)
-    for (let i = 0; i < nodes.length; i++)
-      for (let j = 0; j < i; j++) {
-        if (
-          Math.abs(nodes[i].x - nodes[j].x) < 170 &&
-          Math.abs(nodes[i].y - nodes[j].y) < 96
-        )
+  const cards = drawingIndex(nodes.length >= 64),
+    segments = drawingIndex(nodes.length >= 64);
+  for (const n of nodes) {
+    if (!fixed)
+      for (const prev of cards(n.x - 170, n.x + 170, n.y - 96, n.y + 96)) {
+        if (Math.abs(n.x - prev.x) < 170 && Math.abs(n.y - prev.y) < 96)
           return false;
       }
-  const segments = [];
+    cards(n.x, n.x, n.y, n.y, n);
+  }
   let family = 0;
   for (const m of svg.matchAll(
     /<g data-parents=|<path fill="none" [^>]+?d="([^"]+)"\/>/g,
@@ -774,20 +811,21 @@ function clearDrawing({ nodes, svg }, fixed = false) {
           r = Math.max(x, u),
           t = Math.min(y, v),
           d = Math.max(y, v);
-        for (const n of nodes) {
+        const nearby = cards(l - 85, r + 85, t - 48, d + 48);
+        for (const n of nearby) {
           if ((x === n.x && y === n.y) || (u === n.x && v === n.y)) continue;
           if (l < n.x + 85 && r > n.x - 85 && t < n.y + 48 && d > n.y - 48)
             return false;
         }
         if (cmd !== "L")
-          for (const s of segments) {
+          for (const s of segments(l - 6, r + 6, t - 6, d + 6)) {
             if (
               family !== s.family &&
               l <= s.r + 6 &&
               r >= s.l - 6 &&
               t <= s.d + 6 &&
               d >= s.t - 6 &&
-              !nodes.some(
+              !nearby.some(
                 (n) =>
                   n.x >= l &&
                   n.x <= r &&
@@ -824,7 +862,7 @@ function clearDrawing({ nodes, svg }, fixed = false) {
             )
               return false;
           }
-        segments.push({ l, r, t, d, family });
+        segments(l, r, t, d, { l, r, t, d, family });
       }
       x = u;
       y = v;

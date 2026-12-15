@@ -209,3 +209,33 @@ test("Un tassement sur la rangée des enfants conserve l’ordre et la place des
   assert.equal(nodes[2].x - nodes[1].x, 212);
   assert.equal(nodes[4].x - nodes[2].x, 212);
 });
+
+test("Les contrôles spatiaux couvrent les frontières de cases et les longues branches", () => {
+  const nodes = Array.from({ length: 64 }, (_, i) => ({ x: i * 210, y: 1000 }));
+  const path = (d) =>
+    '<g data-parents=""><path fill="none" stroke="green" d="' + d + '"/></g>';
+  const check = (svg, extra = []) =>
+    clearDrawing({ nodes: nodes.concat(extra), svg });
+  assert.equal(check(path("M-100000 249 H100000")), true);
+  assert.equal(
+    check(path("M-100000 249 H100000") + path("M421 251 V300")),
+    false,
+  );
+  assert.equal(
+    check(path("M-100000 249 H100000") + path("M421 256 V300")),
+    true,
+  );
+  assert.equal(check(path("M-421 -260 V-250"), [{ x: -419, y: -249 }]), false);
+  assert.equal(
+    check("", [
+      { x: -1, y: -1 },
+      { x: 1, y: 1 },
+    ]),
+    false,
+  );
+  assert.equal(check(path("M419 249 H420") + path("M421 251 V260")), false);
+  assert.equal(
+    check(path("M421 251 V260") + path("M-100000 249 H100000")),
+    false,
+  );
+});
