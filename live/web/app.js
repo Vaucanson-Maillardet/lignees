@@ -1,0 +1,2813 @@
+"use strict";
+const $ = (q) => document.querySelector(q);
+const stage = $("#stage"),
+  workspace = $("#workspace"),
+  detail = $("#detail"),
+  dialog = $("dialog");
+const strokes = {
+  network: "M5 18L12 5 19 18ZM12 5V18",
+  locate:
+    "M12 2v3M12 19v3M2 12h3M19 12h3M12 4a8 8 0 1 1 0 16 8 8 0 1 1 0-16M12 8a2 2 0 1 1 0 4 2 2 0 0 1 0-4M8 16q4-6 8 0",
+  book: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
+  compare:
+    "M5 10a3 3 0 1 0 0-6 3 3 0 1 0 0 6M19 10a3 3 0 1 0 0-6 3 3 0 1 0 0 6M1 19v-2a4 4 0 0 1 8 0v2m6 0v-2a4 4 0 0 1 8 0v2M10 8h4",
+  catalog: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  tree: "M12 8v4M5 16v-4h14v4M8 3h8v5H8zM2 16h6v5H2zM16 16h6v5h-6z",
+  circle:
+    "M12 2a10 10 0 1 1-10 10A10 10 0 0 1 12 2M12 6a6 6 0 1 1-6 6A6 6 0 0 1 12 6M12 10a2 2 0 1 1-2 2A2 2 0 0 1 12 10",
+  time: "M12 3a9 9 0 1 1-9 9 9 9 0 0 1 9-9M12 7v5l4 2",
+  map: "M3 5l6-2 6 3 6-2v15l-6 2-6-3-6 2zM9 3v15M15 6v15",
+  find: "M10 3a7 7 0 1 1-7 7 7 7 0 0 1 7-7M15 15l6 6",
+  plus: "M5 12h14M12 5v14",
+  minus: "M5 12h14",
+  reset:
+    "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M12 9a3 3 0 1 1-3 3 3 3 0 0 1 3-3",
+  close: "M5 5l14 14M5 19 19 5",
+  next: "M9 5l7 7-7 7",
+  spectate: "M2 12Q12 -3 22 12Q12 27 2 12ZM12 9a3 3 0 1 1-3 3 3 3 0 0 1 3-3",
+  out: "M11 5H4v15h15v-7M10 14 21 3M14 3h7v7",
+  birth:
+    "M3 10h18v1a7 6 0 0 1-7 6h-4a7 6 0 0 1-7-6zM3 10V4a6 6 0 0 1 6 6M8 17l-2 3m10-3 2 3M2 19q10 5 20 0",
+  death: "M5 18V9a7 7 0 0 1 14 0v9M3 18h18v3H3zM9 10h6M12 7v7",
+  pin: "M12 22S4 14 4 10a8 8 0 0 1 16 0c0 4-8 12-8 12M12 7a3 3 0 1 1-3 3 3 3 0 0 1 3-3",
+};
+const esc = (s) =>
+  String(s ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+const icon = (key, w = 18) =>
+  '<svg aria-hidden="true" width="' +
+  w +
+  '" height="' +
+  w +
+  '" viewBox="0 0 24 24"><path d="' +
+  strokes[key] +
+  '"/></svg>';
+for (const el of document.querySelectorAll(
+  "nav button,#find,#spectate,.zoom button",
+))
+  el.innerHTML = icon(el.dataset.tab || el.id) + el.textContent;
+const format = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 });
+const year = (d) => String(d || "").match(/^[+-]?\d+/)?.[0] || "";
+function euro(value) {
+  const match = /^([+-]?)(\d{1,7})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(
+    value || "",
+  );
+  if (!match) return value;
+  const [, sign, digits, month, day] = match;
+  const n = Number(digits);
+  if (!n) return "Année à préciser";
+  const suffix = sign === "-" ? " av. J.-C." : n < 1000 ? " ap. J.-C." : "";
+  return (
+    [day, month, String(n)].filter((v) => v && v !== "00").join("/") + suffix
+  );
+}
+const life = (p) =>
+  p.birth && p.death
+    ? euro(year(p.birth)) + " – " + euro(year(p.death))
+    : p.birth
+      ? "° " + euro(year(p.birth))
+      : p.death
+        ? "† " + euro(year(p.death))
+        : "Dates inconnues";
+let catalog = [],
+  freeOnly = false;
+function panel(open) {
+  detail.hidden = !open;
+  $("main").classList.toggle("wide", !open);
+  $("#reopen").hidden = open;
+}
+$("#reopen").onclick = () => panel(true);
+const lifecycle = new AbortController();
+document.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.key === "Escape" && !dialog.open) panel(false);
+  },
+  { signal: lifecycle.signal },
+);
+const initials = (p) =>
+  esc(
+    p.name
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((s) => Array.from(s)[0])
+      .join("")
+      .toUpperCase(),
+  );
+const portrait = (p) => '<span class="initials">' + initials(p) + "</span>";
+const shorten = (s, n) =>
+  s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s;
+const source = (url, label = "") =>
+  /^https?:\/\//i.test(url || "")
+    ? '<a class="source" href="' +
+      esc(url) +
+      '" target="_blank" rel="noopener noreferrer" aria-label="' +
+      esc(label || "Consulter la source") +
+      '" title="' +
+      esc(label || "Consulter la source") +
+      '">' +
+      esc(label) +
+      icon("out", 15) +
+      "</a>"
+    : "";
+async function api(name, params = {}) {
+  const res = await fetch("/api/" + name + "?" + new URLSearchParams(params), {
+    cache: "no-store",
+  });
+  if (!res.ok) throw Error("HTTP " + res.status);
+  return res.json();
+}
+function row(p, sub) {
+  return (
+    '<button class="row" data-id="' +
+    esc(p.id) +
+    '">' +
+    portrait(p) +
+    '<span class="info">' +
+    esc(p.name) +
+    "<small>" +
+    esc(sub ?? (life(p) || p.description || p.id)) +
+    "</small></span>" +
+    icon("next", 16) +
+    "</button>"
+  );
+}
+const requested = new URLSearchParams(location.search).get("id");
+let selected = /^[A-Za-z0-9_-]{1,48}$/.test(requested || "")
+    ? requested
+    : "Q9682",
+  tab = "tree",
+  spectator = false,
+  stats = null,
+  person = null,
+  graph = null,
+  places = [],
+  world = null,
+  showAll = false;
+let pos = { x: 0, y: 0, k: 1 },
+  fit = true,
+  arc = 0,
+  renderFrame = 0,
+  loading = false,
+  refreshPending = false,
+  requestVersion = 0,
+  selectedRefresh = false;
+let width = 0,
+  height = 0,
+  level = 2;
+function setStatus(text, online) {
+  $("#state").textContent = text;
+  $("#state").classList.toggle("online", online);
+}
+function empty(text) {
+  $("#empty").textContent = text;
+  $("#empty").hidden = !text;
+}
+function reset() {
+  pos = { x: 0, y: 0, k: 1 };
+  arc = 0;
+  fit = true;
+  draw();
+}
+function follow(enabled) {
+  spectator = enabled;
+  $("#spectate").setAttribute("aria-pressed", String(enabled));
+}
+function select(id, automatic = false) {
+  if (!id) return;
+  if (!automatic) {
+    follow(false);
+    panel(true);
+  }
+  zoomToSelection = true;
+  if (id === selected) {
+    if (tab !== "catalog") reset();
+    return;
+  }
+  if (tab === "catalog") {
+    selected = id;
+    person = null;
+    requestVersion++;
+    detail.scrollTop = 0;
+    refresh();
+    return;
+  }
+  selected = id;
+  person = null;
+  if (tab === "time" || tab === "map") {
+    showAll = false;
+    places = [];
+  }
+  fit = true;
+  arc = 0;
+  pos = { x: 0, y: 0, k: 1 };
+  requestVersion++;
+  level = 2;
+  selectedRefresh = true;
+  if (!automatic) {
+    stage.replaceChildren();
+    empty("Chargement de la fiche…");
+    detail.replaceChildren();
+  }
+  detail.scrollTop = 0;
+  refresh();
+}
+let scheduledRefresh;
+function liveRefresh() {
+  if (document.hidden || lifecycle.signal.aborted) return;
+  if (!graph || graph.people.length < 500) return refresh();
+  if (!scheduledRefresh)
+    scheduledRefresh = setTimeout(() => {
+      scheduledRefresh = null;
+      if (!document.hidden && !lifecycle.signal.aborted) refresh();
+    }, 1800);
+}
+document.addEventListener(
+  "visibilitychange",
+  () => {
+    if (!document.hidden && stats && graph?.revision !== stats.revision)
+      liveRefresh();
+  },
+  { signal: lifecycle.signal },
+);
+function update(counts) {
+  const old = stats;
+  stats = counts;
+  if (
+    dialog.open &&
+    (old?.people !== counts.people || old?.links !== counts.links)
+  )
+    $("#wikinet")?.refreshNetwork?.();
+  const plot = $("#queuePlot");
+  if (
+    dialog.open &&
+    plot &&
+    !Number(plot.dataset.before) &&
+    old?.queueRevision !== counts.queueRevision
+  )
+    queueSeries(0, !!Number(plot.dataset.all));
+  setStatus(counts.status || "En direct", true);
+  for (const [selectId, key] of Object.entries({
+    total: "people",
+    relations: "links",
+    pending: "queue",
+    speed: "rate",
+  })) {
+    $("#" + selectId).textContent = format.format(Number(counts[key] || 0));
+  }
+  $("#latest").textContent = counts.last?.name || "—";
+  $("#latest").disabled = !counts.last?.id;
+  $("#latest").title = counts.last?.name || "";
+  $(".meter i").style.width =
+    Math.min(100, ((counts.people || 0) / (counts.target || 10000)) * 100) +
+    "%";
+  $(".meter").setAttribute("aria-valuenow", String(counts.people || 0));
+  if (spectator && old && counts.last?.id && old.last?.id !== counts.last.id) {
+    select(counts.last.id, true);
+    return;
+  }
+  if (!counts.people) {
+    empty("En attente de la première fiche publique…");
+    return;
+  }
+  if (!graph || old?.revision !== counts.revision || counts.changed?.length)
+    liveRefresh();
+}
+$("#spectate").onclick = () => {
+  follow(!spectator);
+  if (spectator && stats?.last) select(stats.last.id, true);
+};
+let queueRequest = 0;
+function openQueue() {
+  modal(
+    "À explorer",
+    '<section id="queuePlot" aria-label="Évolution de la file"><p>Chargement…</p></section>',
+  );
+  queueSeries();
+}
+async function queueSeries(before = 0, all = false) {
+  const el = $("#queuePlot");
+  if (!el) return;
+  const token = ++queueRequest;
+  el.dataset.before = before;
+  el.dataset.all = Number(all);
+  try {
+    const history = await api("queue-history", { before });
+    if (token !== queueRequest || !el.isConnected) return;
+    const events = history.events;
+    const samples = history.samples;
+    const entries = events.slice().reverse();
+    if (!samples.length && !events.length) {
+      el.textContent = "Aucun historique enregistré.";
+      return;
+    }
+    const points = all
+      ? samples.concat(entries)
+      : entries.length
+        ? [
+            {
+              at: entries[0].at - 1,
+              total: entries[0].total - entries[0].added + entries[0].removed,
+            },
+            ...entries,
+          ]
+        : samples;
+    const fmt = (n) => format.format(n);
+    const signed = (n) => (n > 0 ? "+" + fmt(n) : fmt(n));
+    const time = (t) =>
+      new Date(t * 1000).toLocaleString("fr-FR", {
+        day: "2-digit",
+        month: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        timeZone: "Europe/Paris",
+      });
+    const first = points[0],
+      last = points.at(-1),
+      net = last.total - first.total;
+    const low = Math.min(...points.map((p) => p.total)),
+      high = Math.max(...points.map((p) => p.total));
+    const plotWidth = Math.max(440, Math.round(el.clientWidth));
+    const plotHeight = Math.min(
+      340,
+      Math.max(194, Math.round(innerHeight * 0.3)),
+    );
+    const x = (p) =>
+      70 +
+      ((p.at - first.at) / Math.max(1, last.at - first.at)) * (plotWidth - 86);
+    const y = (p) =>
+      high === low
+        ? plotHeight / 2
+        : plotHeight -
+          39 -
+          ((p.total - low) / (high - low)) * (plotHeight - 62);
+    const graph = points
+      .map((p, i) => (i ? "L" : "M") + x(p) + " " + y(p))
+      .join(" ");
+    const active = document.activeElement?.dataset.seq;
+    const oldScroll = el.querySelector(".movements")?.scrollTop || 0;
+    el.innerHTML =
+      '<div class="qTools"><strong>' +
+      fmt(last.total) +
+      "</strong><span>" +
+      signed(net) +
+      ' sur la période</span><button id="qScale">' +
+      (all ? "Détail récent" : "Vue longue") +
+      "</button></div>" +
+      '<svg viewBox="0 0 ' +
+      plotWidth +
+      " " +
+      plotHeight +
+      '" class="qLine" role="img" aria-label="File de ' +
+      fmt(first.total) +
+      " à " +
+      fmt(last.total) +
+      ' références">' +
+      [...new Set([high, Math.round((high + low) / 2), low])]
+        .map(
+          (v) =>
+            '<text x="0" y="' +
+            (y({ total: v }) + 5) +
+            '">' +
+            fmt(v) +
+            '</text><path d="M66 ' +
+            y({ total: v }) +
+            "H" +
+            (plotWidth - 13) +
+            '" stroke="#dfe7df"/>',
+        )
+        .join("") +
+      '<path d="' +
+      graph +
+      '" fill="none" stroke="#155746" stroke-width="2.5"/>' +
+      points
+        .map(
+          (p, i) =>
+            '<circle cx="' +
+            x(p) +
+            '" cy="' +
+            y(p) +
+            '" r="' +
+            (i === points.length - 1 ? 5 : 3) +
+            '" fill="' +
+            (p.added < p.removed ? "#ba5625" : "#155746") +
+            '"><title>' +
+            time(p.at) +
+            " · " +
+            fmt(p.total) +
+            "</title></circle>",
+        )
+        .join("") +
+      '<text x="68" y="' +
+      (plotHeight - 6) +
+      '">' +
+      time(first.at) +
+      '</text><text x="' +
+      (plotWidth - 13) +
+      '" text-anchor="end" y="' +
+      (plotHeight - 6) +
+      '">' +
+      time(last.at) +
+      "</text></svg>" +
+      '<div class="qReadout" aria-live="polite"></div><div class="movements"><div class="qHeader"><span>Date et heure</span><span>Personne explorée</span><span title="Nouvelles références à vérifier">Pistes ajoutées</span><span title="Références sorties de la file après examen">Pistes retirées de la file</span><span title="Ajouts moins retraits">Variation nette</span></div>' +
+      events
+        .map(
+          (p) =>
+            '<button data-seq="' +
+            p.first +
+            '" ' +
+            (p.id ? "" : "disabled") +
+            "><time>" +
+            time(p.at) +
+            "</time><span>" +
+            esc(p.name || "Sans fiche publique") +
+            "</span><b>+" +
+            fmt(p.added) +
+            "</b><i>−" +
+            fmt(p.removed) +
+            "</i><strong>" +
+            signed(p.added - p.removed) +
+            "</strong></button>",
+        )
+        .join("") +
+      "</div>" +
+      '<div class="qTools">' +
+      (history.before ? '<button id="qPrev">Plus ancien</button>' : "") +
+      (before ? '<button id="qNow">Retour au direct</button>' : "") +
+      "</div>";
+    const read = (p) => {
+      el.querySelector(".qReadout").textContent =
+        time(p.at) +
+        " · " +
+        fmt(p.total) +
+        (p.added == null
+          ? " · Relevé"
+          : " · " +
+            (p.name || "Sans fiche publique") +
+            " · " +
+            signed(p.added - p.removed));
+    };
+
+    const svg = el.querySelector(".qLine");
+    svg.onpointermove = (e) => {
+      const r = svg.getBoundingClientRect(),
+        at = ((e.clientX - r.left) * plotWidth) / r.width;
+      read(
+        points.reduce((a, b) =>
+          Math.abs(x(a) - at) < Math.abs(x(b) - at) ? a : b,
+        ),
+      );
+    };
+    svg.onpointerleave = () => (el.querySelector(".qReadout").textContent = "");
+    const list = el.querySelector(".movements");
+    list.scrollTop = oldScroll;
+    Array.from(list.querySelectorAll("button")).forEach((btn, i) => {
+      const p = events[i];
+      btn.onfocus = btn.onpointerenter = () => read(p);
+      if (p.id)
+        btn.onclick = () => {
+          dialog.close();
+          select(p.id);
+        };
+      if (btn.dataset.seq === active) btn.focus({ preventScroll: true });
+    });
+    $("#qScale").onclick = () => queueSeries(before, !all);
+    if ($("#qPrev")) $("#qPrev").onclick = () => queueSeries(history.before);
+    if ($("#qNow")) $("#qNow").onclick = () => queueSeries();
+  } catch {
+    if (token === queueRequest)
+      el.textContent = "Historique momentanément indisponible.";
+  }
+}
+$("#queueHistory").onclick = openQueue;
+$("#latest").onclick = () => select(stats?.last?.id);
+function isParent(l) {
+  return ["parent", "adoptive"].includes(l.kind);
+}
+function relation(l, id) {
+  return isParent(l)
+    ? (l.from === id ? "Enfant" : "Parent") +
+        (l.kind === "adoptive" ? " · adoption" : "")
+    : {
+        spouse: "Mariage",
+        divorce: "Divorce",
+        sibling: "Fratrie",
+        twin: "Gémellité",
+        partner: "Union",
+      }[l.kind] || "Lien familial";
+}
+const titles = {
+  birth: "Naissance",
+  death: "Décès",
+  birthPlace: "Lieu de naissance",
+  deathPlace: "Lieu de décès",
+  burial: "Sépulture",
+  cause: "Cause du décès",
+  residence: "Résidences",
+  given: "Prénoms",
+  family: "Nom de famille",
+  birthName: "Nom de naissance",
+  alias: "Autres noms",
+  country: "Citoyenneté",
+  gender: "Genre",
+  language: "Langues",
+  occupation: "Professions",
+  office: "Fonctions",
+  workPlace: "Lieux de travail",
+  education: "Formation",
+  commons: "Photographies sur Wikimedia Commons",
+  gnd: "Identifiant GND",
+  archive: "Notices d’autorité",
+};
+const tidy = (v) =>
+  String(v ?? "")
+    .trim()
+    .replace(/\s+/gu, " ")
+    .replace(/\s*,\s*/g, ", ")
+    .replace(/(?<![\d\w])[+-]?\d{4,7}-\d\d-\d\d\b/g, euro);
+const norm = (s) =>
+  tidy(s).normalize("NFC").toLocaleLowerCase("fr").replaceAll("’", "'");
+const groupBy = (list, get) => {
+  const groups = new Map();
+  for (const f of list) {
+    const key = get(f);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(f);
+  }
+  return groups;
+};
+const frenchTerms = new Map(
+  Object.entries({
+    monarch: "Monarque",
+    king: "Roi",
+    queen: "Reine",
+    politician: "Personnalité politique",
+    artist: "Artiste",
+    writer: "Écrivain",
+    poet: "Poète",
+    composer: "Compositeur",
+    physicist: "Physicien",
+    scientist: "Scientifique",
+    philosopher: "Philosophe",
+    professor: "Professeur",
+    historian: "Historien",
+    painter: "Peintre",
+    mathematician: "Mathématicien",
+    journalist: "Journaliste",
+    chemist: "Chimiste",
+    architect: "Architecte",
+    engineer: "Ingénieur",
+    princess: "Princesse",
+    duke: "Duc",
+    duchess: "Duchesse",
+    german: "Allemand",
+    french: "Français",
+    english: "Anglais",
+    british: "Britannique",
+    female: "Féminin",
+    male: "Masculin",
+    dutch: "Néerlandais",
+    greek: "Grec",
+    italian: "Italien",
+    spanish: "Espagnol",
+    "united kingdom": "Royaume-Uni",
+    "united states of america": "États-Unis",
+    germany: "Allemagne",
+    london: "Londres",
+    england: "Angleterre",
+    scotland: "Écosse",
+    "united states": "États-Unis",
+    italy: "Italie",
+    spain: "Espagne",
+    russia: "Russie",
+    netherlands: "Pays-Bas",
+    sweden: "Suède",
+    switzerland: "Suisse",
+    poland: "Pologne",
+    unknown: "Inconnu",
+  }),
+);
+function capital(value) {
+  return tidy(value).replace(/^\p{Ll}/u, (c) => c.toLocaleUpperCase("fr"));
+}
+function french(value) {
+  const realms = {
+    "dominion of ceylon": "du dominion de Ceylan",
+    "dominion of pakistan": "du dominion du Pakistan",
+    "union of south africa": "de l’Union sud-africaine",
+    "federation of nigeria": "de la Fédération du Nigeria",
+    "trinidad and tobago": "de Trinité-et-Tobago",
+    "state of malta": "de l’État de Malte",
+    "dominion of fiji": "du dominion des Fidji",
+    "solomon islands": "des Îles Salomon",
+    "saint lucia": "de Sainte-Lucie",
+    malawi: "du Malawi",
+    tanganyika: "du Tanganyika",
+    ghana: "du Ghana",
+    "sierra leone": "de la Sierra Leone",
+    uganda: "de l’Ouganda",
+    kenya: "du Kenya",
+    "the gambia": "de la Gambie",
+    guyana: "du Guyana",
+    mauritius: "de Maurice",
+  };
+  let text = tidy(value).replace(/^monarch of (?:the )?(.+)$/i, (_, realm) => {
+    const country = realm.toLowerCase().replace(/^commonwealth realm of /, "");
+    const label = realms[country];
+    return "Monarque " + (label || "de " + realm);
+  });
+  const kin = {
+    wife: "Épouse",
+    husband: "Époux",
+    brother: "Frère",
+    sister: "Sœur",
+    son: "Fils",
+    mother: "Mère",
+    father: "Père",
+    daughter: "Fille",
+    grandfather: "Grand-père",
+    grandmother: "Grand-mère",
+    "half-brother": "Demi-frère",
+    "half-sister": "Demi-sœur",
+  };
+  text = text.replace(
+    /^(wife|husband|brother|sister|son|mother|father|daughter|grandfather|grandmother|half-brother|half-sister) of (.+)$/i,
+    (_, rel, name) =>
+      kin[rel.toLowerCase()] +
+      (/^[aeiouyé]/i.test(name) ? " d’" : " de ") +
+      name.replace(/ and /g, " et "),
+  );
+  return capital(
+    text
+      .split(", ")
+      .map((part) => frenchTerms.get(norm(part)) || part)
+      .join(", "),
+  );
+}
+function factText(f) {
+  const value = tidy(f.place?.label || f.value || f.date);
+  if (/^Q\d+$/.test(value)) return "Libellé à préciser";
+  return ["birth", "death"].includes(f.kind)
+    ? euro(value)
+    : ["given", "family", "birthName", "alias", "commons"].includes(f.kind)
+      ? capital(value)
+      : french(value);
+}
+function duration(f) {
+  return [f.date ? "Du " + euro(f.date) : "", f.end ? "au " + euro(f.end) : ""]
+    .filter(Boolean)
+    .join(" ")
+    .replace(/^Du (\S+)$/, "À partir du $1")
+    .replace(/^au /, "Jusqu’au ");
+}
+function sourcesOf(items) {
+  const links = new Map();
+  for (const f of items) {
+    if (f.source)
+      links.set(f.source, f.source.includes("lobid.org") ? "GND" : "Wikidata");
+    if (f.labelSource) links.set(f.labelSource, "Lieu ou libellé");
+  }
+  return [...links]
+    .map(([href, name], i) =>
+      source(href, name + (links.size > 1 ? " " + (i + 1) : "")),
+    )
+    .join("");
+}
+function proof(items) {
+  return [
+    ...groupBy(items, (f) =>
+      JSON.stringify([
+        f.target || norm(factText(f)),
+        f.date,
+        f.end,
+        f.time?.calendarmodel,
+        f.place?.address,
+        f.place?.lat,
+        f.place?.lon,
+      ]),
+    ).values(),
+  ]
+    .map((group) => {
+      const f = group[0],
+        geo = f.place;
+      const notes = new Set();
+      if (
+        f.value &&
+        !/^Q\d+$/.test(f.value) &&
+        norm(f.value) !== norm(factText(f)) &&
+        !f.place
+      )
+        notes.add("Libellé original · " + f.value);
+      for (const v of group) {
+        if (v.rank === "deprecated") notes.add("Contesté");
+        if (v.rank === "preferred") notes.add("Préféré par la source");
+        if (v.kind === "archive") notes.add(v.label);
+        if (v.time?.calendarmodel?.endsWith("Q1985786"))
+          notes.add("Calendrier julien");
+        if (v.captured) notes.add("Consulté le " + euro(v.captured));
+      }
+      const coords =
+        geo?.lat != null && geo.lon != null
+          ? source(
+              "https://www.openstreetmap.org/?mlat=" +
+                geo.lat +
+                "&mlon=" +
+                geo.lon +
+                "#map=16/" +
+                geo.lat +
+                "/" +
+                geo.lon,
+              geo.lat + "°, " + geo.lon + "°",
+            )
+          : "";
+      const period =
+        f.date && f.kind !== "birth" && f.kind !== "death" ? duration(f) : "";
+      return (
+        '<div class="evidence"><b>' +
+        esc(factText(f)) +
+        "</b>" +
+        [period, geo?.address, ...notes]
+          .filter(Boolean)
+          .map((s) => "<small>" + esc(s) + "</small>")
+          .join("") +
+        "<div>" +
+        coords +
+        sourcesOf(group) +
+        "</div></div>"
+      );
+    })
+    .join("");
+}
+function fold(key, title, body, count, open = false) {
+  if (!body) return "";
+  return (
+    '<details class="section" data-fold="' +
+    esc(key) +
+    '" ' +
+    (open ? "open" : "") +
+    "><summary>" +
+    esc(title) +
+    (count ? '<span class="quantity">' + count + "</span>" : "") +
+    icon("next", 16) +
+    "</summary>" +
+    body +
+    "</details>"
+  );
+}
+function eventLine(kind, title, items, date) {
+  if (!items.length) return "";
+  const place =
+    items.find(
+      (f) =>
+        f.kind !== "archive" &&
+        f.kind !== "birth" &&
+        f.kind !== "death" &&
+        !f.alternative,
+    ) || items.find((f) => f.kind.endsWith("Place"));
+  const location = place ? factText(place) : "";
+  const conflict = items.some(
+    (f) => f.kind === "archive" && /divergence|à comparer/.test(f.label),
+  );
+  const note = conflict
+    ? "Sources à comparer"
+    : place?.multiple
+      ? "Plusieurs lieux cités"
+      : "";
+  return (
+    '<details class="milestone" data-event="' +
+    kind +
+    '"><summary><span class="stamp">' +
+    icon(kind === "birth" || kind === "death" ? kind : "pin", 18) +
+    '</span><span class="eventInfo"><span class="when"><b>' +
+    esc(title) +
+    "</b><time>" +
+    esc(euro(date) || "") +
+    "</time></span>" +
+    (location ? "<span>" + esc(location) + "</span>" : "") +
+    (note ? "<small>" + note + "</small>" : "") +
+    "</span>" +
+    icon("next", 14) +
+    "</summary>" +
+    proof(items) +
+    "</details>"
+  );
+}
+function factList(kind, list) {
+  const rows = [
+    ...groupBy(list, (f) => f.target || norm(factText(f))).values(),
+  ];
+  if (!rows.length) return "";
+  return (
+    '<div class="field"><h4>' +
+    esc(titles[kind] || list[0].label || kind) +
+    "</h4>" +
+    rows
+      .map((group) => {
+        const periods = [...new Set(group.map(duration).filter(Boolean))];
+        const status = group.every((f) => f.rank === "deprecated")
+          ? " · contesté"
+          : "";
+        return (
+          '<details class="value"><summary><span>' +
+          esc(factText(group[0]) + status) +
+          (periods.length
+            ? "<small>" + esc(periods.join(" · ")) + "</small>"
+            : "") +
+          "</span>" +
+          icon("next", 14) +
+          "</summary>" +
+          proof(group) +
+          "</details>"
+        );
+      })
+      .join("") +
+    "</div>"
+  );
+}
+function languageMark(f) {
+  const flags = {
+    Q1860: "GB",
+    Q7979: "GB",
+    Q188: "DE",
+    Q150: "FR",
+    Q7737: "RU",
+    Q13955: "SA",
+    Q9027: "SE",
+    Q652: "IT",
+    Q1321: "ES",
+    Q9035: "DK",
+    Q7411: "NL",
+    Q809: "PL",
+    Q36510: "GR",
+    Q9129: "GR",
+    Q9043: "NO",
+    Q7850: "CN",
+    Q9288: "IL",
+    Q7976: "US",
+    Q5146: "PT",
+    Q1568: "IN",
+    Q9067: "HU",
+    Q5287: "JP",
+    Q9056: "CZ",
+    Q9299: "RS",
+    Q8798: "UA",
+    Q5137: "IN",
+    Q1571: "IN",
+    Q13218: "ZA",
+    Q9246: "MN",
+  };
+  const code = flags[f.target];
+  const stripes = {
+    DE: ["#222", "#d9202c", "#faca24"],
+    RU: ["white", "#154ea4", "#d52b1e"],
+    NL: ["#b72838", "white", "#224883"],
+    HU: ["#bd3344", "white", "#357458"],
+    FR: ["#214692", "white", "#ec3341"],
+    IT: ["#15935c", "white", "#d53b45"],
+    ES: ["#b41832", "#ffc928", "#b41832"],
+    PL: ["white", "#d9214a"],
+    UA: ["#2973cc", "#ffda28"],
+  };
+  let body = "";
+  if (code === "GB")
+    body =
+      '<rect width="30" height="20" fill="#153579"/><path d="M0 0L30 20M0 20L30 0" stroke="white" stroke-width="4"/><path d="M0 0L30 20M0 20L30 0" stroke="#cf233a" stroke-width="1.5"/><path d="M15 0V20M0 10H30" stroke="white" stroke-width="7"/><path d="M15 0V20M0 10H30" stroke="#cf233a" stroke-width="4"/>';
+  if (stripes[code])
+    body = stripes[code]
+      .map(
+        (c, i) =>
+          '<rect fill="' +
+          c +
+          '" ' +
+          (["IT", "FR"].includes(code)
+            ? 'width="10" height="20" x="' + 10 * i + '"'
+            : 'width="30" height="' +
+              (20 / stripes[code].length + 0.1) +
+              '" y="' +
+              (20 * i) / stripes[code].length +
+              '"') +
+          "/>",
+      )
+      .join("");
+  if (["SE", "DK", "NO"].includes(code))
+    body =
+      '<rect width="30" height="20" fill="' +
+      (code === "SE" ? "#14639b" : "#cb173c") +
+      '"/><path d="M11 0V20M0 10H30" stroke="' +
+      (code === "SE" ? "#ffcd00" : "white") +
+      '" stroke-width="5"/>' +
+      (code === "NO"
+        ? '<path d="M11 0V20M0 10H30" stroke="#193462" stroke-width="3"/>'
+        : "");
+  const symbol = body
+    ? '<svg class="flag" width="21" height="14" viewBox="0 0 30 20" aria-hidden="true">' +
+      body +
+      "</svg>"
+    : code
+      ? String.fromCodePoint(...[...code].map((c) => 127397 + c.charCodeAt(0)))
+      : "🌐";
+  return (
+    '<span class="lang" title="' +
+    esc(factText(f)) +
+    '">' +
+    symbol +
+    esc(factText(f)) +
+    "</span>"
+  );
+}
+function compactField(key, title, items, render) {
+  if (!items.length) return "";
+  const grouped = [
+    ...groupBy(items, (f) => f.target || norm(factText(f))).values(),
+  ];
+  const summary = grouped
+    .map((group) => (render ? render(group[0]) : esc(factText(group[0]))))
+    .join(key === "given" ? " " : key === "language" ? " " : " · ");
+  return (
+    '<details class="compactField" data-fold="' +
+    key +
+    '"><summary><span class="fieldTitle">' +
+    title +
+    '</span><span class="inlineValues">' +
+    summary +
+    "</span>" +
+    icon("next", 14) +
+    "</summary>" +
+    grouped.map((group) => proof(group)).join("") +
+    "</details>"
+  );
+}
+function sexSymbol(items) {
+  const ids = new Set(
+    items.filter((f) => f.rank !== "deprecated").map((f) => f.target),
+  );
+  if (ids.size !== 1) return "";
+  const mark = { Q6581097: "♂", Q6581072: "♀" }[[...ids][0]];
+  return mark
+    ? '<span class="sex" title="' +
+        esc(factText(items.find((f) => f.rank !== "deprecated"))) +
+        '">' +
+        mark +
+        "</span>"
+    : "";
+}
+let portraitStore;
+async function photoRecord(id, file) {
+  portraitStore ??= new Promise((resolve, reject) => {
+    const req = indexedDB.open("lignees-public-portraits", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("photos");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  const db = await portraitStore;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(
+      "photos",
+      file === undefined ? "readonly" : "readwrite",
+    );
+    const store = tx.objectStore("photos");
+    const req =
+      file === undefined
+        ? store.get(id)
+        : file === null
+          ? store.delete(id)
+          : store.put(file, id);
+    tx.oncomplete = () => resolve(req.result);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+function bindPortrait(p) {
+  const button = $("#portrait");
+  const placeholder = button.innerHTML;
+  let version = 0;
+  async function render() {
+    const seq = ++version;
+    const file = await photoRecord(p.id);
+    if (seq !== version || !button.isConnected) return;
+    if (!file) {
+      button.innerHTML = placeholder;
+      return;
+    }
+    const img = new Image();
+    img.alt = "Portrait de " + p.name;
+    const url = URL.createObjectURL(file);
+    img.onload = img.onerror = () => URL.revokeObjectURL(url);
+    img.src = url;
+    button.replaceChildren(img);
+  }
+  render().catch(() => {});
+  button.onclick = () => {
+    modal(
+      "Photo d’identité",
+      "<p>" +
+        esc(p.name) +
+        '</p><p>Photo conservée dans ce navigateur uniquement. Choisissez une image dont vous avez les droits. JPEG, PNG ou WebP, 5 Mo maximum.</p><input id="photoFile" aria-label="Choisir une photo" type="file" accept="image/jpeg,image/png,image/webp"><p role="alert" id="photoError"></p>' +
+        (button.querySelector("img")
+          ? '<button id="removePhoto">Retirer la photo locale</button>'
+          : ""),
+    );
+    const error = $("#photoError");
+    const save = async (file) => {
+      try {
+        if (file) {
+          if (
+            !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
+            file.size > 5000000
+          )
+            throw Error();
+          const bitmap = await createImageBitmap(file);
+          bitmap.close();
+        }
+        await photoRecord(p.id, file);
+        await render();
+        if (error.isConnected) dialog.close();
+      } catch {
+        error.textContent =
+          "Impossible d’enregistrer la photo. Vérifiez le fichier et le stockage du navigateur.";
+      }
+    };
+    $("#photoFile").onchange = (e) => {
+      const file = e.target.files[0];
+      if (file) save(file);
+    };
+    if ($("#removePhoto")) $("#removePhoto").onclick = () => save(null);
+  };
+}
+function profile(p) {
+  const same = detail.dataset.key === p.id,
+    prev = same ? detail.scrollTop : 0;
+  const toggles = same
+    ? [...detail.querySelectorAll("details")].map((d) => d.open)
+    : [];
+  const facts = p.facts || [],
+    links = (p.links || [])
+      .filter((l) => l.other)
+      .sort((a, b) => dated({ date: a.other.birth }, { date: b.other.birth }));
+  const relatives = groupBy(links, (l) => l.other.id);
+  const fields = new Map(),
+    evidence = new Map();
+  for (const f of facts) {
+    let key = f.kind;
+    if (key === "archive") {
+      if (f.label.includes("naissance")) key = "birth";
+      else if (f.label.includes("décès")) key = "death";
+      else if (f.label.includes("notice réciproque")) key = "gnd";
+      else {
+        const id = f.value?.match(/^Q\d+/)?.[0];
+        if (relatives.has(id)) {
+          if (!evidence.has(id)) evidence.set(id, []);
+          evidence.get(id).push(f);
+          continue;
+        }
+      }
+    }
+    if (!fields.has(key)) fields.set(key, []);
+    fields.get(key).push(f);
+  }
+  const take = (k) => {
+    const list = fields.get(k) || [];
+    fields.delete(k);
+    return list;
+  };
+  const lives = ["birth", "death"]
+    .map((k) =>
+      eventLine(k, titles[k], [...take(k), ...take(k + "Place")], p[k]),
+    )
+    .join("");
+  const graves = [
+    ...groupBy(take("burial"), (f) => f.target || norm(factText(f))).values(),
+  ];
+  const resting = graves
+    .map((g) => eventLine("burial", "Sépulture", g, g[0].date))
+    .join("");
+  const category = (l) =>
+    isParent(l)
+      ? l.to === p.id
+        ? "Parents"
+        : "Enfants"
+      : ["spouse", "divorce", "partner"].includes(l.kind)
+        ? "Unions"
+        : ["sibling", "twin"].includes(l.kind)
+          ? "Fratrie"
+          : "Autres liens";
+  const buckets = groupBy([...relatives.values()], (ls) => category(ls[0]));
+  let family = "";
+  for (const title of [
+    "Parents",
+    "Unions",
+    "Enfants",
+    "Fratrie",
+    "Autres liens",
+  ]) {
+    const groups = buckets.get(title);
+    if (!groups) continue;
+    family +=
+      '<div class="kin"><h4>' +
+      title +
+      "</h4>" +
+      groups
+        .map((ls) => {
+          const q = ls[0].other;
+          const types = [
+            ...new Set(
+              ls.map((l) =>
+                l.role === "father" && l.to === p.id
+                  ? "Père"
+                  : l.role === "mother" && l.to === p.id
+                    ? "Mère"
+                    : relation(l, p.id),
+              ),
+            ),
+          ];
+          const refs = evidence.get(q.id) || [];
+          const extra = types.filter(
+            (t) => !["Parent", "Enfant", "Fratrie"].includes(t),
+          );
+          return (
+            '<div class="relative">' +
+            row(q, [...extra, life(q)].join(" · ")) +
+            '<details class="kinProof"><summary title="Références" aria-label="Références pour ' +
+            esc(q.name) +
+            '">' +
+            icon("book", 16) +
+            "</summary><div>" +
+            ls.map((l) => source(l.source, relation(l, p.id))).join("") +
+            proof(refs) +
+            "</div></details></div>"
+          );
+        })
+        .join("") +
+      "</div>";
+  }
+  const field = (k) => factList(k, take(k));
+  const section = (key, title, keys) =>
+    fold(key, title, keys.map(field).join(""));
+  const name = capital(p.name);
+  const description = tidy(p.description);
+  const subtitle = french(p.descriptionFr || description).replace(
+    /\s*\((\d{3,4})\s*[-–—]\s*(\d{3,4})\)$/,
+    (s, a, b) => (a === year(p.birth) && b === year(p.death) ? "" : s),
+  );
+  const summary = subtitle
+    ? subtitle[0].toLocaleUpperCase("fr") + subtitle.slice(1)
+    : "";
+  const given = take("given"),
+    familyNames = take("family"),
+    sex = take("gender"),
+    birthNames = take("birthName"),
+    languages = take("language"),
+    offices = take("office");
+  const fullName = norm(
+    [...new Set([...given, ...familyNames].map(factText))].join(" "),
+  );
+  const variants = birthNames.filter(
+    (f) =>
+      ![
+        fullName,
+        norm(p.name),
+        norm(given.map(factText).join(" ")),
+        ...familyNames.map((n) => norm(factText(n))),
+      ].includes(norm(factText(f))),
+  );
+  const repeated = birthNames.filter((f) => !variants.includes(f));
+  const identity =
+    compactField("given", "Prénoms", given) +
+    compactField("familyName", "Nom", familyNames) +
+    compactField("birthName", "À la naissance", variants) +
+    compactField("language", "Langues", languages, languageMark) +
+    compactField("office", "Titres et fonctions", offices);
+  const career = section("career", "Parcours", [
+    "occupation",
+    "education",
+    "workPlace",
+  ]);
+  const residences = section("residences", "Résidences", ["residence"]);
+  const context = section("death", "Circonstances du décès", ["cause"]);
+  const sources = fold(
+    "records",
+    "Archives et références",
+    proof([...sex, ...repeated]) +
+      ["gnd", "archive", "commons"].map(field).join(""),
+  );
+  const names = section("names", "Autres noms et citoyenneté", [
+    "alias",
+    "country",
+  ]);
+  const rest = [...fields.keys()].map(field).join("");
+  detail.dataset.key = p.id;
+  detail.innerHTML =
+    '<div class="personHead"><button id="portrait" title="Photo d’identité locale" aria-label="Gérer la photo d’identité">' +
+    portrait(p) +
+    "</button>" +
+    "<div><h1>" +
+    esc(name) +
+    "</h1><span>" +
+    esc(life(p)) +
+    " " +
+    sexSymbol(sex) +
+    '</span></div><button id="dismiss" aria-label="Fermer la fiche">' +
+    icon("close", 17) +
+    "</button></div>" +
+    (summary ? '<p class="bio">' + esc(summary) + "</p>" : "") +
+    '<div class="personActions"><button id="compare" aria-label="Comparer deux personnes">' +
+    icon("compare", 16) +
+    "Comparer</button>" +
+    source(p.source || "https://www.wikidata.org/wiki/" + p.id, "Wikidata") +
+    "</div>" +
+    '<button id="discovery">Réseau Wikidata ↗</button>' +
+    (identity ? '<div class="identityList">' + identity + "</div>" : "") +
+    (lives || resting
+      ? '<div class="milestones">' + lives + resting + "</div>"
+      : "") +
+    (family
+      ? fold("family", "Famille", family, relatives.size, true)
+      : '<p class="noKin">Aucun lien familial documenté.</p>') +
+    names +
+    career +
+    residences +
+    context +
+    sources +
+    fold("other", "Autres informations", rest) +
+    (norm(subtitle) !== norm(description) && description
+      ? fold(
+          "original",
+          "Notice originale",
+          '<p class="bio">' + esc(capital(p.description)) + "</p>",
+        )
+      : "");
+  detail.querySelectorAll("details").forEach((el, i) => {
+    if (toggles[i] !== undefined) el.open = toggles[i];
+  });
+  detail.scrollTop = prev;
+  $("#dismiss").onclick = () => panel(false);
+  $("#discovery").onclick = () => openWeb(p.id);
+  $("#compare").onclick = () => search(true);
+  bindPortrait(p);
+}
+async function refresh() {
+  if (lifecycle.signal.aborted) return;
+  if (loading) {
+    refreshPending = true;
+    return;
+  }
+  if (stats && !stats.people) return;
+  loading = true;
+  const id = selected,
+    revision = stats?.revision,
+    version = requestVersion;
+  try {
+    const [g, p, m, list] = await Promise.all([
+      graph && graph.revision === revision
+        ? graph
+        : api("forest").then((g) => {
+            // Label and source changes should not invalidate the layout.
+            if (
+              graph &&
+              graph.people.length === g.people.length &&
+              graph.links.length === g.links.length &&
+              g.people.every((p, i) => {
+                const a = graph.people[i];
+                return (
+                  a.id === p.id &&
+                  a.name === p.name &&
+                  a.birth === p.birth &&
+                  a.death === p.death
+                );
+              }) &&
+              g.links.every((e, i) => {
+                const a = graph.links[i];
+                return (
+                  a.from === e.from &&
+                  a.to === e.to &&
+                  a.kind === e.kind &&
+                  a.role === e.role
+                );
+              })
+            ) {
+              graph.revision = revision;
+              return graph;
+            }
+            return { ...g, revision };
+          }),
+      api("person", { id }),
+      tab === "time"
+        ? api("history", showAll ? {} : { id })
+        : tab === "map"
+          ? api("map", showAll ? {} : { id })
+          : null,
+      tab === "catalog" ? api("catalog") : null,
+    ]);
+    if (version !== requestVersion) return;
+    if (!p?.id || !g?.people?.length) {
+      empty("Aucune fiche disponible pour cette sélection.");
+      return;
+    }
+    if (JSON.stringify(person) !== JSON.stringify(p)) {
+      profile(p);
+      person = p;
+    }
+    const same =
+      graph === g && (!m || JSON.stringify(m) === JSON.stringify(places));
+    if (!same || !graph) graph = g;
+    if (list) catalog = list;
+    if (m) places = m;
+    if (!list && same && !fit && !selectedRefresh) return;
+    selectedRefresh = false;
+    draw();
+  } catch (e) {
+    if (version === requestVersion && !person)
+      empty("En attente de la fiche publique…");
+  } finally {
+    loading = false;
+    if (refreshPending) {
+      refreshPending = false;
+      setTimeout(refresh, 100);
+    }
+  }
+}
+const modal = (title, body) => {
+  dialog.innerHTML =
+    '<div class="split"><h2 id="modal-heading">' +
+    esc(title) +
+    '</h2><button id="close" aria-label="Fermer">' +
+    icon("close") +
+    "</button></div>" +
+    body;
+  $("#close").onclick = () => dialog.close();
+  if (!dialog.open) dialog.showModal();
+};
+function comparisonTree(g, a, b) {
+  const route = g.people.length
+    ? g.people
+    : graph.people.filter((p) => p.id === a || p.id === b);
+  const subset = new Map(route.map((p) => [p.id, p]));
+  const links = g.links.slice();
+  // Keep the shortest path, adding only explicitly documented shared parents of siblings.
+  for (const edge of g.links.filter((e) => e.kind === "sibling")) {
+    const parents = graph.links.filter(
+      (e) => isParent(e) && e.to === edge.from,
+    );
+    for (const first of parents) {
+      const second = graph.links.find(
+        (e) => isParent(e) && e.to === edge.to && e.from === first.from,
+      );
+      if (second && !subset.has(first.from)) {
+        subset.set(
+          first.from,
+          graph.people.find((p) => p.id === first.from),
+        );
+        links.push(first, second);
+      }
+    }
+  }
+  const layout = forestLayout({ people: [...subset.values()], links });
+  let w,
+    h,
+    content = "";
+  if (layout.components.length) {
+    const c = layout.components[0];
+    w = c.w - 100;
+    h = c.h - 100;
+    content =
+      '<g class="branches">' +
+      c.svg +
+      "</g>" +
+      c.nodes
+        .map(({ p, x, y }) => forestCard(p, x, y, 1, p.id === a || p.id === b))
+        .join("");
+  } else {
+    w = route.length * 206;
+    h = 145;
+    content = route
+      .map((p, i) =>
+        forestCard(p, (i - (route.length - 1) / 2) * 206, 0, 1, true),
+      )
+      .join("");
+  }
+  const k = Math.min(
+    1,
+    Math.max(
+      0.61,
+      Math.min((innerWidth * 0.94 - 56) / w, (innerHeight * 0.49) / h),
+    ),
+  );
+  return (
+    '<div class="comparison"><svg aria-label="Arbre de comparaison" width="' +
+    w * k +
+    '" height="' +
+    h * k +
+    '" viewBox="' +
+    [-w / 2, -h / 2, w, h].join(" ") +
+    '">' +
+    content +
+    "</svg></div>"
+  );
+}
+async function compare(to) {
+  const a = selected;
+  modal("Lien de parenté", '<p class="sub">Recherche du chemin…</p>');
+  try {
+    const g = await api("path", { a, b: to });
+    if (!dialog.open) return;
+    const n = g.people.length - 1;
+    modal(
+      "Lien de parenté",
+      n < 0
+        ? '<p class="sub">Aucun chemin connu pour le moment.</p>' +
+            comparisonTree(g, a, to)
+        : '<p class="sub">' +
+            n +
+            " lien" +
+            (n > 1 ? "s" : "") +
+            (g.kinship
+              ? " · Degré de filiation " + g.kinship.degree
+              : " · Degré de filiation inconnu") +
+            "</p>" +
+            comparisonTree(g, a, to) +
+            '<details class="route"><summary>Chemin et références</summary>' +
+            g.people
+              .map(
+                (p, i) =>
+                  (i
+                    ? '<div class="split"><span class="muted">' +
+                      esc(relation(g.links[i - 1], g.people[i - 1].id)) +
+                      "</span>" +
+                      source(g.links[i - 1].source) +
+                      "</div>"
+                    : "") + row(p),
+              )
+              .join("") +
+            "</details>",
+    );
+  } catch {
+    if (dialog.open)
+      modal("Lien de parenté", '<p class="sub">Chemin indisponible.</p>');
+  }
+}
+function search(pair = false) {
+  follow(false);
+  modal(
+    pair ? "Comparer avec " + person.name : "Rechercher",
+    '<input type="search" aria-label="Nom à chercher" placeholder="Nom, prénom ou identifiant…"><div class="results"></div>',
+  );
+  const input = $("dialog input"),
+    out = $(".results");
+  let timer;
+  async function find() {
+    const q = input.value;
+    try {
+      const found = await api("search", { q });
+      if (input.value !== q) return;
+      out.innerHTML =
+        found.map((p) => row(p)).join("") ||
+        '<p class="sub">Aucun résultat.</p>';
+      if (pair)
+        out.querySelectorAll("button").forEach(
+          (button) =>
+            (button.onclick = (e) => {
+              e.stopPropagation();
+              compare(button.dataset.id);
+            }),
+        );
+    } catch {
+      out.textContent = "Recherche indisponible.";
+    }
+  }
+  input.oninput = () => {
+    clearTimeout(timer);
+    timer = setTimeout(find, 140);
+  };
+  input.focus();
+  find();
+}
+$("#find").onclick = () => search();
+document.addEventListener(
+  "click",
+  (e) => {
+    const badge = e.target.closest("[data-hidden]");
+    if (badge && !moved) {
+      showHidden(badge);
+      return;
+    }
+    const target = e.target.closest("[data-id]");
+    if (!target || (moved && stage.contains(target))) return;
+    if (dialog.open) dialog.close();
+    select(target.dataset.id);
+  },
+  { signal: lifecycle.signal },
+);
+for (const button of document.querySelectorAll("[data-tab]"))
+  button.onclick = () => {
+    zoomToSelection = false;
+    tab = button.dataset.tab;
+    for (const b of document.querySelectorAll("[data-tab]"))
+      b.setAttribute("aria-pressed", String(b === button));
+    requestVersion++;
+    $("#action").hidden = true;
+    stage.replaceChildren();
+    showAll = false;
+    if (tab === "map") {
+      places = [];
+      loadWorld();
+    }
+    if (tab === "time") places = [];
+    if (tab === "catalog") {
+      catalog = [];
+      freeOnly = false;
+    }
+    reset();
+    refresh();
+  };
+function showHidden(badge) {
+  const id = badge.closest("[data-id]").dataset.id;
+  const hidden = new Set(badge.dataset.hidden.split(","));
+  const relatives = graph.people
+    .filter((p) => hidden.has(p.id))
+    .sort((a, b) => dated({ date: a.birth }, { date: b.birth }));
+  const name = graph.people.find((p) => p.id === id).name;
+  modal(
+    "Proches de " + name,
+    relatives
+      .map((p) => {
+        const edges = graph.links.filter(
+          (l) =>
+            (l.from === id && l.to === p.id) ||
+            (l.to === id && l.from === p.id),
+        );
+        return row(
+          p,
+          [...new Set(edges.map((l) => relation(l, id))), life(p)].join(" · "),
+        );
+      })
+      .join(""),
+  );
+}
+function loadWorld() {
+  if (world) return;
+  fetch("/world.json")
+    .then((r) => r.json())
+    .then((data) => {
+      world = data
+        .map((r) => {
+          let previous = r[0][0];
+          return (
+            "M" +
+            r
+              .map(([x, y]) => {
+                x += 360 * Math.round((previous - x) / 360);
+                previous = x;
+                return x + " " + y;
+              })
+              .join("L") +
+            "Z"
+          );
+        })
+        .join("");
+      if (tab === "map") draw();
+    })
+    .catch(() => {});
+}
+function draw() {
+  if (!renderFrame)
+    renderFrame = requestAnimationFrame(() => {
+      renderFrame = 0;
+      if (gestureBase) {
+        gestureBase = null;
+        clearTimeout(settleTimer);
+        stage.removeAttribute("viewBox");
+      }
+      width = workspace.clientWidth;
+      height = workspace.clientHeight;
+      if (!person || !graph) return;
+      empty("");
+      $("#action").hidden = true;
+      $("#caption").textContent = "";
+      workspace.setAttribute(
+        "aria-label",
+        {
+          catalog: "Toutes les fiches",
+          tree: "Graphe de parenté",
+          circle: "Anneaux des générations",
+          time: "Chronologie",
+          map: "Carte géographique",
+        }[tab],
+      );
+      $("#events").hidden = tab !== "time";
+      stage.toggleAttribute("hidden", tab === "time");
+      $(".zoom").hidden = tab === "time";
+      if (tab === "catalog") directory();
+      else if (tab === "time") timeline();
+      else if (tab === "map") atlas();
+      else tree();
+      $("#percent").textContent =
+        tab === "map"
+          ? "× " + pos.k.toLocaleString("fr-FR", { maximumFractionDigits: 1 })
+          : Math.round(100 * pos.k) + " %";
+      stage.dataset.focus = selected;
+      stage.dataset.zoom = pos.k;
+      stage.dataset.x = pos.x;
+      stage.dataset.y = pos.y;
+    });
+}
+function action(text, fn) {
+  const b = $("#action");
+  b.textContent = text;
+  b.hidden = false;
+  b.onclick = fn;
+}
+// During a gesture reuse the current SVG, then recompute visible detail once.
+let gestureBase, settleTimer;
+function cameraFrame() {
+  if (
+    !graph ||
+    graph.people.length < 500 ||
+    !["tree", "catalog", "map"].includes(tab) ||
+    !stage.dataset.zoom ||
+    busyLayout
+  )
+    return draw();
+  gestureBase ??= {
+    x: Number(stage.dataset.x),
+    y: Number(stage.dataset.y),
+    k: Number(stage.dataset.zoom),
+  };
+  const r = gestureBase.k / pos.k;
+  stage.setAttribute(
+    "viewBox",
+    [
+      width / 2 + gestureBase.x - (width / 2 + pos.x) * r,
+      height / 2 + gestureBase.y - (height / 2 + pos.y) * r,
+      width * r,
+      height * r,
+    ].join(" "),
+  );
+  stage.dataset.zoom = pos.k;
+  stage.dataset.x = pos.x;
+  stage.dataset.y = pos.y;
+  $("#percent").textContent =
+    tab === "map" ? "× " + pos.k.toFixed(1) : Math.round(100 * pos.k) + " %";
+  clearTimeout(settleTimer);
+  settleTimer = setTimeout(draw, 110);
+}
+lifecycle.signal.addEventListener("abort", () => clearTimeout(settleTimer), {
+  once: true,
+});
+function zoom(factor, px = width / 2, py = height / 2) {
+  const next = Math.min(
+      tab === "map" ? 180 : 5,
+      Math.max(
+        tab === "tree" || tab === "catalog"
+          ? 0.001
+          : tab === "circle"
+            ? 1
+            : tab === "map"
+              ? 1
+              : 0.09,
+        pos.k * factor,
+      ),
+    ),
+    r = next / pos.k;
+  if (tab === "circle") {
+    pos.k = next;
+    fit = false;
+    draw();
+    return;
+  }
+  pos.x = (px - width / 2) * (1 - r) + pos.x * r;
+  pos.y = (py - height / 2) * (1 - r) + pos.y * r;
+  pos.k = next;
+  fit = false;
+  cameraFrame();
+}
+let start = null,
+  moved = false;
+stage.onpointerdown = (e) => {
+  moved = false;
+  start = [e.clientX, e.clientY, pos.x, pos.y];
+};
+stage.onpointermove = (e) => {
+  if (!start) return;
+  if (!moved && Math.hypot(e.clientX - start[0], e.clientY - start[1]) < 4)
+    return;
+  moved = true;
+  follow(false);
+  stage.setPointerCapture(e.pointerId);
+  stage.classList.add("dragging");
+  pos.x = start[2] + e.clientX - start[0];
+  pos.y = start[3] + e.clientY - start[1];
+  fit = false;
+  cameraFrame();
+};
+stage.onpointerup = stage.onpointercancel = () => {
+  start = null;
+  stage.classList.remove("dragging");
+};
+stage.onwheel = (e) => {
+  e.preventDefault();
+  follow(false);
+  const b = stage.getBoundingClientRect();
+  zoom(e.deltaY < 0 ? 1.14 : 0.88, e.clientX - b.left, e.clientY - b.top);
+};
+stage.onkeydown = (e) => {
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    const badge = e.target.closest("[data-hidden]");
+    if (badge) {
+      showHidden(badge);
+      return;
+    }
+    const p = e.target.closest("[data-id]");
+    if (p) select(p.dataset.id);
+  }
+};
+$("#plus").onclick = () => {
+  follow(false);
+  zoom(1.25);
+};
+$("#minus").onclick = () => {
+  follow(false);
+  zoom(0.8);
+};
+$("#locate").onclick = () => {
+  if (!person) return;
+  follow(false);
+  if (tab === "map") {
+    showAll = false;
+    requestVersion++;
+    places = [];
+    reset();
+    refresh();
+    return;
+  }
+  if (tab === "circle") {
+    pos = { x: 0, y: 0, k: 2.9 };
+    fit = false;
+    draw();
+    return;
+  }
+  if (tab === "catalog") {
+    freeOnly = false;
+    const cols = Math.max(
+      1,
+      Math.ceil(
+        Math.sqrt((catalog.length * width * 0.5) / Math.max(1, height - 64)),
+      ),
+    );
+    const i = catalog.findIndex((p) => p.id === selected);
+    if (i < 0) return;
+    pos = {
+      x: -((i % cols) - (cols - 1) / 2) * 194,
+      y:
+        -(Math.floor(i / cols) - (Math.ceil(catalog.length / cols) - 1) / 2) *
+          96 +
+        24,
+      k: 1,
+    };
+    fit = false;
+    draw();
+    return;
+  }
+  zoomToSelection = true;
+  reset();
+};
+$("#reset").onclick = () => {
+  zoomToSelection = false;
+  reset();
+};
+const observer = new ResizeObserver(() => {
+  if (
+    tab === "tree" &&
+    !zoomToSelection &&
+    packed &&
+    stage.querySelectorAll("[data-id]").length === graph?.people.length
+  )
+    fit = true;
+  draw();
+});
+observer.observe(workspace);
+const measure = document.createElement("canvas").getContext("2d");
+measure.font = "bold 15px " + getComputedStyle(document.body).fontFamily;
+function cardLabel(name) {
+  let chars = Array.from(name);
+  if (measure.measureText(name).width <= 148) return name;
+  while (chars.length && measure.measureText(chars.join("") + "…").width > 148)
+    chars.pop();
+  return chars.join("") + "…";
+}
+function node(p, x, y, k) {
+  const active = p.id === selected;
+  const fill = active ? "#165849" : p.isolated ? "#ffebd4" : "#fffefa",
+    ink = active ? "white" : "#193f36";
+  const body =
+    k < 0.25
+      ? '<circle r="' +
+        (active ? 9 : 5) +
+        '" fill="' +
+        (active ? "#c06f38" : "#287661") +
+        '"/>'
+      : '<rect x="-86" y="-39" width="172" height="78" rx="12" fill="' +
+        fill +
+        '" stroke="' +
+        (active ? "#0c4237" : "#bdcec1") +
+        '"/>' +
+        '<text fill="' +
+        ink +
+        '" font-size="15" font-weight="630" y="-4">' +
+        esc(cardLabel(p.name)) +
+        "</text>" +
+        '<text fill="' +
+        (active ? "#d9ece2" : "#546f62") +
+        '" font-size="13" y="18">' +
+        esc(life(p)) +
+        "</text>";
+  return (
+    '<g role="button" aria-label="' +
+    esc(p.name) +
+    '" tabindex="0" data-id="' +
+    esc(p.id) +
+    '" text-anchor="middle" transform="translate(' +
+    x +
+    " " +
+    y +
+    ") scale(" +
+    (k < 0.25 ? 1 : k) +
+    ')"><title>' +
+    esc(p.name) +
+    "</title>" +
+    body +
+    "</g>"
+  );
+}
+function directory() {
+  const list = freeOnly ? catalog.filter((p) => p.isolated) : catalog;
+  const cols = Math.max(
+    1,
+    Math.ceil(
+      Math.sqrt((list.length * width * 0.5) / Math.max(1, height - 64)),
+    ),
+  );
+  const rows = Math.ceil(list.length / cols);
+  if (fit && list.length) {
+    pos.k = Math.min(
+      1,
+      (width - 24) / (cols * 194),
+      (height - 72) / (rows * 96),
+    );
+    fit = false;
+  }
+  const k = pos.k;
+  let html = "";
+  list.forEach((p, i) => {
+    const x = width / 2 + pos.x + ((i % cols) - (cols - 1) / 2) * 194 * k;
+    const y =
+      (height - 48) / 2 +
+      pos.y +
+      (Math.floor(i / cols) - (rows - 1) / 2) * 96 * k;
+    if (x < -90 * k || x > width + 90 * k || y < -40 * k || y > height + 40 * k)
+      return;
+    if (k < 0.34)
+      html +=
+        '<g data-id="' +
+        esc(p.id) +
+        '" tabindex="0" role="button" aria-label="' +
+        esc(p.name) +
+        '"><title>' +
+        esc(p.name + " · " + life(p)) +
+        '</title><circle cx="' +
+        x +
+        '" cy="' +
+        y +
+        '" r="' +
+        Math.min(7, k * 34) +
+        '" fill="' +
+        (p.id === selected ? "#172d21" : p.isolated ? "#bb6829" : "#328271") +
+        '"/></g>';
+    else html += node(p, x, y, k);
+  });
+  stage.innerHTML = html;
+  $("#caption").textContent =
+    list.length +
+    " / " +
+    catalog.length +
+    " fiches · " +
+    catalog.filter((p) => p.isolated).length +
+    " libres en orange";
+  action(freeOnly ? "Toutes les fiches" : "Fiches libres", () => {
+    freeOnly = !freeOnly;
+    reset();
+  });
+}
+function dated(a, b) {
+  return (
+    Number(year(a.date) || 99999) - Number(year(b.date) || 99999) ||
+    String(a.date || "z").localeCompare(b.date || "z")
+  );
+}
+function timeline() {
+  fit = false;
+  const list = $("#events");
+  const entries = [...(places || [])].sort(dated);
+  const key =
+    selected + "-" + showAll + "-" + stats.revision + "-" + entries.length;
+  if (list.dataset.key !== key) {
+    list.dataset.key = key;
+    list.innerHTML =
+      entries
+        .map(
+          (e) =>
+            '<button class="row ' +
+            (showAll && e.id === selected ? "selected" : "") +
+            '" data-id="' +
+            esc(e.id) +
+            '"><time>' +
+            esc(euro(e.date) || "Non daté") +
+            "</time>" +
+            icon(
+              e.kind === "birthPlace"
+                ? "birth"
+                : e.kind === "deathPlace"
+                  ? "death"
+                  : "pin",
+            ) +
+            '<span class="info">' +
+            esc(kinds[e.kind]) +
+            (e.label ? " · " + esc(e.label) : "") +
+            "<small>" +
+            esc(e.name) +
+            "</small></span>" +
+            icon("next") +
+            "</button>",
+        )
+        .join("") || '<p class="sub">Aucun événement documenté.</p>';
+    list.scrollTop = 0;
+  }
+  $("#caption").textContent =
+    entries.length + " événement" + (entries.length === 1 ? "" : "s");
+  action(showAll ? "Fiche seule" : "Toutes les fiches", () => {
+    showAll = !showAll;
+    requestVersion++;
+    refresh();
+  });
+}
+const kinds = {
+  birthPlace: "Naissance",
+  deathPlace: "Décès",
+  residence: "Résidence",
+  burial: "Sépulture",
+};
+function atlas() {
+  const w = Math.min(width * 0.98, (height - 96) * 2);
+  if (fit && places.length) {
+    fit = false;
+    if (!showAll) {
+      const xs = places.map((p) => p.lon),
+        ys = places.map((p) => p.lat);
+      const minX = Math.min(...xs),
+        maxX = Math.max(...xs),
+        minY = Math.min(...ys),
+        maxY = Math.max(...ys);
+      pos.k = Math.max(
+        1,
+        Math.min(
+          48,
+          ((width - 85) * 360) / w / Math.max(1, maxX - minX),
+          ((height - 142) * 360) / w / Math.max(1, maxY - minY),
+        ),
+      );
+      pos.x = (-(minX + maxX) * w * pos.k) / 720;
+      pos.y = ((minY + maxY) * w * pos.k) / 720 - 16;
+    }
+  }
+  const s = (w * pos.k) / 360;
+  const clamp = (n, m) =>
+    Math.min(Math.max(0, m), Math.max(-Math.max(0, m), n));
+  pos.x = clamp(pos.x, s * 180 - width / 2 + 40);
+  pos.y = clamp(pos.y, s * 90 - height / 2 + 60);
+  const X = width / 2 + pos.x,
+    Y = height / 2 + pos.y;
+  let html =
+    '<g transform="translate(' +
+    X +
+    " " +
+    Y +
+    ") scale(" +
+    s +
+    " " +
+    -s +
+    ')"><rect x="-180" y="-90" width="360" height="180" fill="#e1eff0"/>';
+  if (world)
+    html +=
+      '<path fill="#bdd5c7" stroke="#719a86" stroke-width=".34" vector-effect="non-scaling-stroke" d="' +
+      esc(world) +
+      '"/>';
+  html += "</g>";
+  const groups = new Map();
+  if (!showAll) {
+    const datedPoints = places
+      .filter((p) => p.date && p.kind !== "burial")
+      .sort(dated);
+    for (let i = 1; i < datedPoints.length; i++) {
+      const a = datedPoints[i - 1],
+        b = datedPoints[i];
+      if (Math.abs(a.lon - b.lon) < 180 && year(a.date) !== year(b.date))
+        html +=
+          '<path stroke="#985425" stroke-width="1.7" fill="none" stroke-dasharray="5 4" d="M' +
+          (X + s * a.lon) +
+          " " +
+          (Y - s * a.lat) +
+          "L" +
+          (X + s * b.lon) +
+          " " +
+          (Y - s * b.lat) +
+          '"/>';
+    }
+  }
+  for (const p of places) {
+    const x = X + s * p.lon,
+      y = Y - s * p.lat;
+    if (x < 0 || x > width || y < 0 || y > height) continue;
+    const key =
+      [...groups].find(([, v]) => Math.hypot(x - v.x, y - v.y) < 30)?.[0] ??
+      String(groups.size);
+    if (!groups.has(key)) groups.set(key, { x, y, events: [] });
+    groups.get(key).events.push(p);
+  }
+  const boxes = [];
+  for (const [key, { x, y, events }] of groups) {
+    const top = events[0];
+    const labels = [...new Set(events.map((e) => e.label))];
+    const title =
+      labels.length === 1 ? top.label.split(",")[0] : labels.length + " lieux";
+    const hint =
+      labels.length === 1
+        ? top.label +
+          " · " +
+          (events.length === 1 ? top.name : events.length + " événements")
+        : title + " · " + events.length + " événements";
+    const radius = measure.measureText(title).width / 2 + 6;
+    const showLabel =
+      !showAll &&
+      y > 38 &&
+      x > radius &&
+      x + radius < width &&
+      !boxes.some(
+        (b) => Math.abs(x - b.x) < radius + b.radius && Math.abs(y - b.y) < 19,
+      ) &&
+      ![...groups.values()].some(
+        (b) => Math.abs(b.x - x) < radius + 14 && Math.abs(b.y - y + 24) < 20,
+      );
+    if (showLabel) boxes.push({ x, y, radius });
+    html +=
+      '<g transform="translate(' +
+      x +
+      " " +
+      y +
+      ')" data-group="' +
+      key +
+      '" role="button" tabindex="0" aria-label="' +
+      esc(hint) +
+      '" style="cursor:pointer"><title>' +
+      esc(hint) +
+      '</title><circle r="' +
+      (events.length > 1 ? 13 : 7) +
+      '" fill="' +
+      (events.some((p) => p.id === selected) ? "#bd6639" : "#165849") +
+      '" stroke="white" stroke-width="2"/><text text-anchor="middle" y="4" font-size="11" fill="white">' +
+      (events.length > 1 ? events.length : "") +
+      "</text>" +
+      (showLabel
+        ? '<text y="-18" fill="#183e32" text-anchor="middle" font-size="13">' +
+          esc(title) +
+          "</text>"
+        : "") +
+      "</g>";
+  }
+  stage.innerHTML = html;
+  stage.querySelectorAll("[data-group]").forEach((g) => {
+    const show = () => {
+      const { events, x, y } = groups.get(g.dataset.group);
+      if (
+        pos.k < 180 &&
+        events.some(
+          (p) =>
+            Math.hypot(p.lon - events[0].lon, p.lat - events[0].lat) * s > 0.4,
+        )
+      ) {
+        pos.x += width / 2 - x;
+        pos.y += height / 2 - y;
+        zoom(3);
+        return;
+      }
+      modal(
+        "Événements",
+        groups
+          .get(g.dataset.group)
+          .events.map((p) =>
+            row(
+              p,
+              [kinds[p.kind] || p.kind, p.label, euro(p.date)]
+                .filter(Boolean)
+                .join(" · "),
+            ),
+          )
+          .join(""),
+      );
+    };
+    g.onclick = () => {
+      if (!moved) show();
+    };
+    g.onkeydown = (e) => {
+      if (e.key === "Enter") show();
+    };
+  });
+  $("#caption").textContent = places.length
+    ? places.length + " événements géolocalisés"
+    : "Aucun lieu géolocalisé";
+  action(showAll ? "Ma sélection" : "Vue mondiale", () => {
+    showAll = !showAll;
+    requestVersion++;
+    places = [];
+    reset();
+    refresh();
+  });
+}
+const saved = window.ligneesView;
+if (saved) {
+  selected = saved.selected;
+  tab = saved.tab;
+  pos = saved.pos;
+  fit = false;
+  zoomToSelection = saved.focus;
+  freeOnly = saved.freeOnly;
+  showAll = saved.showAll;
+  for (const b of document.querySelectorAll("[data-tab]"))
+    b.setAttribute("aria-pressed", String(b.dataset.tab === tab));
+  follow(saved.spectator);
+  panel(saved.open);
+  if (tab === "map") loadWorld();
+  delete window.ligneesView;
+}
+const stream = new EventSource("/api/events");
+stream.onmessage = (e) => update(JSON.parse(e.data));
+stream.onerror = () => setStatus("Reconnexion…", false);
+api("stats")
+  .then((data) => {
+    if (!stats) update(data);
+  })
+  .catch(() => setStatus("Reconnexion…", false));
+// A local UI deployment must not navigate away from the current graph.
+let uiVersion,
+  swapping = false;
+async function checkUI() {
+  if (
+    swapping ||
+    dialog.open ||
+    start ||
+    document.hidden ||
+    lifecycle.signal.aborted
+  )
+    return;
+  swapping = true;
+  try {
+    const { version } = await api("ui");
+    if (!uiVersion) {
+      uiVersion = version;
+      return;
+    }
+    if (version === uiVersion) return;
+    const [module, html] = await Promise.all([
+      import("/reader.mjs?v=" + encodeURIComponent(version)),
+      fetch("/index.html").then((r) => r.text()),
+    ]);
+    const next = new DOMParser().parseFromString(html, "text/html");
+    if (!next.querySelector("#stage") || dialog.open || start) return;
+    window.ligneesView = {
+      selected,
+      tab,
+      pos,
+      focus: zoomToSelection,
+      freeOnly,
+      showAll,
+      spectator,
+      open: !detail.hidden,
+    };
+    requestVersion++;
+    lifecycle.abort();
+    stream.close();
+    observer.disconnect();
+    cancelAnimationFrame(renderFrame);
+    clearInterval(watchUI);
+    document.querySelector("link[rel=stylesheet]").href =
+      "/style.css?v=" + encodeURIComponent(version);
+    document.body.replaceChildren(...next.body.childNodes);
+    module.mount();
+  } catch {
+    /* Keep the last working interface during a server restart. */
+  } finally {
+    swapping = false;
+  }
+}
+const watchUI = setInterval(checkUI, 3500);
+checkUI();
+
+$("#network").onclick = () => openWeb();
+async function openWeb(id) {
+  modal(
+    "Réseau",
+    '<section id="wikinet"><div><select aria-label="Liens affichés"><option value="all">Tous les liens</option><option value="mention">Mentions Wikidata</option><option value="family">Famille</option></select><button id="netWatch" aria-pressed="false">Spectateur</button><button id="bridges">Ponts</button><button id="resetNet">Vue globale</button><span></span></div><canvas></canvas><footer>Chargement…</footer></section>',
+  );
+  const el = $("#wikinet"),
+    canvas = el.querySelector("canvas"),
+    ctx = canvas.getContext("2d"),
+    filter = el.querySelector("select"),
+    info = el.querySelector("footer");
+  let data;
+  try {
+    data = await api("network");
+  } catch {
+    info.textContent = "Réseau indisponible";
+    return;
+  }
+  if (!el.isConnected || !dialog.open) return;
+  let nodes,
+    edges,
+    zoom = 1,
+    dx = 0,
+    dy = 0,
+    hover,
+    drag,
+    frame,
+    highlight = false,
+    selected = id;
+  let pending,
+    watching = false;
+  const watch = $("#netWatch");
+  let recent = new Set(),
+    previous;
+  const trace = new Set();
+  let start;
+  let packed;
+  function restoreTrace() {
+    packed = null;
+    for (const n of nodes.values())
+      if (n.original) {
+        [n.x, n.y] = n.original;
+        delete n.original;
+      }
+  }
+  function alignTrace(key) {
+    restoreTrace();
+    const last = data.people.findLastIndex((p) => p.id === key);
+    const items = data.people
+      .slice(Math.max(0, last - 7), last + 1)
+      .map((p) => nodes.get(p.id));
+    recent = new Set(items.map((n) => n.id));
+    trace.clear();
+    const chain = [items.at(-1)];
+    for (let i = items.length - 2; i >= 0; i--) {
+      const from = items[i],
+        to = chain[0];
+      if (chain.includes(from)) break;
+      if (!from.adj.has(to)) {
+        const via = [...from.adj.keys()].find(
+          (v) => to.adj.has(v) && !chain.includes(v),
+        );
+        if (!via) break;
+        chain.unshift(via);
+        recent.add(via.id);
+      }
+      chain.unshift(from);
+    }
+    start = chain[0];
+    previous = chain.at(-2);
+    if (!previous) return;
+    const w = canvas.clientWidth,
+      h = canvas.clientHeight,
+      unit = Math.min(w, h);
+    const step =
+      Math.min(105, (w * 0.62) / (chain.length - 1)) /
+      (unit * 0.47 * zoom * Math.min(1.7, w / unit));
+    const end = chain.at(-1);
+    const x = end.x,
+      y = end.y;
+    chain.forEach((v, i) => {
+      v.original = [v.x, v.y];
+      v.x = x - (chain.length - 1 - i) * step;
+      v.y = y;
+      if (i) trace.add(v.adj.get(chain[i - 1]));
+    });
+  }
+  function trackLatest() {
+    if (!watching) return;
+    const key = nodes.has(stats?.last?.id)
+      ? stats.last.id
+      : data.people.at(-1)?.id;
+    if (!key) return;
+    hover = null;
+    zoom = 5;
+    alignTrace(key);
+    inspect(key);
+  }
+  function setWatch(on) {
+    watching = on;
+    if (!on) schedule();
+    watch.setAttribute("aria-pressed", String(on));
+    if (on) {
+      trackLatest();
+      if (!nodes.has(stats?.last?.id)) el.refreshNetwork();
+    }
+  }
+  watch.onclick = () => setWatch(!watching);
+
+  el.refreshNetwork = () => {
+    if (pending) return;
+    pending = setTimeout(
+      async () => {
+        try {
+          if (!dialog.open || !el.isConnected || document.hidden) return;
+          const fresh = await api("network");
+          if (el.isConnected && dialog.open) {
+            data = fresh;
+            layout(true);
+            trackLatest();
+          }
+        } catch {
+        } finally {
+          pending = null;
+        }
+      },
+      watching ? 2500 : 8000,
+    );
+  };
+  function layout(preserve = false) {
+    nodes = new Map(data.people.map((p) => [p.id, { ...p, adj: new Map() }]));
+    edges = [];
+    for (const { a, b, kind } of data.links) {
+      const mention = kind === "mention";
+      if (
+        a === b ||
+        (filter.value !== "all" && mention !== (filter.value === "mention"))
+      )
+        continue;
+      const u = nodes.get(a),
+        v = nodes.get(b);
+      if (!u || !v) continue;
+      let e = u.adj.get(v);
+      if (!e) {
+        e = { u, v };
+        edges.push(e);
+        u.adj.set(v, e);
+        v.adj.set(u, e);
+      }
+      if (mention) e.mention = true;
+      else e.family = true;
+    }
+    let t = 0,
+      groups = [],
+      free = [];
+    for (const root of nodes.values()) {
+      if (root.num) continue;
+      if (!root.adj.size) {
+        free.push(root);
+        continue;
+      }
+      const group = [],
+        stack = [];
+      function enter(n, parent) {
+        n.num = n.low = ++t;
+        n.size = 1;
+        group.push(n);
+        stack.push({ n, parent, it: n.adj.keys() });
+      }
+      enter(root);
+      while (stack.length) {
+        const { n, parent, it } = stack.at(-1),
+          v = it.next().value;
+        if (!v) {
+          stack.pop();
+          if (parent) {
+            parent.low = Math.min(parent.low, n.low);
+            parent.size += n.size;
+            if (n.low > parent.num) {
+              const e = n.adj.get(parent);
+              e.bridge = true;
+              e.cut = n.size >= 16 && group.length >= 16;
+            }
+          }
+        } else if (!v.num) enter(v, n);
+        else if (v !== parent) n.low = Math.min(n.low, v.num);
+      }
+      groups.push(group);
+    }
+    groups.sort((a, b) => b.length - a.length);
+    el.querySelector("span").textContent =
+      groups.length +
+      " îlots · " +
+      free.length +
+      " isolés · " +
+      edges.filter((e) => e.bridge).length +
+      " ponts";
+    const clusters = [];
+    for (const group of groups) {
+      for (const root of group) {
+        if (root.seen) continue;
+        const queue = [root];
+        root.seen = true;
+        for (const n of queue)
+          for (const [v, e] of n.adj) {
+            if (v.seen || e.cut) continue;
+            v.seen = true;
+            queue.push(v);
+          }
+        clusters.push(queue);
+      }
+    }
+    clusters.sort((a, b) => b.length - a.length);
+    const placed = [];
+    let extent = 1;
+    for (const queue of clusters) {
+      const r = Math.sqrt(queue.length) * 4 + 5;
+      let x = 0,
+        y = 0;
+      for (
+        let i = 1;
+        placed.some((p) => Math.hypot(p.x - x, p.y - y) < r + p.r + 7);
+        i++
+      ) {
+        const d = 6 * Math.sqrt(i);
+        x = d * Math.cos(i * 2.4);
+        y = d * Math.sin(i * 2.4);
+      }
+      placed.push({ x, y, r });
+      extent = Math.max(extent, Math.hypot(x, y) + r);
+      queue.forEach((n, i) => {
+        n.weight = Math.min(4, Math.log2(1 + n.adj.size));
+        n.radius = 1.35 + 0.6 * n.weight;
+        const a = i * 2.39996323,
+          d = Math.sqrt(i) * 4;
+        n.x = x + d * Math.cos(a) + Math.sin(n.num * 413) * 1.3;
+        n.y = y + d * Math.sin(a) + Math.cos(n.num * 79) * 1.3;
+      });
+      // Fixed work per layout, no physics loop while browsing.
+      if (queue.length < 2) continue;
+      const side = Math.ceil((2 * r) / 8) + 4,
+        heads = new Int32Array(side * side),
+        next = new Int32Array(queue.length);
+      for (let pass = 0; pass < 14; pass++) {
+        heads.fill(-1);
+        for (let i = 0; i < queue.length; i++) {
+          const n = queue[i];
+          if (pass < 9) {
+            let fx = (x - n.x) * 0.012 * n.weight,
+              fy = (y - n.y) * 0.012 * n.weight;
+            for (const [v, e] of n.adj) {
+              if (e.cut) continue;
+              const ax = v.x - n.x,
+                ay = v.y - n.y,
+                d = Math.hypot(ax, ay) || 1;
+              const pull =
+                (Math.min(0.14, (Math.max(0, d - 9) / d) * 0.18) *
+                  (e.family ? 1 : 0.6)) /
+                Math.sqrt(n.adj.size);
+              fx += ax * pull;
+              fy += ay * pull;
+            }
+            const scale = Math.min(1, 3 / (Math.hypot(fx, fy) || 1));
+            n.x += fx * scale;
+            n.y += fy * scale;
+          }
+          const dist = Math.hypot(n.x - x, n.y - y);
+          if (dist > r - 2) {
+            n.x = x + ((n.x - x) * (r - 2)) / dist;
+            n.y = y + ((n.y - y) * (r - 2)) / dist;
+          }
+          const cell =
+            2 +
+            Math.floor((n.x - x + r) / 8) +
+            side * (2 + Math.floor((n.y - y + r) / 8));
+          for (let row = -side; row <= side; row += side)
+            for (let k = cell + row - 1; k <= cell + row + 1; k++) {
+              for (let j = heads[k]; j >= 0; j = next[j]) {
+                const v = queue[j],
+                  ax = n.x - v.x,
+                  ay = n.y - v.y,
+                  min = n.radius + v.radius + 0.5,
+                  d2 = ax * ax + ay * ay;
+                if (d2 >= min * min) continue;
+                const d = Math.sqrt(d2) || 0.001,
+                  force = ((min - d) * 0.5) / d;
+                n.x += ax * force;
+                n.y += ay * force;
+                v.x -= ax * force;
+                v.y -= ay * force;
+              }
+            }
+          next[i] = heads[cell];
+          heads[cell] = i;
+        }
+      }
+    }
+    free.forEach((n, i) => {
+      const a = i * 2.39996323,
+        d = Math.sqrt((extent + 9) ** 2 + i * 16);
+      n.x = d * Math.cos(a);
+      n.y = d * Math.sin(a);
+      n.free = true;
+    });
+    extent = Math.sqrt((extent + 9) ** 2 + free.length * 16);
+    for (const n of nodes.values()) {
+      n.x /= extent;
+      n.y /= extent;
+    }
+    if (preserve === true) {
+      hover = null;
+      schedule();
+    } else reset();
+  }
+  function reset() {
+    zoom = 1;
+    dx = dy = 0;
+    hover = null;
+    schedule();
+  }
+  function schedule() {
+    if (!frame) frame = requestAnimationFrame(draw);
+  }
+  // Pack at minimum zoom. Distances then grow faster than radii.
+  function pack(w, h) {
+    if (packed?.nodes === nodes && packed.w === w && packed.h === h) return;
+    const grid = new Map(),
+      unit = Math.min(w, h),
+      kx = 0.47 * Math.min(1.7 * unit, w),
+      ky = 0.47 * Math.min(1.4 * unit, h);
+    const order = Array.from(nodes.values()).sort(
+      (a, b) =>
+        Number(!!b.original) - Number(!!a.original) || b.adj.size - a.adj.size,
+    );
+    const scale = Math.min(0.26, unit / 1250);
+    packed = { nodes, w, h, scale };
+    for (const n of order) {
+      const x = n.x * kx,
+        y = n.y * ky;
+      n.baseRadius = (n.adj.size || 1) * scale;
+      const r = (n.padding = n.baseRadius + Math.min(0.4, scale * 1.6));
+      let px = x,
+        py = y;
+      search: for (let i = 0; ; i++) {
+        if (i) {
+          const d = Math.sqrt(i) * Math.max(0.7, r);
+          px = x + d * Math.cos(i * 2.39996323);
+          py = y + d * Math.sin(i * 2.39996323);
+        }
+        const left = Math.floor((px - r) / 5),
+          right = Math.floor((px + r) / 5),
+          top = Math.floor((py - r) / 5),
+          bottom = Math.floor((py + r) / 5);
+        for (let row = top; row <= bottom; row++)
+          for (let col = left; col <= right; col++) {
+            const cell = grid.get(row * 65536 + col);
+            if (!cell) continue;
+            for (const v of cell)
+              if ((v.px - px) ** 2 + (v.py - py) ** 2 < (v.padding + r) ** 2)
+                continue search;
+          }
+        n.px = px;
+        n.py = py;
+        for (let row = top; row <= bottom; row++)
+          for (let col = left; col <= right; col++) {
+            const key = row * 65536 + col;
+            if (!grid.has(key)) grid.set(key, []);
+            grid.get(key).push(n);
+          }
+        break;
+      }
+    }
+  }
+  function draw() {
+    frame = 0;
+    const w = canvas.clientWidth,
+      h = canvas.clientHeight;
+    const ratio = Math.min(devicePixelRatio, 2);
+    if (
+      canvas.width !== Math.round(w * ratio) ||
+      canvas.height !== Math.round(h * ratio)
+    ) {
+      canvas.width = Math.round(w * ratio);
+      canvas.height = Math.round(h * ratio);
+    }
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    if (!w || !h) return;
+    pack(w, h);
+    const focus = (watching ? null : hover) || nodes.get(selected);
+    if (watching && focus) {
+      const prior = start || focus;
+      dx = (-(focus.px + prior.px) * zoom) / 2;
+      dy = (-(focus.py + prior.py) * zoom) / 2;
+    }
+    for (const n of nodes.values()) {
+      n.screenRadius = n.baseRadius * Math.sqrt(zoom);
+      n.sx = w / 2 + dx + n.px * zoom;
+      n.sy = h / 2 + dy + n.py * zoom;
+    }
+    for (const e of edges) {
+      const hot =
+        (!watching || !trace.size) && (e.u === focus || e.v === focus);
+      const trailEdge = watching && trace.has(e);
+      ctx.strokeStyle = trailEdge
+        ? "#72ffe0"
+        : hot
+          ? "#ffda88"
+          : highlight && e.bridge
+            ? "#ff926b"
+            : highlight
+              ? "#ffffff06"
+              : e.cut
+                ? e.family
+                  ? "#aad6ff88"
+                  : "#f5d39988"
+                : e.family
+                  ? "#aad6ff0b"
+                  : "#f5d39912";
+      if (watching && !trailEdge && (recent.has(e.u.id) || recent.has(e.v.id)))
+        ctx.strokeStyle = "#b7cddd25";
+      ctx.lineWidth = trailEdge ? 2.6 : hot ? 1.6 : 0.7;
+      ctx.beginPath();
+      ctx.moveTo(e.u.sx, e.u.sy);
+      ctx.lineTo(e.v.sx, e.v.sy);
+      ctx.stroke();
+    }
+    for (const n of nodes.values()) {
+      const x = n.sx,
+        y = n.sy;
+      if (
+        x < -n.screenRadius ||
+        x > w + n.screenRadius ||
+        y < -n.screenRadius ||
+        y > h + n.screenRadius
+      )
+        continue;
+      const hot = n === focus || focus?.adj.has(n) || (watching && n.original),
+        r = n.screenRadius;
+      ctx.fillStyle =
+        watching && n !== focus && recent.has(n.id)
+          ? "#72ffe0"
+          : hot
+            ? "#ffcf76"
+            : n.free
+              ? "#86929e"
+              : n.weight > 3.6
+                ? "#fff0b9"
+                : "#ede7d7";
+      ctx.globalAlpha = 0.12;
+      ctx.beginPath();
+      ctx.arc(x, y, n.padding * Math.sqrt(zoom), 0, 7);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, 7);
+      ctx.fill();
+    }
+    if (watching && previous?.adj.has(focus)) {
+      ctx.font = "bold 13px system-ui";
+      ctx.fillStyle = "#72ffe0";
+      ctx.fillText(
+        previous.name,
+        Math.max(
+          4,
+          Math.min(
+            w - ctx.measureText(previous.name).width - 5,
+            previous.sx + 8,
+          ),
+        ),
+        previous.sy + 19,
+      );
+    }
+    if (focus) {
+      ctx.font = "bold 13px system-ui";
+      ctx.fillStyle = "#fff";
+      ctx.fillText(
+        focus.name,
+        Math.max(
+          4,
+          Math.min(w - ctx.measureText(focus.name).width - 5, focus.sx + 8),
+        ),
+        Math.max(16, focus.sy - 9),
+      );
+    }
+  }
+  function pick(e) {
+    let best = Infinity,
+      result;
+    for (const n of nodes.values()) {
+      const d = Math.hypot(e.offsetX - n.sx, e.offsetY - n.sy);
+      if (d < best && d <= Math.max(9, n.screenRadius)) {
+        best = d;
+        result = n;
+      }
+    }
+    return result;
+  }
+  canvas.onwheel = (e) => {
+    setWatch(false);
+    e.preventDefault();
+    const prev = zoom;
+    zoom = Math.max(1, Math.min(100, zoom * Math.exp(-e.deltaY * 0.002)));
+    dx += (e.offsetX - canvas.clientWidth / 2 - dx) * (1 - zoom / prev);
+    dy += (e.offsetY - canvas.clientHeight / 2 - dy) * (1 - zoom / prev);
+    schedule();
+  };
+  canvas.onpointerdown = (e) => {
+    setWatch(false);
+    canvas.setPointerCapture(e.pointerId);
+    drag = { x: e.clientX, y: e.clientY, dx, dy };
+  };
+  canvas.onpointermove = (e) => {
+    if (drag) {
+      dx = drag.dx + e.clientX - drag.x;
+      dy = drag.dy + e.clientY - drag.y;
+      hover = null;
+      schedule();
+    } else {
+      const n = pick(e);
+      if (n !== hover) {
+        hover = n;
+        schedule();
+      }
+    }
+  };
+  canvas.onpointerleave = () => {
+    hover = null;
+    schedule();
+  };
+  canvas.onpointercancel = () => (drag = null);
+  canvas.onpointerup = (e) => {
+    if (drag && Math.hypot(dx - drag.dx, dy - drag.dy) < 4) {
+      const n = pick(e);
+      if (n) inspect(n.id);
+    }
+    drag = null;
+  };
+  async function inspect(key) {
+    selected = key;
+    schedule();
+    const n = nodes.get(key);
+    info.innerHTML =
+      '<button id="netPerson">' +
+      esc(n.name) +
+      "</button> · " +
+      n.adj.size +
+      (n.adj.size === 1 ? " voisin · " : " voisins · ") +
+      source("https://www.wikidata.org/wiki/" + key, "Wikidata");
+    $("#netPerson").onclick = () => {
+      dialog.close();
+      select(key);
+    };
+    const d = await api("web", { id: key }).catch(() => null);
+    if (!d || key !== selected || !el.isConnected) return;
+    const origin = d.incoming.find((r) => r.first);
+    if (origin) {
+      const b = document.createElement("button");
+      b.textContent = "Découvert via " + origin.name;
+      b.onclick = () => {
+        setWatch(false);
+        reset();
+        inspect(origin.id);
+      };
+      info.append(b);
+    }
+  }
+  filter.onchange = () => {
+    layout();
+    trackLatest();
+  };
+  $("#resetNet").onclick = () => {
+    setWatch(false);
+    restoreTrace();
+    reset();
+  };
+  $("#bridges").onclick = (e) => {
+    highlight = !highlight;
+    e.currentTarget.setAttribute("aria-pressed", highlight);
+    schedule();
+  };
+  layout();
+  info.textContent =
+    "Bleu · famille     Or · première mention Wikidata     Molette pour zoomer";
+  if (id && nodes.has(id)) inspect(id);
+  const observer = new ResizeObserver(schedule);
+  observer.observe(canvas);
+  dialog.addEventListener(
+    "close",
+    () => {
+      clearTimeout(pending);
+      observer.disconnect();
+    },
+    { once: true },
+  );
+}

@@ -1,0 +1,219 @@
+import { DatabaseSync } from "node:sqlite";
+import { init } from "./collect.mjs";
+import { pathToFileURL } from "node:url";
+import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { createHash } from "node:crypto";
+
+const qid = /^Q[1-9][0-9]*$/;
+const revision = /^https:\/\/www\.wikidata\.org\/w\/index\.php\?oldid=\d+$/;
+const statement =
+  /^https:\/\/www\.wikidata\.org\/w\/index\.php\?oldid=\d+#[qQ]\d+\$[\w-]+$/;
+const gnd = /^https:\/\/lobid\.org\/gnd\/[0-9X-]+\.json$/;
+function requireSafe(ok) {
+  if (!ok) throw Error("Contrôle de publication refusé");
+}
+function insert(db, table, keys) {
+  const put = db.prepare(
+    "insert into " +
+      table +
+      "(" +
+      keys +
+      ") values(" +
+      keys.split(",").map(() => "?") +
+      ")",
+  );
+  return (row) => put.run(...keys.split(",").map((k) => row[k] ?? null));
+}
+export function snapshot(src, out) {
+  const rows = (q) => src.prepare(q).iterate();
+  const blocked = new Set(
+    [
+      ...rows(
+        "select id from protected_people union select id from review where reason='identity'",
+      ),
+    ].map((r) => r.id),
+  );
+  const safe = (id) => qid.test(id) && !blocked.has(id);
+  function publicQualifiers(q) {
+    if (!q) return;
+    return Object.fromEntries(
+      Object.entries(q).filter(
+        ([, v]) =>
+          !(JSON.stringify(v).match(/Q[0-9]+/g) || []).some((id) =>
+            blocked.has(id),
+          ),
+      ),
+    );
+  }
+  const ids = new Set(),
+    targets = new Set();
+  const person = insert(
+    out,
+    "people",
+    "id,name,normalized,birth,death,description,source,facts,fingerprint,created",
+  );
+  const link = insert(out, "links", "a,b,kind,role,source,evidence");
+  const label = insert(out, "labels", "id,label,lat,lon,source");
+  const usage = out.prepare("insert or ignore into uses values(?,?)");
+  const authority = out.prepare("insert or ignore into authority values(?,?)");
+  out.exec(
+    "delete from queue;create table campaign(position integer primary key,id text unique,lot integer);create index by_lot on campaign(lot,position)",
+  );
+  for (const p of rows(
+    "select id,name,normalized,birth,death,description,source,facts,fingerprint,created from people order by rowid",
+  )) {
+    if (blocked.has(p.id)) continue;
+    requireSafe(
+      safe(p.id) &&
+        revision.test(p.source) &&
+        p.name &&
+        !/@|https?:|file:/i.test(p.name + p.description),
+    );
+    const facts = [];
+    for (const raw of JSON.parse(p.facts)) {
+      const {
+        kind,
+        label,
+        value,
+        target,
+        rank,
+        source,
+        property,
+        date,
+        captured,
+        refs,
+        qualifiers,
+      } = raw;
+      requireSafe(
+        statement.test(source) || (kind === "archive" && gnd.test(source)),
+      );
+      if (target && !safe(target)) continue;
+      if (target) {
+        targets.add(target);
+        usage.run(target, p.id);
+      }
+      if (kind === "gnd") authority.run(value, p.id);
+      facts.push({
+        kind,
+        label,
+        value,
+        target,
+        rank,
+        source,
+        property,
+        date,
+        captured,
+        refs,
+        qualifiers: publicQualifiers(qualifiers),
+      });
+    }
+    person({ ...p, facts: JSON.stringify(facts) });
+    ids.add(p.id);
+  }
+  requireSafe(ids.size > 0);
+  for (const l of rows("select a,b,kind,role,source,evidence from links")) {
+    if (!ids.has(l.a) || !ids.has(l.b)) continue;
+    requireSafe(
+      statement.test(l.source) &&
+        ["parent", "sibling", "spouse", "divorce"].includes(l.kind),
+    );
+    const proofs = JSON.parse(l.evidence).map(
+      ({ source, rank, property, refs, qualifiers }) => {
+        requireSafe(statement.test(source));
+        return {
+          source,
+          rank,
+          property,
+          refs,
+          qualifiers: publicQualifiers(qualifiers),
+        };
+      },
+    );
+    requireSafe(proofs.length);
+    link({ ...l, evidence: JSON.stringify(proofs) });
+  }
+  for (const r of rows("select id,label,lat,lon,source from labels")) {
+    if (
+      targets.has(r.id) &&
+      safe(r.id) &&
+      ["", "#P625"].some(
+        (suffix) =>
+          r.source === "https://www.wikidata.org/wiki/" + r.id + suffix,
+      )
+    )
+      label(r);
+  }
+  const done = out.prepare("insert into queue values(?,'done',1,?)");
+  for (const r of rows("select id,origin from queue where state='done'"))
+    if (ids.has(r.id)) done.run(r.id, ids.has(r.origin) ? r.origin : null);
+  const add = out.prepare("insert into campaign values(?,?,?)");
+  const pending = out.prepare("insert into queue(id,priority) values(?,?)");
+  let pos = 0;
+  for (const r of rows(`select q.id,q.priority from queue q left join
+ (select id,max(seq) seq from frontier where source='wikidata' group by id) f on f.id=q.id
+ where q.state='pending' and not exists(select 1 from review r where r.id=q.id)
+ order by case when q.priority=1 and f.seq is not null then 0 when q.priority=1 then 1 when q.priority=2 then 2 when q.priority=0 then 3 else 4 end,f.seq desc,q.rowid`)) {
+    if (!safe(r.id) || ids.has(r.id)) continue;
+    requireSafe([0, 1, 2, 9].includes(r.priority));
+    pending.run(r.id, r.priority);
+    add.run(++pos, r.id, Math.ceil(pos / 100));
+  }
+  out.exec(
+    "delete from queue_events; delete from queue_samples;insert into queue_samples select unixepoch(),count(*) from campaign;insert into meta values('status','Instantané public'),('seeds','1');insert into changes select rowid,id from people;",
+  );
+  requireSafe(!out.prepare("pragma foreign_key_check").get());
+  return {
+    people: ids.size,
+    links: out.prepare("select count(*) n from links").get().n,
+    labels: out.prepare("select count(*) n from labels").get().n,
+    pending: pos,
+    lots: Math.ceil(pos / 100),
+  };
+}
+if (
+  process.argv[1] &&
+  pathToFileURL(process.argv[1]).href === import.meta.url
+) {
+  const [input, dir] = process.argv.slice(2);
+  if (!input || !dir || resolve(dir).startsWith(process.cwd()))
+    throw Error("Indiquer la base publique puis un nouveau dossier externe");
+  mkdirSync(dir);
+  const src = new DatabaseSync(input, { readOnly: true }),
+    out = init(join(dir, "atlas.sqlite"));
+  try {
+    src.exec("begin");
+    out.exec("begin");
+    const counts = snapshot(src, out);
+    out.exec(
+      "commit; pragma wal_checkpoint(truncate);pragma journal_mode=delete;vacuum",
+    );
+    const csv =
+      [
+        "lot,position,wikidata",
+        ...out
+          .prepare("select * from campaign order by position")
+          .all()
+          .map((r) => [r.lot, r.position, r.id].join(",")),
+      ].join("\n") + "\n";
+    writeFileSync(join(dir, "pistes.csv"), csv);
+    console.log(counts);
+  } finally {
+    src.close();
+    out.close();
+  }
+  writeFileSync(
+    join(dir, "SHA256SUMS"),
+    ["atlas.sqlite", "pistes.csv"]
+      .map(
+        (f) =>
+          createHash("sha256")
+            .update(readFileSync(join(dir, f)))
+            .digest("hex") +
+          "  " +
+          f +
+          "\n",
+      )
+      .join(""),
+  );
+}

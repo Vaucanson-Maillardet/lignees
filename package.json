@@ -9,6 +9,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "mcp": "node live/mcp.mjs",
     "build": "node scripts/build.mjs",
     "test": "node --test tests/*.test.mjs",
     "check": "npm run build && npm test",

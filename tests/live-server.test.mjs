@@ -1,0 +1,255 @@
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { traversal } from "../live/traversal.mjs";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { once } from "node:events";
+import { liveServer } from "../live/server.mjs";
+import { benchmark } from "../live/benchmark.mjs";
+
+async function fixture(t) {
+  const dir = await mkdtemp(join(tmpdir(), "lignees-test-"));
+  const filename = join(dir, "public.db");
+  const db = new DatabaseSync(filename);
+  db.exec(
+    await readFile(new URL("../live/schema.sql", import.meta.url), "utf8"),
+  );
+  db.exec(`
+ INSERT INTO people(id,name,normalized,birth,source,facts) VALUES
+ ('s1','Étoile-A','etoile a','1810-06','sourceA','[{"kind":"birthPlace","target":"place","source":"sourceA"}]'),
+ ('s2','B','b','1800','sourceB','[]'),
+ ('s3','C','c',NULL,'sourceC','[]'),
+ ('s4','D','d',NULL,'sourceD','[]');
+ INSERT INTO labels VALUES('place','Île fictive',0,1,'atlas');
+ INSERT INTO links VALUES ('s1','s3','parent',NULL,'sourceA','[]'),('s2','s3','parent',NULL,'sourceB','[]');
+ INSERT INTO meta VALUES('duplicates','9'),('extraSources','2');
+ INSERT INTO queue(id) VALUES('secret');
+ INSERT INTO changes(id) SELECT id FROM people;
+ `);
+  const server = await liveServer(filename, 40);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    const done = once(server, "close");
+    server.close();
+    server.closeAllConnections();
+    await done;
+    db.close();
+    await rm(dir, { recursive: true });
+  });
+  const request = (route, options) =>
+    fetch("http://127.0.0.1:" + server.address().port + route, options);
+  const get = async (route) => {
+    const res = await request("/api/" + route);
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+  return { get, request, db, port: server.address().port };
+}
+
+test("live · mesures HTTP sans journaliser les identités", async (t) => {
+  const { port } = await fixture(t);
+  const report = await benchmark(port, 2);
+  assert.equal(report.people, 4);
+  assert.equal(report.sampleSize, 3);
+  for (const key of [
+    "stats",
+    "person",
+    "search",
+    "map",
+    "mapPerson",
+    "graph",
+    "path",
+  ]) {
+    const r = report.results[key];
+    assert.ok(r.bytes > 0 && r.p95Ms >= r.p50Ms);
+  }
+  assert.doesNotMatch(JSON.stringify(report), /Étoile|s1|sourceA/);
+});
+
+test("live · seules les ressources du lecteur public sont accessibles", async (t) => {
+  const { request, get, db } = await fixture(t);
+  for (const route of [
+    "/public.db",
+    "/schema.sql",
+    "/server.mjs",
+    "/api/queue",
+    "/../.git/config",
+    "/api/person?id=secret",
+  ]) {
+    assert.equal((await request(route)).status, 404);
+  }
+  assert.equal((await request("/api/stats", { method: "POST" })).status, 405);
+  assert.equal(
+    (
+      await request("/api/stats", {
+        headers: { origin: "https://example.invalid" },
+      })
+    ).status,
+    403,
+  );
+  assert.match(await (await request("/")).text(), /world-atlas\s+Copyright/);
+  assert.ok((await (await request("/world.json")).json()).length > 100);
+  const stats = await get("stats");
+  assert.deepEqual(
+    [
+      stats.people,
+      stats.links,
+      stats.sources,
+      stats.queue,
+      stats.duplicates,
+      stats.last.id,
+    ],
+    [4, 2, 7, 1, 9, "s4"],
+  );
+  assert.deepEqual(
+    (await get("search?q=étoile-a")).map((p) => p.id),
+    ["s1"],
+  );
+  const p = await get("person?id=s1");
+  assert.equal(p.facts[0].place.source, "atlas");
+  assert.equal(p.links[0].other.id, "s3");
+  const [place] = await get("map");
+  assert.deepEqual(
+    [place.lat, place.lon, place.date, place.label],
+    [0, 1, "1810-06", "Île fictive"],
+  );
+  assert.deepEqual(await get("map?id=s2"), []);
+  db.exec(
+    "BEGIN; UPDATE labels SET lat=20; INSERT INTO changes(id) VALUES('s1'); COMMIT",
+  );
+  assert.equal((await get("map"))[0].lat, 20);
+});
+
+test("live · voisinage borné, chemin Wasm et réindexation", async (t) => {
+  const { get, db } = await fixture(t);
+  const small = await get("graph?id=s1&limit=2");
+  assert.equal(small.truncated, true);
+  assert.equal(small.links.length, 1);
+  const full = await get("graph?id=s1");
+  assert.equal(full.truncated, false);
+  assert.equal(full.links.length, 2);
+  const ids = (r) => r.people.map((p) => p.id);
+  assert.deepEqual(ids(full), ["s1", "s3", "s2"]);
+  assert.deepEqual(ids(await get("path?a=s2&b=s1")), ["s2", "s3", "s1"]);
+  assert.deepEqual(ids(await get("path?a=s4&b=s1")), []);
+  db.exec(
+    "INSERT INTO links VALUES('s4','s1','sibling',NULL,'sourceD','[]'); INSERT INTO changes(id) VALUES('s4')",
+  );
+  assert.deepEqual(ids(await get("path?a=s4&b=s1")), ["s4", "s1"]);
+});
+
+test(
+  "live · le flux reprend le journal et groupe les changements par transaction",
+  { timeout: 5000 },
+  async (t) => {
+    const { request, db } = await fixture(t);
+    const res = await request("/api/events", {
+      headers: { "Last-Event-ID": "3" },
+    });
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let text = "";
+    async function next() {
+      while (!text.includes("\n\n")) text += (await reader.read()).value;
+      const pos = text.indexOf("\n\n");
+      const frame = text.slice(0, pos);
+      text = text.slice(pos + 2);
+      return JSON.parse(frame.split("data: ")[1]);
+    }
+    assert.deepEqual((await next()).changed, ["s4"]);
+    db.exec(
+      "BEGIN; INSERT INTO changes(id) VALUES('s3'),('s3'),('s2'); COMMIT",
+    );
+    const update = await next();
+    assert.equal(update.revision, 7);
+    assert.deepEqual(update.changed.sort(), ["s2", "s3"]);
+    await reader.cancel();
+  },
+);
+test(
+  "MCP stdio : initialisation, 7 lectures et refus des écritures",
+  { timeout: 15000 },
+  async (t) => {
+    const { port, db, get } = await fixture(t);
+    assert.equal((await get("exploration")).initialized, false);
+    const walk = traversal(db, "demo", "agent");
+    walk.next(() => "s1");
+    const child = spawn(
+      process.execPath,
+      [fileURLToPath(new URL("../live/mcp.mjs", import.meta.url))],
+      { env: { ...process.env, LIGNEES_PORT: String(port) } },
+    );
+    t.after(() => child.kill());
+    const finished = once(child, "close");
+    let output = "";
+    child.stdout.setEncoding("utf8").on("data", (s) => (output += s));
+    const send = (method, id, params) =>
+      child.stdin.write(
+        JSON.stringify({ jsonrpc: "2.0", method, id, params }) + "\n",
+      );
+    send("initialize", 1, {
+      protocolVersion: "2025-11-25",
+      clientInfo: { name: "test", version: "1" },
+      capabilities: {},
+    });
+    send("notifications/initialized");
+    send("tools/list", 2);
+    let id = 2;
+    for (const [tool, args] of Object.entries({
+      stats: {},
+      rechercher: { q: "etoile" },
+      fiche: { id: "s1" },
+      famille: { id: "s1" },
+      chemin: { a: "s1", b: "s3" },
+      arbres: {},
+      chronologie: { id: "s1" },
+      supprimer: { id: "s1" },
+    }))
+      send("tools/call", ++id, { name: "lignees_" + tool, arguments: args });
+    send("tools/call", ++id, {
+      name: "lignees_fiche",
+      arguments: { id: "s1", file: "private.db" },
+    });
+    child.stdin.end();
+    assert.equal((await finished)[0], 0);
+    const rows = output
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.equal(rows.length, 11);
+    assert.equal(rows[0].result.protocolVersion, "2025-11-25");
+    assert.equal(rows[1].result.tools.length, 7);
+    assert(rows[1].result.tools.every((t) => t.annotations.readOnlyHint));
+    const data = rows.slice(2, 9).map((r) => {
+      assert.equal(r.result.isError, false);
+      return JSON.parse(r.result.content[0].text);
+    });
+    assert.equal(data[0].people, 4);
+    assert.equal(data[1][0].id, "s1");
+    assert.equal(data[2].facts[0].source, "sourceA");
+    assert(data[3].people.length >= 2);
+    assert.equal(data[4].people.length, 2);
+    assert.equal(data[5].trees[0].reserved, 1);
+    assert.equal(data[6][0].date, "1810-06");
+    assert.equal(rows[9].error.code, -32602);
+    assert.equal(rows[10].error.code, -32602);
+    assert(!output.includes("secret"));
+  },
+);
+test("File en attente, historique des mouvements et protection des références privées", async (t) => {
+  const { db, get } = await fixture(t);
+  db.exec(
+    "insert into queue(id,origin) values('s1','s2'),('new','s2');update queue set priority=2 where id='new';update queue set state='done' where id='s1'",
+  );
+  const history = await get("queue-history");
+  assert.equal(history.events[0].total, (await get("stats")).queue);
+  assert.equal(history.events[0].name, "Étoile-A");
+  assert.equal(history.events[0].removed, 1);
+  assert.equal(history.events[1].added, 2);
+  assert.equal(history.events[1].name, "B");
+  assert(!JSON.stringify(history).includes("secret"));
+});

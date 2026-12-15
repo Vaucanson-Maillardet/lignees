@@ -32,3 +32,5 @@ jobs:
         run: npx --no-install playwright install --with-deps chromium
       - if: matrix.os == 'ubuntu-latest' && matrix.node == 24
         run: npm run test:ui
+      - if: matrix.os == 'ubuntu-latest' && matrix.node == 24
+        run: node live/web/check.mjs

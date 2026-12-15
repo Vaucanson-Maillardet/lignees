@@ -1,0 +1,35 @@
+name: Proposer une source
+description: Évaluer un fonds pour la prochaine campagne sans communiquer de données personnelles.
+title: "[Source] "
+body:
+  - type: input
+    id: catalogue
+    attributes:
+      label: Catalogue et organisme responsable
+    validations:
+      required: true
+  - type: input
+    id: rights
+    attributes:
+      label: Lien vers les conditions de réutilisation et la licence
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Pays, périodes et types de documents couverts
+      description: Utiliser uniquement des exemples fictifs.
+    validations:
+      required: true
+  - type: textarea
+    id: api
+    attributes:
+      label: Accès, cadence autorisée, identifiants et références pérennes
+    validations:
+      required: true
+  - type: textarea
+    id: privacy
+    attributes:
+      label: Confidentialité, dédoublonnage et traitement des contradictions
+    validations:
+      required: true

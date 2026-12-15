@@ -1,0 +1,1503 @@
+// Bend the same orthogonal branches onto generation rings. Each family
+// occupies its own sector. Unlinked records stay outside the generations.
+function radial({ components, loose }) {
+  const t = pos.k >= 2.8 ? 1 : Math.max(0, (pos.k - 1) / 1.8),
+    bend = 1 - t;
+  const N = Math.max(1, ...components.map((c) => c.levels));
+  const R = Math.max(35, Math.min(width, height - 54) / 2 - 12);
+  const step = R / (N + 4),
+    tau = Math.PI * 2;
+  const span = components.reduce((s, c) => s + c.w, 0) || 212;
+  const scale = 1 + Math.max(0, pos.k - 2.8);
+  const spacing = step * bend + 250 * t;
+  let offset = -span / 2;
+  const items = [];
+  for (const c of components) {
+    const cx = offset + c.w / 2,
+      cy = (c.levels - 1) * 125;
+    offset += c.w;
+    items.push({ cx, cy, c });
+  }
+  const coords = items.flatMap(({ cx, cy, c }) =>
+    c.nodes.map((n) => ({ x: n.x + cx, y: n.y + cy, p: n.p })),
+  );
+  loose.forEach((p, i) =>
+    coords.push({
+      x: ((i + 0.5) / loose.length - 0.5) * Math.max(span, loose.length * 212),
+      y: (N + 1) * 250,
+      p,
+    }),
+  );
+  const anchor = coords.find((n) => n.p.id === selected) || coords[0];
+  const radius = step * 2.7 * bend + (t * span) / tau;
+  function project(x, y) {
+    const a =
+        ((x * tau) /
+          (y === (N + 1) * 250 ? Math.max(span, loose.length * 212) : span)) *
+        bend,
+      d = (y / 250) * spacing;
+    if (!bend) return [x, d];
+    return [
+      Math.sin(a) * (radius / bend + d),
+      step * 2.7 * bend + ((Math.cos(a) - 1) * radius) / bend + Math.cos(a) * d,
+    ];
+  }
+  if (fit) {
+    fit = false;
+    pos.x = pos.y = 0;
+  }
+  const [ax, ay] = project(anchor.x, anchor.y);
+  const center = t > 0 ? 1 : 0;
+  const X = width / 2 + pos.x - ax * center * scale,
+    Y = (height - 44) / 2 + pos.y - ay * center * scale;
+  function xy(x, y) {
+    const [u, v] = project(x, y);
+    return [X + u * scale, Y + v * scale];
+  }
+  function arc(x, y, u) {
+    if (!bend || u === x) return "L" + xy(u, y);
+    const r = (radius / bend + (y / 250) * spacing) * scale;
+    return (
+      "A" +
+      r +
+      " " +
+      r +
+      " 0 " +
+      (Math.abs(u - x) * bend > span / 2 ? 1 : 0) +
+      " " +
+      (u > x ? 0 : 1) +
+      " " +
+      xy(u, y)
+    );
+  }
+  let html = "";
+  if (bend)
+    for (let i = 0; i < N; i++) {
+      const y = i * 250;
+      const d =
+        "M" + xy(-span / 2, y) + arc(-span / 2, y, 0) + arc(0, y, span / 2);
+      html +=
+        '<path d="' +
+        d +
+        '" stroke="' +
+        ["#e3eee6", "#f5eade", "#e6edf2", "#eee6f0"][i % 4] +
+        '" stroke-width="' +
+        spacing * 0.86 * scale +
+        '" fill="none"/>';
+    }
+  for (const { cx, cy, c } of items) {
+    if (
+      t === 1 &&
+      (X + (cx + c.w / 2) * scale < 0 || X + (cx - c.w / 2) * scale > width)
+    )
+      continue;
+    html += (c.lit || c.svg)
+      .replace(/<path fill="none" [^>]+?d="([^"]+)"\/>/g, (path, d) => {
+        let x = 0,
+          y = 0;
+        const route = d.replace(
+          /([MVHL])\s*(-?[\d.]+)(?:\s+(-?[\d.]+))?/g,
+          (_, cmd, a, b) => {
+            const old = x;
+            if (cmd !== "V") x = cx + Number(a);
+            if (cmd !== "H") y = cy + Number(cmd === "V" ? a : b);
+            return cmd === "H"
+              ? arc(old, y, x)
+              : (cmd === "M" ? "M" : "L") + xy(x, y);
+          },
+        );
+        return path
+          .replace('d="' + d + '"', 'd="' + route + '"')
+          .replace(
+            'stroke-width="1.8"',
+            'stroke-width="' + (0.36 + 1.44 * t) + '"',
+          );
+      })
+      .replace(
+        /translate\(([-.\d]+) ([-.\d]+)\)/g,
+        (_, x, y) =>
+          "translate(" +
+          xy(cx + Number(x), cy + Number(y)) +
+          ") scale(" +
+          t * scale +
+          ")",
+      );
+  }
+  for (const { x, y, p } of coords) {
+    const [u, v] = xy(x, y);
+    if (
+      u < -110 * scale ||
+      v < -110 * scale ||
+      u > width + 110 * scale ||
+      v > height + 110 * scale
+    )
+      continue;
+    const size =
+      t < 0.02 ? Math.min(0.045, Math.max(0.018, step * 0.0016)) : t * scale;
+    html += forestCard(
+      p,
+      u,
+      v,
+      size,
+      p.id === selected,
+      (-360 * x * bend) / span,
+    );
+  }
+  stage.innerHTML = html;
+  stage.dataset.shape = t === 1 ? "flat" : t ? "arc" : "circle";
+  $("#caption").textContent = t
+    ? "Branche sélectionnée · " + (t === 1 ? "dépliée" : "en arc")
+    : N + " générations · fiches libres en périphérie";
+  action(t > 0.5 ? "Replier" : "Déplier", () => {
+    pos.k = t > 0.5 ? 1 : 2.8;
+    pos.x = pos.y = 0;
+    draw();
+  });
+}
+("use strict");
+// A component is a real family, never a placeholder link between unrelated people.
+// The full atlas has space for every person, but some edges need a continuation
+// instead of a line across unrelated branches. Never draw part of a union.
+function routeOverview(nodes, links, focus = null) {
+  const at = new Map(nodes.map((n) => [n.p.id, n]));
+  const pair = (a, b) => [a, b].sort().join(":");
+  const unions = new Map(),
+    parents = new Map(),
+    branches = new Map(),
+    shown = new Set(),
+    skipped = new Map();
+  const segmentGroups = [],
+    lines = [];
+  const partners = (e) => e.kind === "spouse" || e.kind === "divorce";
+  const idsOf = (e) => [e.from, e.to];
+  for (const e of links) {
+    if (partners(e)) {
+      const key = pair(e.from, e.to);
+      if (e.kind === "divorce" || !unions.has(key)) unions.set(key, e);
+    }
+    if (isParent(e)) {
+      if (!parents.has(e.to)) parents.set(e.to, []);
+      parents.get(e.to).push(e);
+    }
+  }
+  for (const [child, edges] of parents) {
+    const key = [...new Set(edges.map((e) => e.from))].sort().join(":");
+    if (!branches.has(key)) branches.set(key, []);
+    branches.get(key).push(child);
+  }
+  const path = (d, dashed = false) =>
+    '<path fill="none" stroke="#709585" stroke-width="1.8" ' +
+    (dashed ? 'stroke-dasharray="5 5" ' : "") +
+    'd="' +
+    d +
+    '"/>';
+  const positions = new Set(nodes.map((n) => n.x + "," + n.y));
+  function place(svg, edges) {
+    const segments = [];
+    for (const [, d] of svg.matchAll(/ d="([^"]+)"/g)) {
+      let x = 0,
+        y = 0;
+      for (const [, cmd, a, b] of d.matchAll(
+        /([MVH])\s*(-?[\d.]+)(?:\s+(-?[\d.]+))?/g,
+      )) {
+        const u = cmd === "V" ? x : Number(a),
+          v = cmd === "H" ? y : Number(cmd === "V" ? a : b);
+        if (cmd !== "M" && (x !== u || y !== v)) {
+          const rect = [
+            Math.min(x, u),
+            Math.min(y, v),
+            Math.max(x, u),
+            Math.max(y, v),
+          ];
+          const [l, t, r, dn] = rect;
+          if (
+            segmentGroups.some(
+              ([L, T, R, D]) =>
+                l <= R + 10 &&
+                r >= L - 10 &&
+                t <= D + 10 &&
+                dn >= T - 10 &&
+                !(
+                  (dn === T || D === t) &&
+                  [l, r].some(
+                    (x) =>
+                      (x === L || x === R) &&
+                      positions.has(x + "," + (dn === T ? dn : t)),
+                  )
+                ) &&
+                !(l === R && r > l && T === t && D === dn) &&
+                !(r === L && r > l && T === t && D === dn),
+            )
+          )
+            return false;
+          segments.push(rect);
+        }
+        x = u;
+        y = v;
+      }
+    }
+    if (
+      !clearDrawing({ nodes, svg }, true) ||
+      segments.some(([l, t, r, d]) =>
+        segmentGroups.some(
+          ([L, T, R, D]) =>
+            t === d && T === D && T === t && Math.min(R, r) > Math.max(L, l),
+        ),
+      )
+    )
+      return false;
+    segmentGroups.push(...segments);
+    lines.push(svg);
+    edges.forEach((e) => shown.add(e));
+    return true;
+  }
+  function ring(key, x, y) {
+    const e = unions.get(key);
+    if (!e) return;
+    const broken = e.kind === "divorce",
+      title = broken ? "Divorce" : "Mariage";
+    lines.push(
+      '<g transform="translate(' +
+        x +
+        " " +
+        y +
+        ')" role="img" aria-label="' +
+        title +
+        '"><title>' +
+        title +
+        '</title><circle r="17" fill="#fffdf5"/><g fill="none" stroke="' +
+        (broken ? "#a44737" : "#a76d1a") +
+        '" stroke-width="2.8">' +
+        (broken
+          ? '<path d="M-5 -9A10 10 0 0 0 -5 9 M5 -9A10 10 0 0 1 5 9 M2 -12L-2 0H2L-2 12"/>'
+          : '<circle r="9" cy="2"/><path d="M-5 -9L0 -14L5 -9L0 -6Z"/>') +
+        "</g></g>",
+    );
+    for (const v of links)
+      if (partners(v) && pair(v.from, v.to) === key) shown.add(v);
+  }
+  const level = new Map();
+  if (focus) {
+    level.set(focus, 0);
+    for (const [id, d] of level)
+      for (const e of parents.get(id) || [])
+        if (!level.has(e.from)) level.set(e.from, d + 1);
+  }
+  const rank = (kids) => Math.min(...kids.map((k) => level.get(k) ?? 999));
+  for (const [key, kids] of [...branches].sort(
+    (a, b) => rank(a[1]) - rank(b[1]) || b[1].length - a[1].length,
+  )) {
+    const ps = key.split(":").map((id) => at.get(id)),
+      cs = kids.map((id) => at.get(id));
+    const a = ps[0],
+      b = ps.at(-1),
+      cx = (a.x + b.x) / 2;
+    if (
+      ps.length > 2 ||
+      a.y !== b.y ||
+      Math.abs(a.x - b.x) > 212 ||
+      cs.some((c) => c.y - a.y !== 250)
+    )
+      continue;
+    const xs = cs.map((c) => c.x),
+      left = Math.min(cx, ...xs),
+      right = Math.max(cx, ...xs);
+    if (
+      Math.abs(cx - (Math.min(...xs) + Math.max(...xs)) / 2) >
+      (focus && rank(kids) > 0 && rank(kids) < 999 ? 1500 : 1)
+    )
+      continue;
+    for (const offset of [125, 150, 100, 175, 75]) {
+      const y = a.y + offset;
+      const svg =
+        '<g data-parents="' +
+        ps.length +
+        '" data-children="' +
+        kids.length +
+        '">' +
+        (a !== b ? path("M" + a.x + " " + a.y + " H" + b.x) : "") +
+        path(
+          "M" +
+            cx +
+            " " +
+            a.y +
+            " V" +
+            y +
+            " M" +
+            left +
+            " " +
+            y +
+            " H" +
+            right,
+        ) +
+        cs
+          .map((c) =>
+            path(
+              "M" + c.x + " " + y + " V" + c.y,
+              parents
+                .get(c.p.id)
+                .some((e) => e.inferred || e.kind === "adoptive"),
+            ),
+          )
+          .join("") +
+        "</g>";
+      if (
+        place(
+          svg,
+          kids.flatMap((id) => parents.get(id)),
+        )
+      ) {
+        ring(key, cx, a.y);
+        break;
+      }
+    }
+  }
+  for (const [key, e] of unions) {
+    const [a, b] = idsOf(e).map((id) => at.get(id));
+    if (shown.has(e) || a.y !== b.y || Math.abs(a.x - b.x) > 212) continue;
+    if (place(path("M" + a.x + " " + a.y + " H" + b.x), [e]))
+      ring(key, (a.x + b.x) / 2, a.y);
+  }
+  for (const e of links) {
+    if (shown.has(e)) continue;
+    if (
+      e.kind === "sibling" &&
+      (parents.get(e.from) || []).some(
+        (a) =>
+          shown.has(a) &&
+          (parents.get(e.to) || []).some(
+            (b) => a.from === b.from && shown.has(b),
+          ),
+      )
+    )
+      continue;
+    if (e.kind === "sibling") {
+      const [a, b] = idsOf(e).map((i) => at.get(i));
+      if (
+        a.y === b.y &&
+        Math.abs(a.x - b.x) <= 212 &&
+        place(path("M" + a.x + " " + a.y + " H" + b.x, true), [e])
+      )
+        continue;
+    }
+    for (const id of idsOf(e)) {
+      if (!skipped.has(id)) skipped.set(id, new Set());
+      skipped.get(id).add(e.from === id ? e.to : e.from);
+    }
+  }
+  for (const n of nodes)
+    if (skipped.has(n.p.id))
+      n.p = {
+        ...n.p,
+        hiddenIds: [...skipped.get(n.p.id)],
+        continued: skipped.get(n.p.id).size,
+      };
+  return lines.join("");
+}
+const componentCache = new Map();
+function forestLayout(model, anchorFamily = false, overview = false) {
+  const people = new Map(model.people.map((p) => [p.id, p]));
+  const adj = new Map(model.people.map((p) => [p.id, []]));
+  const divorces = new Set(
+    model.links
+      .filter((e) => e.kind === "divorce")
+      .map((e) => [e.from, e.to].sort().join(":")),
+  );
+  for (const e of model.links) {
+    if (e.kind === "spouse" && divorces.has([e.from, e.to].sort().join(":")))
+      continue;
+    adj.get(e.from).push(e);
+    adj.get(e.to).push(e);
+  }
+  const components = [],
+    seen = new Set(),
+    loose = [];
+  const other = (e, id) => (e.from === id ? e.to : e.from);
+  const parentLink = (e) => e.kind === "parent" || e.kind === "adoptive";
+  for (const start of people.keys()) {
+    if (seen.has(start)) continue;
+    const ids = new Set([start]),
+      edges = new Set();
+    for (const id of ids) {
+      seen.add(id);
+      for (const e of adj.get(id)) {
+        ids.add(other(e, id));
+        edges.add(e);
+      }
+    }
+    if (ids.size === 1) {
+      loose.push({ ...people.get(start), isolated: true });
+      continue;
+    }
+    const members = [...ids].map((id) => people.get(id)),
+      index = new Map(members.map((p, i) => [p.id, i]));
+    const key =
+      overview && !anchorFamily ? JSON.stringify([members, [...edges]]) : null;
+    if (key && componentCache.has(key)) {
+      components.push(componentCache.get(key));
+      continue;
+    }
+    const links = [...edges].map((e) => ({
+      ...e,
+      from: index.get(e.from),
+      to: index.get(e.to),
+    }));
+    const neighbors = members.map(() => []);
+    for (const e of links) {
+      neighbors[e.from].push(e);
+      neighbors[e.to].push(e);
+    }
+    const birth = (i) => members[i].birth;
+    const age = (i) => birth(i) || birthOfTwin(i) || "999999";
+    function birthOfTwin(i) {
+      const twin = neighbors[i].find((e) => e.kind === "twin");
+      return twin && birth(other(twin, i));
+    }
+    function byAge(i, j) {
+      const a = age(i),
+        b = age(j);
+      return (
+        Number(a.match(/^-?\d+/)[0]) - Number(b.match(/^-?\d+/)[0]) ||
+        a.padEnd(10, "9").localeCompare(b.padEnd(10, "9")) ||
+        i - j
+      );
+    }
+    const geo = familyGeometry({
+      people: members.map((p, id) => ({ id })),
+      links,
+      data: { start: 0, publicAtlas: true, overview },
+      family: (i) => neighbors[i],
+      other,
+      parentLink,
+      birth,
+      byAge,
+      focus: 0,
+      wide: true,
+      tab: "tree",
+      graph: { kinship: () => null },
+      anchorFamily,
+    });
+    const nodes = [...geo.points].map(([i, [x, y]]) => ({
+      p: members[i],
+      x,
+      y,
+    }));
+    if (anchorFamily && overview) alignPedigree(nodes, edges, start);
+    components.push({
+      nodes,
+      svg: overview
+        ? routeOverview(nodes, [...edges], anchorFamily ? start : null)
+        : geo.lines.join(""),
+      w:
+        anchorFamily && overview
+          ? Math.max(...nodes.map((n) => Math.abs(n.x))) * 2 + 340
+          : geo.right - geo.left + 340,
+      h: (geo.rows.length - 1) * 250 + 245,
+      levels: geo.rows.length,
+    });
+    if (key) {
+      componentCache.set(key, components.at(-1));
+      if (componentCache.size > 512)
+        componentCache.delete(componentCache.keys().next().value);
+    }
+  }
+  components.sort((a, b) => b.h - a.h || b.w - a.w);
+  loose.sort((a, b) => a.name.localeCompare(b.name, "fr"));
+  return { components, loose };
+}
+function packForest(layout, aspect) {
+  const { components, loose } = layout;
+  const area = components.reduce((s, c) => s + c.w * c.h, 0);
+  const maxW = Math.max(212, ...components.map((c) => c.w));
+  let best;
+  for (let factor = 0.55; factor <= 2.4; factor += 0.08) {
+    const limit = Math.max(
+      maxW,
+      Math.sqrt((area + loose.length * 212 * 148) * aspect) * factor,
+    );
+    let x = 0,
+      y = 0,
+      lineHeight = 0,
+      w = 0;
+    const blocks = [];
+    for (const c of components) {
+      if (x + c.w > limit) {
+        x = 0;
+        y += lineHeight;
+        lineHeight = 0;
+      }
+      blocks.push({ ...c, cx: x + c.w / 2, cy: y + c.h / 2 });
+      lineHeight = Math.max(lineHeight, c.h);
+      x += c.w;
+      w = Math.max(w, x);
+    }
+    const freeY = y + lineHeight + 50;
+    if (!w) w = Math.min(Math.max(1, loose.length) * 212, limit);
+    const cols = Math.max(1, Math.floor(w / 212));
+    const h = freeY + Math.ceil(loose.length / cols) * 148;
+    const score = Math.max(w / aspect, h);
+    if (!best || score < best.score)
+      best = { blocks, w, h, freeY, cols, score };
+  }
+  const { blocks, w, h, freeY, cols } = best;
+  const points = new Map();
+  for (const c of blocks) {
+    c.cx -= w / 2;
+    c.cy -= h / 2;
+    for (const n of c.nodes)
+      points.set(n.p.id, { p: n.p, x: n.x + c.cx, y: n.y + c.cy });
+  }
+  loose.forEach((p, i) =>
+    points.set(p.id, {
+      p,
+      x: ((i % cols) - (cols - 1) / 2) * 212,
+      y: freeY + 74 + Math.floor(i / cols) * 148 - h / 2,
+    }),
+  );
+  return { ...best, points, loose };
+}
+function forestCard(p, x, y, k, active, angle = 0) {
+  const color = active ? "#ba5625" : p.isolated ? "#bb7539" : "#246952";
+  const title = esc(p.name + " · " + life(p));
+  const compact = k < 0.32 && !(zoomToSelection && tab === "tree");
+  if (compact)
+    return `<circle role="button" aria-label="${esc(p.name)}" tabindex="0" data-id="${esc(p.id)}" ${p.isolated ? 'data-free="true"' : ""} cx="${x}" cy="${y}" r="${Math.max(0.7, Math.min(11, k * (active ? 69 : 47)))}" fill="${color}"/>`;
+  const symbol =
+    '<rect x="-85" y="-48" width="170" height="96" rx="12" fill="' +
+    (active ? "#165849" : p.isolated ? "#fff4e6" : "#fffefa") +
+    '" stroke="' +
+    (p.isolated ? "#cf9357" : "#aac5b6") +
+    '"/>' +
+    '<circle cy="-23" r="15" fill="' +
+    (active ? "#46796d" : "#e1ede7") +
+    '"/><text fill="' +
+    (active ? "white" : "#165849") +
+    '" y="-19" font-size="12" font-weight="650">' +
+    initials(p) +
+    "</text>" +
+    '<text fill="' +
+    (active ? "white" : "#193f36") +
+    '" font-size="14" font-weight="650" y="12">' +
+    esc(cardLabel(p.name)) +
+    "</text>" +
+    '<text fill="' +
+    (active ? "#d9ece2" : "#546f62") +
+    '" font-size="13" y="32">' +
+    esc(life(p)) +
+    "</text>";
+  return (
+    '<g role="button" aria-label="' +
+    esc(p.name) +
+    '" tabindex="0" data-id="' +
+    esc(p.id) +
+    '" ' +
+    (p.isolated ? 'data-free="true" ' : "") +
+    'text-anchor="middle" transform="translate(' +
+    x +
+    " " +
+    y +
+    ") rotate(" +
+    angle +
+    ") scale(" +
+    (compact ? 1 : k) +
+    ')"><title>' +
+    title +
+    (p.continued
+      ? " · " +
+        p.continued +
+        (p.continued === 1
+          ? " lien supplémentaire dans la fiche"
+          : " liens supplémentaires dans la fiche")
+      : "") +
+    "</title>" +
+    symbol +
+    (!compact && p.continued
+      ? '<g class="moreKin" data-hidden="' +
+        esc(p.hiddenIds.join(",")) +
+        '" role="button" aria-label="Voir ' +
+        p.continued +
+        ' proches masqués" tabindex="0"><title>Voir les autres proches</title><rect x="42" y="-43" width="38" height="24" rx="10" fill="#fbe8ca"/><text x="61" y="-26" fill="#854416" font-size="13" font-weight="650">+' +
+        p.continued +
+        "</text></g>"
+      : "") +
+    "</g>"
+  );
+}
+// Intersect the actual drawing, ignoring the decorative paths inside rings.
+function clearDrawing({ nodes, svg }, fixed = false) {
+  if (!fixed)
+    for (let i = 0; i < nodes.length; i++)
+      for (let j = 0; j < i; j++) {
+        if (
+          Math.abs(nodes[i].x - nodes[j].x) < 170 &&
+          Math.abs(nodes[i].y - nodes[j].y) < 96
+        )
+          return false;
+      }
+  const segments = [];
+  let family = 0;
+  for (const m of svg.matchAll(
+    /<g data-parents=|<path fill="none" [^>]+?d="([^"]+)"\/>/g,
+  )) {
+    if (!m[1]) {
+      family++;
+      continue;
+    }
+    let x = 0,
+      y = 0;
+    for (const [, cmd, a, b] of m[1].matchAll(
+      /([MVHL])\s*(-?[\d.]+)(?:\s+(-?[\d.]+))?/g,
+    )) {
+      const u = cmd === "V" ? x : Number(a),
+        v = cmd === "H" ? y : Number(cmd === "V" ? a : b);
+      if (cmd !== "M" && (x !== u || y !== v)) {
+        const l = Math.min(x, u),
+          r = Math.max(x, u),
+          t = Math.min(y, v),
+          d = Math.max(y, v);
+        for (const n of nodes) {
+          if ((x === n.x && y === n.y) || (u === n.x && v === n.y)) continue;
+          if (l < n.x + 85 && r > n.x - 85 && t < n.y + 48 && d > n.y - 48)
+            return false;
+        }
+        if (cmd !== "L")
+          for (const s of segments) {
+            if (
+              family !== s.family &&
+              l <= s.r + 6 &&
+              r >= s.l - 6 &&
+              t <= s.d + 6 &&
+              d >= s.t - 6 &&
+              !nodes.some(
+                (n) =>
+                  n.x >= l &&
+                  n.x <= r &&
+                  n.y >= t &&
+                  n.y <= d &&
+                  n.x >= s.l &&
+                  n.x <= s.r &&
+                  n.y >= s.t &&
+                  n.y <= s.d,
+              )
+            )
+              return false;
+            if (l > s.r || r < s.l || t > s.d || d < s.t) continue;
+            if (l === r && s.l === s.r && Math.min(d, s.d) > Math.max(t, s.t))
+              return false;
+            if (t === d && s.t === s.d && Math.min(r, s.r) > Math.max(l, s.l))
+              return false;
+            if (
+              l === r &&
+              s.t === s.d &&
+              l > s.l &&
+              l < s.r &&
+              t < s.t &&
+              d > s.t
+            )
+              return false;
+            if (
+              t === d &&
+              s.l === s.r &&
+              t > s.t &&
+              t < s.d &&
+              l < s.l &&
+              r > s.l
+            )
+              return false;
+          }
+        segments.push({ l, r, t, d, family });
+      }
+      x = u;
+      y = v;
+    }
+  }
+  return true;
+}
+function requiredBranch(edges, id) {
+  const relatives = new Set([id]);
+  function follow(up) {
+    const chain = new Set([id]);
+    for (const p of chain)
+      for (const e of edges.get(p)) {
+        if (isParent(e) && (up ? e.to : e.from) === p) {
+          const q = up ? e.from : e.to;
+          chain.add(q);
+          relatives.add(q);
+        }
+      }
+  }
+  follow(false);
+  for (const e of edges.get(id)) {
+    if (["sibling", "twin"].includes(e.kind))
+      relatives.add(e.from === id ? e.to : e.from);
+    if (isParent(e) && e.to === id)
+      for (const child of edges.get(e.from))
+        if (isParent(child) && child.from === e.from) relatives.add(child.to);
+  }
+  follow(true);
+  return relatives;
+}
+function clearBranch(model, id) {
+  const people = new Map(model.people.map((p) => [p.id, p]));
+  const edges = new Map(model.people.map((p) => [p.id, []]));
+  for (const e of model.links) {
+    edges.get(e.from).push(e);
+    edges.get(e.to).push(e);
+  }
+  const core = requiredBranch(edges, id);
+  const picked = new Set(core);
+  const relatives = (p, links) => [
+    ...new Set(links.map((e) => (e.from === p ? e.to : e.from))),
+  ];
+  const spouse = (e) => ["spouse", "divorce", "partner"].includes(e.kind);
+  function layout(group, routed = false) {
+    const links = [...group].flatMap((p) =>
+      edges.get(p).filter((l) => l.from === p && group.has(l.to)),
+    );
+    return forestLayout(
+      { people: [...group].map((i) => people.get(i)), links },
+      true,
+      routed,
+    );
+  }
+  const valid = (g, size) =>
+    g.components.length === 1 &&
+    g.components[0].nodes.length === size &&
+    clearDrawing(g.components[0]);
+  let best = layout(picked);
+  const mustRoute = picked.size > 1 && !valid(best, picked.size);
+  if (mustRoute) best = layout(picked, true);
+  const compact =
+    mustRoute &&
+    best.components.some((c) =>
+      c.nodes.some((n) =>
+        n.p.hiddenIds?.some(
+          (q) =>
+            core.has(q) &&
+            edges
+              .get(n.p.id)
+              .some((e) => isParent(e) && e.from === n.p.id && e.to === q),
+        ),
+      ),
+    )
+      ? compactDescendants(id, people, edges, core, spouse)
+      : null;
+  if (compact) {
+    best = compact;
+    for (const n of best.components[0].nodes) picked.add(n.p.id);
+  }
+  function preserved(proposed) {
+    const linksOf = (g) => {
+      const nodes = new Map(g.components[0].nodes.map((n) => [n.p.id, n.p]));
+      const reached = new Set([id]);
+      for (const i of reached) {
+        const p = nodes.get(i);
+        for (const e of edges.get(i)) {
+          const j = e.from === i ? e.to : e.from;
+          if (nodes.has(j) && !p.hiddenIds?.includes(j)) reached.add(j);
+        }
+      }
+      return reached;
+    };
+    const oldNodes = new Map(
+      best.components[0].nodes.map((n) => [n.p.id, n.p]),
+    );
+    const protectedLinks = proposed.components[0].nodes.every(
+      (n) =>
+        !core.has(n.p.id) ||
+        !(n.p.hiddenIds || []).some(
+          (j) =>
+            core.has(j) &&
+            !oldNodes.get(n.p.id)?.hiddenIds?.includes(j) &&
+            edges
+              .get(n.p.id)
+              .some((e) => isParent(e) && (e.from === j || e.to === j)),
+        ),
+    );
+    if (!protectedLinks) return false;
+    const next = linksOf(proposed);
+    return (
+      [...linksOf(best)].every((i) => next.has(i)) &&
+      proposed.components[0].nodes.every(
+        (n) => core.has(n.p.id) || next.has(n.p.id),
+      )
+    );
+  }
+  function chronological(component) {
+    const positions = new Map(component.nodes.map((n) => [n.p.id, n]));
+    for (const n of component.nodes) {
+      const kids = edges
+        .get(n.p.id)
+        .filter((e) => isParent(e) && e.from === n.p.id)
+        .map((e) => positions.get(e.to))
+        .filter((c) => c?.p.birth)
+        .sort((a, b) => a.x - b.x);
+      for (let j = 1; j < kids.length; j++) {
+        const a = kids[j - 1].p.birth,
+          b = kids[j].p.birth;
+        const years =
+          Number(a.match(/^-?\d+/)?.[0]) - Number(b.match(/^-?\d+/)?.[0]);
+        if (years > 0 || (years === 0 && a.padEnd(10, "9") > b.padEnd(10, "9")))
+          return false;
+      }
+    }
+    return true;
+  }
+  // Bound speculative layouts only. All mandatory relatives were placed above.
+  let budget = compact ? 0 : 60;
+  function test(ids) {
+    if (!ids.length || budget <= 0) return;
+    if (ids.length > 12) {
+      test(ids.slice(0, 12));
+      if (budget > 0) test(ids.slice(12));
+      return;
+    }
+    budget -= Math.max(1, Math.ceil(picked.size / 48));
+    const group = new Set([...picked, ...ids]);
+    const proposed = layout(group, mustRoute);
+    const hidden = (g) =>
+      g.components.reduce(
+        (s, c) =>
+          s + c.nodes.reduce((n, node) => n + (node.p.continued || 0), 0),
+        0,
+      );
+    if (
+      valid(proposed, group.size) &&
+      chronological(proposed.components[0]) &&
+      (!mustRoute || (hidden(proposed) <= hidden(best) && preserved(proposed)))
+    ) {
+      for (const i of ids) picked.add(i);
+      best = proposed;
+    } else if (ids.length > 1) {
+      const split = Math.ceil(ids.length / 2);
+      test(ids.slice(0, split));
+      test(ids.slice(split));
+    }
+  }
+  // Test close unions first, then expand outwards without losing the core.
+  const tested = new Set();
+  let previous;
+  do {
+    previous = picked.size;
+    for (const partners of [true, false]) {
+      const candidates = new Set();
+      for (const p of picked)
+        for (const q of relatives(
+          p,
+          edges.get(p).filter((l) => spouse(l) === partners),
+        ))
+          if (!picked.has(q) && !tested.has(q)) candidates.add(q);
+      for (const q of candidates) tested.add(q);
+      test([...candidates]);
+    }
+  } while (picked.size > previous);
+  for (const n of best.components.flatMap((c) => c.nodes)) {
+    const hiddenIds = core.has(n.p.id)
+      ? []
+      : [
+          ...new Set([
+            ...(n.p.hiddenIds || []).filter((i) => !picked.has(i)),
+            ...relatives(n.p.id, edges.get(n.p.id)).filter(
+              (i) => !picked.has(i),
+            ),
+          ]),
+        ];
+    n.p = { ...n.p, hiddenIds, continued: hiddenIds.length };
+  }
+  return best;
+}
+let focusModel, focusId, localLayout;
+let landscape,
+  modelRef,
+  packed,
+  ratio,
+  zoomToSelection = false;
+function highlightLineage(layout, model, id) {
+  if (layout.highlight === id) return;
+  layout.highlight = id;
+  const direct = new Set([id]);
+  for (const up of [true, false]) {
+    const adj = new Map();
+    for (const e of model.links.filter(isParent)) {
+      const a = up ? e.to : e.from,
+        b = up ? e.from : e.to;
+      if (!adj.has(a)) adj.set(a, []);
+      adj.get(a).push(b);
+    }
+    const seen = new Set([id]);
+    for (const a of seen)
+      for (const b of adj.get(a) || []) {
+        seen.add(b);
+        direct.add(b);
+      }
+  }
+  for (const c of layout.components) {
+    const at = new Map(
+      c.nodes
+        .filter((n) => direct.has(n.p.id))
+        .map((n) => [n.x + "," + n.y, n.p.id]),
+    );
+    c.lit = c.svg.replace(
+      /<g data-parents="(\d+)"[^>]*>.*?<\/g>/g,
+      (group, count) => {
+        const paths = [
+          ...group.matchAll(/ d="M([-\d.]+) ([-\d.]+) V([-\d.]+)([^"]*)"/g),
+        ];
+        if (!paths.length) return group;
+        const [, cx, y, bar] = paths.shift();
+        const parentXs =
+          count === "1"
+            ? [cx]
+            : group.match(/ d="M([-\d.]+) [-\d.]+ H([-\d.]+)"/)?.slice(1) || [];
+        if (!parentXs.some((x) => at.has(x + "," + y))) return group;
+        const xs = paths
+          .filter(([, x, , v]) => at.has(x + "," + v))
+          .map((p) => Number(p[1]));
+        if (!xs.length) return group;
+        const d =
+          "M" +
+          cx +
+          " " +
+          y +
+          " V" +
+          bar +
+          " M" +
+          Math.min(+cx, ...xs) +
+          " " +
+          bar +
+          " H" +
+          Math.max(+cx, ...xs);
+        return group.replace(
+          /<path fill="none" [^>]+?d="M([-\d.]+) ([-\d.]+) V([-\d.]+)([^"]*)"\/>/g,
+          (path, x, a, b, rest) => {
+            const strong = path
+              .replace('stroke-width="1.8"', 'stroke-width="4.4"')
+              .replace("#709585", "#155746");
+            return rest
+              ? path + strong.replace(/ d="[^"]+"/, ' d="' + d + '"')
+              : xs.includes(+x)
+                ? strong
+                : path;
+          },
+        );
+      },
+    );
+  }
+}
+let layoutWorker,
+  busyLayout = false,
+  failedWorker = false,
+  workerModel;
+function sameNeighborhood(previous, next, layout) {
+  const ids = new Set([
+    ...layout.loose.map((p) => p.id),
+    ...layout.components.flatMap((c) => c.nodes.map((n) => n.p.id)),
+  ]);
+  const relevant = (e) => ids.has(e.from) || ids.has(e.to);
+  const subset = (g) => [
+    g.people.filter((p) => ids.has(p.id)),
+    g.links.filter(relevant),
+  ];
+  return JSON.stringify(subset(previous)) === JSON.stringify(subset(next));
+}
+function prepareLayout(focused) {
+  if (
+    focused &&
+    focusId === selected &&
+    focusModel &&
+    focusModel !== graph &&
+    sameNeighborhood(focusModel, graph, localLayout)
+  )
+    focusModel = graph;
+  const id = focused ? selected : null;
+  if (focused ? focusModel === graph && focusId === id : modelRef === graph)
+    return true;
+  const model = graph;
+  function accept(value) {
+    if (focused) {
+      focusModel = model;
+      focusId = id;
+      localLayout = value;
+    } else {
+      landscape = value;
+      modelRef = model;
+    }
+    packed = null;
+  }
+  if (
+    failedWorker ||
+    model.people.length < 500 ||
+    typeof Worker === "undefined"
+  ) {
+    accept(focused ? clearBranch(model, id) : forestLayout(model, false, true));
+    return true;
+  }
+  if (!busyLayout) {
+    if (!layoutWorker) {
+      layoutWorker = new Worker("/forest.js");
+      lifecycle.signal.addEventListener(
+        "abort",
+        () => layoutWorker.terminate(),
+        { once: true },
+      );
+      layoutWorker.onerror = () => {
+        failedWorker = true;
+        busyLayout = false;
+        layoutWorker.terminate();
+        draw();
+      };
+    }
+    busyLayout = true;
+    layoutWorker.onmessage = ({ data }) => {
+      busyLayout = false;
+      if (model === graph) accept(data);
+      draw();
+    };
+    layoutWorker.postMessage({
+      id,
+      model: workerModel === model ? null : model,
+    });
+    workerModel = model;
+  }
+  $("#caption").textContent = "Disposition en cours…";
+  stage.setAttribute("aria-busy", "true");
+  return false;
+}
+if (
+  typeof WorkerGlobalScope !== "undefined" &&
+  self instanceof WorkerGlobalScope
+) {
+  importScripts("/geometry.js");
+  self.isParent = (e) => e.kind === "parent" || e.kind === "adoptive";
+  let current;
+  const recent = new Map();
+  self.onmessage = ({ data: { id, model } }) => {
+    if (model) {
+      current = model;
+      recent.clear();
+    }
+    if (!recent.has(id)) {
+      recent.set(
+        id,
+        id ? clearBranch(current, id) : forestLayout(current, false, true),
+      );
+      if (recent.size > 6) recent.delete(recent.keys().next().value);
+    }
+    self.postMessage(recent.get(id));
+  };
+}
+function tree() {
+  const focused = tab === "circle" ? pos.k > 1 : zoomToSelection;
+  if (!prepareLayout(focused)) return;
+  stage.removeAttribute("aria-busy");
+  const aspect = width / Math.max(1, height - 52);
+  const layout = focused ? localLayout : landscape;
+  highlightLineage(layout, graph, selected);
+  if (tab === "circle") {
+    radial(layout);
+    showDeferred(layout);
+    return;
+  }
+  if (!packed || packed.source !== layout || (fit && aspect !== ratio)) {
+    packed = packForest(layout, aspect);
+    packed.source = layout;
+    ratio = aspect;
+  }
+  const { w, h, points, blocks, loose, freeY } = packed;
+  const scale = Math.min((width - 20) / w, (height - 60) / h, 1.05);
+  if (fit) {
+    pos.k = scale;
+    pos.x = 0;
+    pos.y = -21;
+    fit = false;
+    if (zoomToSelection) {
+      const n = points.get(selected);
+      pos.k = Math.max(scale, Math.min(0.86, width / 850));
+      pos.x = -n.x * pos.k;
+      pos.y = -n.y * pos.k - 20;
+    }
+  }
+  const k = pos.k,
+    X = width / 2 + pos.x,
+    Y = height / 2 + pos.y;
+  let paths = "",
+    cards = "",
+    visible = 0;
+  if (k >= 0.04 || zoomToSelection)
+    for (const c of blocks) {
+      const x = X + c.cx * k,
+        y = Y + c.cy * k;
+      if (
+        x + (c.w * k) / 2 < 0 ||
+        x - (c.w * k) / 2 > width ||
+        y + (c.h * k) / 2 < 0 ||
+        y - (c.h * k) / 2 > height
+      )
+        continue;
+      paths +=
+        '<g transform="translate(' +
+        x +
+        " " +
+        y +
+        ") scale(" +
+        k +
+        ')">' +
+        (c.lit || c.svg) +
+        "</g>";
+    }
+  for (const { p, x, y } of points.values()) {
+    const u = X + k * x,
+      v = Y + k * y;
+    if (
+      !zoomToSelection &&
+      (u + 90 * k < 0 ||
+        u - 90 * k > width ||
+        v + 53 * k < 0 ||
+        v - 53 * k > height)
+    )
+      continue;
+    visible++;
+    cards += forestCard(p, u, v, k, p.id === selected);
+  }
+  const separator = Y + (freeY - h / 2 - 24) * k;
+  stage.innerHTML =
+    '<g class="branches ' +
+    (k < 0.32 && !zoomToSelection ? "distant" : "") +
+    '">' +
+    paths +
+    "</g>" +
+    (loose.length && blocks.length
+      ? '<path stroke="#dfc5a5" stroke-dasharray="4 5" d="M' +
+        (X - (w * k) / 2) +
+        " " +
+        separator +
+        "h" +
+        w * k +
+        '"/>'
+      : "") +
+    cards;
+  stage.dataset.count = points.size;
+  $("#caption").textContent = zoomToSelection
+    ? points.size +
+      " / " +
+      graph.people.length +
+      " · " +
+      (points.size === 1 ? "Fiche libre" : "Branche sans croisement")
+    : visible +
+      " / " +
+      points.size +
+      " · " +
+      loose.length +
+      " fiches libres en ocre";
+  showDeferred(layout);
+  action(zoomToSelection ? "Tout l’arbre" : "Voir les proches", () => {
+    zoomToSelection = !zoomToSelection;
+    fit = true;
+    draw();
+  });
+}
+
+function alignPedigree(nodes, edges, focus) {
+  const byId = new Map(nodes.map((n) => [n.p.id, n]));
+  const row = byId.get(focus).y;
+  const parents = new Map();
+  for (const e of edges)
+    if (isParent(e)) {
+      if (!parents.has(e.to)) parents.set(e.to, []);
+      parents.get(e.to).push(e.from);
+    }
+  const direct = new Set([focus]);
+  for (const id of direct) for (const p of parents.get(id) || []) direct.add(p);
+  for (let y = row - 250; y >= Math.min(...nodes.map((n) => n.y)); y -= 250) {
+    const groups = new Map();
+    for (const [id, ps] of parents) {
+      const c = byId.get(id);
+      if (
+        c.y !== y + 250 ||
+        ps.some((p) => byId.get(p).y !== y) ||
+        ps.length > 2
+      )
+        continue;
+      const key = ps.slice().sort().join(":");
+      if (!groups.has(key)) groups.set(key, { ps, cs: [] });
+      groups.get(key).cs.push(c);
+    }
+    const chosen = new Set(),
+      units = [];
+    for (const { ps, cs } of groups.values()) {
+      if (!cs.some((c) => direct.has(c.p.id)) || ps.some((p) => chosen.has(p)))
+        continue;
+      const xs = cs.map((c) => c.x);
+      const target = (Math.min(...xs) + Math.max(...xs)) / 2;
+      const members = ps.map((p) => byId.get(p)).sort((a, b) => a.x - b.x);
+      units.push({ members, target, half: 106 * (ps.length - 1) });
+      ps.forEach((p) => chosen.add(p));
+    }
+    if (!units.length) continue;
+    units.sort((a, b) => a.target - b.target);
+    const blocks = [];
+    let min = 0;
+    for (const u of units) {
+      u.min = min += u.half;
+      const block = { sum: u.target - min, n: 1 };
+      while (
+        blocks.length &&
+        blocks.at(-1).sum / blocks.at(-1).n > block.sum / block.n
+      ) {
+        const prev = blocks.pop();
+        block.sum += prev.sum;
+        block.n += prev.n;
+      }
+      blocks.push(block);
+      min += u.half + 212;
+    }
+    let j = 0;
+    const occupied = [];
+    for (const b of blocks)
+      for (let k = 0; k < b.n; k++) {
+        const u = units[j++];
+        u.members.forEach((n, i) => {
+          n.x = u.min + b.sum / b.n - u.half + 212 * i;
+          occupied.push(n.x);
+        });
+      }
+    const rest = nodes
+      .filter((n) => n.y === y && !chosen.has(n.p.id))
+      .sort((a, b) => a.x - b.x);
+    for (const n of rest) {
+      const options = [n.x, ...occupied.flatMap((x) => [x - 212, x + 212])]
+        .filter((x) => occupied.every((a) => Math.abs(a - x) >= 211.99))
+        .sort((a, b) => Math.abs(a - n.x) - Math.abs(b - n.x));
+      n.x = options[0];
+      occupied.push(n.x);
+    }
+    const slots = rest.map((n) => n.x).sort((a, b) => a - b);
+    rest.forEach((n, i) => (n.x = slots[i]));
+  }
+}
+
+// Build the visible family from its descendants upward. Reserve only the
+// space occupied at each generation (not a rectangle for a whole branch).
+function compactDescendants(id, people, edges, core, spouse) {
+  const down = new Set([id]),
+    owner = new Map(),
+    families = new Map();
+  const kidsOf = (p) => [
+    ...new Set(
+      edges
+        .get(p)
+        .filter((e) => isParent(e) && e.from === p)
+        .map((e) => e.to),
+    ),
+  ];
+  for (const p of down)
+    for (const child of kidsOf(p))
+      if (!down.has(child)) {
+        down.add(child);
+        owner.set(child, p);
+        if (!families.has(p)) families.set(p, []);
+        families.get(p).push(child);
+      }
+  if (down.size < 2) return;
+  const used = new Set(core),
+    mate = new Map();
+  for (const p of down) {
+    const partners = new Set();
+    for (const child of families.get(p) || [])
+      for (const e of edges.get(child)) {
+        if (isParent(e) && e.to === child && e.from !== p) partners.add(e.from);
+      }
+    if (!partners.size)
+      for (const e of edges.get(p))
+        if (spouse(e)) partners.add(e.from === p ? e.to : e.from);
+    const other = [...partners].find((q) => !used.has(q));
+    if (other) {
+      mate.set(p, other);
+      used.add(other);
+    }
+  }
+  const compareAge = (a, b) => {
+    const x = people.get(a).birth || "999999",
+      y = people.get(b).birth || "999999";
+    return (
+      parseInt(x, 10) - parseInt(y, 10) ||
+      x.padEnd(10, "9").localeCompare(y.padEnd(10, "9")) ||
+      a.localeCompare(b)
+    );
+  };
+  const plans = new Map();
+  const step = 212;
+  for (const p of [...down].reverse()) {
+    const kids = (families.get(p) || []).sort(compareAge);
+    const left = [],
+      right = [],
+      children = [];
+    for (const child of kids) {
+      const sub = plans.get(child);
+      let delta = 0;
+      for (let i = 0; i < sub.left.length && i < right.length; i++)
+        delta = Math.max(delta, right[i] + step - sub.left[i]);
+      children.push({ child, delta });
+      for (let i = 0; i < sub.left.length; i++) {
+        left[i] = Math.min(left[i] ?? Infinity, delta + sub.left[i]);
+        right[i] = Math.max(right[i] ?? -Infinity, delta + sub.right[i]);
+      }
+    }
+    const siblings = families.get(owner.get(p));
+    const side = mate.has(p)
+      ? siblings?.length > 1 && siblings[0] === p
+        ? -step
+        : step
+      : 0;
+    const center = children.length
+      ? (children[0].delta + children.at(-1).delta) / 2
+      : 0;
+    const shift = side / 2 - center;
+    for (const c of children) c.delta += shift;
+    plans.set(p, {
+      children,
+      side,
+      left: [Math.min(0, side), ...left.map((x) => x + shift)],
+      right: [Math.max(0, side), ...right.map((x) => x + shift)],
+    });
+  }
+  const nodes = [],
+    add = (p, x, y) => nodes.push({ p: people.get(p), x, y });
+  const todo = [{ p: id, x: 0, y: 0 }];
+  for (const { p, x, y } of todo) {
+    add(p, x, y);
+    const { children, side } = plans.get(p);
+    if (side) add(mate.get(p), x + side, y);
+    for (const { child, delta } of children)
+      todo.push({ p: child, x: x + delta, y: y + 250 });
+  }
+  const upper = [...core].filter((p) => !down.has(p));
+  if (upper.length) {
+    const set = new Set([id, ...upper]);
+    const above = forestLayout(
+      {
+        people: [...set].map((p) => people.get(p)),
+        links: [...set].flatMap((p) =>
+          edges.get(p).filter((e) => e.from === p && set.has(e.to)),
+        ),
+      },
+      true,
+      true,
+    );
+    const comp = above.components[0],
+      root = comp?.nodes.find((n) => n.p.id === id);
+    if (!root || comp.nodes.length !== set.size) return;
+    for (const n of comp.nodes)
+      if (n !== root) {
+        let x = n.x - root.x,
+          y = n.y - root.y;
+        if (y > 0) return;
+        if (!y && x > 0 && mate.has(id)) x += step;
+        add(n.p.id, x, y);
+      }
+  }
+  const at = new Map(nodes.map((n) => [n.p.id, n]));
+  const links = [...used].flatMap((p) =>
+    edges.get(p).filter((e) => e.from === p && used.has(e.to)),
+  );
+  const rendered = links.filter(
+    (e) =>
+      !isParent(e) ||
+      !owner.has(e.to) ||
+      owner.get(e.to) === e.from ||
+      mate.get(owner.get(e.to)) === e.from,
+  );
+  const minY = Math.min(...nodes.map((n) => n.y)),
+    maxY = Math.max(...nodes.map((n) => n.y));
+  const minX = Math.min(...nodes.map((n) => n.x)),
+    maxX = Math.max(...nodes.map((n) => n.x));
+  for (const n of nodes) {
+    n.x -= (minX + maxX) / 2;
+    n.y -= (minY + maxY) / 2;
+  }
+  const svg = routeOverview(nodes, rendered, id);
+  if (!clearDrawing({ nodes, svg })) return;
+  const seen = new Set([id]);
+  for (const p of seen)
+    for (const e of edges.get(p)) {
+      if (
+        !rendered.includes(e) ||
+        (!isParent(e) && !spouse(e) && e.kind !== "sibling")
+      )
+        continue;
+      const q = e.from === p ? e.to : e.from;
+      if (!at.get(p).p.hiddenIds?.includes(q)) seen.add(q);
+    }
+  if (seen.size !== nodes.length) return;
+  const deferred = links.filter(
+    (e) =>
+      isParent(e) &&
+      (!rendered.includes(e) || at.get(e.from).p.hiddenIds?.includes(e.to)),
+  );
+  return {
+    components: [
+      {
+        nodes,
+        svg,
+        w: maxX - minX + 340,
+        h: maxY - minY + 245,
+        levels: (maxY - minY) / 250 + 1,
+      },
+    ],
+    loose: [],
+    deferred,
+  };
+}
+
+function showDeferred(layout) {
+  const pending = layout.deferred;
+  if (!pending?.length) return;
+  const b = document.createElement("button");
+  b.id = "relatedFamilies";
+  b.textContent =
+    pending.length === 1
+      ? "Voir la filiation complémentaire"
+      : "Voir les " + pending.length + " filiations complémentaires";
+  b.onclick = () => {
+    const groups = new Map();
+    for (const { to } of pending) {
+      const ps = [
+        ...new Set(
+          graph.links
+            .filter((e) => isParent(e) && e.to === to)
+            .map((e) => e.from),
+        ),
+      ].sort();
+      const key = ps.join(":");
+      if (!groups.has(key)) groups.set(key, { ps, children: new Set() });
+      groups.get(key).children.add(to);
+    }
+    const html = [...groups.values()]
+      .map(({ ps, children }) => {
+        const ids = new Set([...ps, ...children]);
+        const people = graph.people.filter((p) => ids.has(p.id));
+        const links = graph.links.filter((e) =>
+          isParent(e)
+            ? ps.includes(e.from) && children.has(e.to)
+            : ["spouse", "divorce"].includes(e.kind) &&
+              ps.includes(e.from) &&
+              ps.includes(e.to),
+        );
+        return (
+          "<h3>" +
+          ps
+            .map((id) => esc(people.find((p) => p.id === id).name))
+            .join(" et ") +
+          "</h3>" +
+          comparisonTree({ people, links }, ps[0], ps[1])
+        );
+      })
+      .join("");
+    modal(
+      "Filiations complémentaires",
+      "<p>Ces liens sont présentés séparément pour éviter les croisements dans l’arbre.</p>" +
+        html,
+    );
+  };
+  $("#caption").append(b);
+}

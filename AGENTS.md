@@ -1,5 +1,11 @@
 # Contribuer à Lignées avec un agent
 
+Pour reprendre les pistes publiques, suivre la [campagne active](campagnes/atlas-2026-12-15/README.md). Vérifier la réservation sur la branche principale. Ne pas traiter un autre lot ni changer de source sans coordination. Les tests utilisent exclusivement des données fictives.
+
+Utiliser le [serveur MCP](docs/mcp.md) pour les consultations de l’atlas public. Ne jamais lui fournir une base privée.
+
+Lire et appliquer la [stratégie d’exploration et les limites de charge](docs/exploration.md). Respecter toute pause. Une demande de consultation ou de test ne déclenche aucune collecte.
+
 Ce dépôt public contient le code et une démonstration fictive. Travailler avec les données de `examples/` uniquement. Ne publier aucune identité réelle, adresse, relation, capture privée, archive ou URL sociale personnelle dans les tests, journaux, issues, commits ou PR.
 
 1. Lire [l’architecture](docs/architecture.md) et [les règles de preuve](docs/contributions.md).

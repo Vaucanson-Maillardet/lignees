@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lignées · Atlas public</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="/style.css" />
+  <script defer src="/geometry.js"></script>
+  <script defer src="/forest.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><svg viewBox="0 0 40 40" width="36" height="36" aria-hidden="true">
+      <path d="M20 35V16M20 25C8 25 6 18 6 12C16 12 20 18 20 25ZM20 25C32 25 34 18 34 12C24 12 20 18 20 25ZM20 17Q12 10 20 4Q28 10 20 17ZM12 35H28"/>
+    </svg>Lignées</div>
+    <nav aria-label="Vues de l’atlas">
+      <button data-tab="tree" aria-pressed="true">Arbre</button>
+      <button data-tab="catalog" aria-pressed="false">Fiches</button>
+      <button data-tab="circle" aria-pressed="false">Cercle</button>
+      <button data-tab="time" aria-pressed="false">Chronologie</button>
+      <button data-tab="map" aria-pressed="false">Carte</button>
+      <button id="network">Réseau</button>
+    </nav>
+    <div id="state" role="status">Connexion…</div>
+  </header>
+  <div class="stats" aria-label="Exploration en direct">
+    <dl>
+      <div><dt>Personnes</dt><dd id="total">—</dd></div>
+      <div><dt>Relations</dt><dd id="relations">—</dd></div>
+      <div class="queueStat"><dt>À explorer</dt><dd><button id="queueHistory" aria-label="Évolution des références à explorer"><span id="pending">—</span> <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16"><path d="M2 14L7 9L11 12L18 5M13 5H18V10" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></button></dd></div>
+      <div><dt>Fiches / min</dt><dd id="speed">—</dd></div>
+      <div><dt>Dernière fiche</dt><dd><button id="latest" disabled>—</button></dd></div>
+    </dl>
+    <div class="meter" role="progressbar" aria-label="Objectif de dix mille personnes" aria-valuemin="0" aria-valuemax="10000"><i></i></div>
+  </div>
+  <main>
+    <section class="atlas" aria-label="Atlas public">
+      <div class="tools">
+        <button id="find" aria-label="Chercher une personne">Rechercher</button>
+        <button id="reopen" hidden aria-label="Rouvrir la fiche">Fiche</button>
+        <button id="spectate" aria-pressed="false" title="Suivre les nouvelles personnes">Spectateur</button>
+        <div class="zoom">
+          <button id="locate" aria-label="Zoomer sur la personne sélectionnée" title="Zoomer sur la personne sélectionnée"></button>
+          <button id="minus" aria-label="Dézoomer" title="Dézoomer"></button>
+          <span id="percent">100 %</span>
+          <button id="plus" aria-label="Zoomer" title="Zoomer"></button>
+          <button id="reset" aria-label="Recentrer" title="Recentrer"></button>
+        </div>
+      </div>
+      <section id="workspace" aria-label="Graphe de parenté">
+        <svg id="stage" xmlns="http://www.w3.org/2000/svg" aria-label="Visualisation interactive"></svg>
+        <div id="events" hidden></div>
+        <div id="empty">Chargement du graphe…</div>
+        <div id="caption"></div>
+        <button id="action" hidden></button>
+      </section>
+    </section>
+    <aside id="detail" aria-label="Fiche individuelle"></aside>
+  </main>
+  <dialog aria-labelledby="modal-heading"></dialog>
+</body>
+</html>

@@ -1,0 +1,140 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { init, plan, overloaded } from "../live/collect.mjs";
+test("Charge CPU, réserve absolue et relative de mémoire", () => {
+  const gb = 1024 ** 3;
+  assert.equal(overloaded(0.2, 4 * gb, 16 * gb), false);
+  assert.equal(overloaded(0.7, 4 * gb, 16 * gb), true);
+  assert.equal(overloaded(0.2, 0.8 * gb, 4 * gb), true);
+  assert.equal(overloaded(0.2, 2 * gb, 16 * gb), true);
+});
+import { traversal } from "../live/traversal.mjs";
+test("Ancêtres avant descendants, retour arrière, reprise et arbres indépendants", () => {
+  const db = init(":memory:");
+  db.exec("DELETE FROM queue");
+  for (const id of ["Q11", "Q12", "Q13", "Q14", "Q15", "Q16"])
+    db.prepare("insert into queue(id,priority) values(?,1)").run(id);
+  for (const [a, b] of [
+    ["Q12", "Q11"],
+    ["Q13", "Q11"],
+    ["Q14", "Q12"],
+    ["Q11", "Q15"],
+  ])
+    db.prepare("insert into edges(a,b,kind,source) values(?,?,'parent',?)").run(
+      a,
+      b,
+      a + b,
+    );
+  let work = plan(db, "first");
+  const order = [];
+  for (let i = 0; i < 6; i++) {
+    const item = work.next();
+    if (i === 2) {
+      assert.throws(() => plan(db, "other").next(), /réservée/);
+      work.release();
+      work = plan(db, "other");
+      assert.equal(work.next().seq, item.seq);
+    }
+    order.push(item.id);
+    db.prepare("update queue set state='done' where id=?").run(item.id);
+    work.advance(item);
+  }
+  assert.deepEqual(order, ["Q11", "Q12", "Q14", "Q13", "Q15", "Q16"]);
+  assert.equal(work.next(), null);
+  assert.equal(
+    db.prepare("select count(*) n from walks where state='exhausted'").get().n,
+    2,
+  );
+  db.close();
+});
+test("Cycle, source indépendante, réservation expirée et branche à revoir", () => {
+  const db = init(":memory:");
+  const a = traversal(db, "alpha", "a"),
+    b = traversal(db, "alpha", "b"),
+    c = traversal(db, "beta", "c");
+  const row = a.next(() => "root", 100);
+  assert.equal(c.next(() => "root", 100).id, "root");
+  const resume = b.next(() => null, 281);
+  assert.throws(() => a.finish(row, []), /perdue/);
+  b.finish(resume, ["child", "child"]);
+  b.finish(
+    b.next(() => null, 282),
+    ["root"],
+    "review",
+  );
+  assert.equal(
+    b.next(() => null, 283),
+    null,
+  );
+  assert.equal(
+    db.prepare("select state from walks where source='alpha'").get().state,
+    "review",
+  );
+  db.close();
+});
+test("Débit prudent par défaut et une lecture par seconde au maximum", async () => {
+  const { intervalMs } = await import("../live/collect.mjs");
+  assert.equal(intervalMs("10"), 6000);
+  assert.equal(intervalMs("3"), 20000);
+  assert.equal(intervalMs("60"), 1000);
+  assert.equal(overloaded(0.7, 2 * 1024 ** 3, 16 * 1024 ** 3, true), false);
+  assert.equal(overloaded(0.8, 2 * 1024 ** 3, 16 * 1024 ** 3, true), true);
+  for (const value of [undefined, 0, "61", "abc"])
+    assert.equal(intervalMs(value), 12000);
+});
+test("Identité sans décès, visibilité et dates inconnues", async () => {
+  const { ingest } = await import("../live/collect.mjs");
+  const db = init(":memory:");
+  const claim = (value, id) => ({
+    id,
+    rank: "normal",
+    mainsnak: { datavalue: { value } },
+  });
+  const entry = (id, claims) => ({
+    id,
+    lastrevid: 15,
+    labels: { fr: { value: "Exemple " + id } },
+    claims: { P31: [claim({ id: "Q5" }, "type")], ...claims },
+  });
+  ingest(
+    db,
+    entry("Q11", {
+      P569: [claim({ time: "+1750-00-00T00:00:00Z", precision: 9 }, "old")],
+    }),
+  );
+  ingest(db, entry("Q12", {}));
+  ingest(
+    db,
+    entry("Q13", {
+      P570: [
+        { id: "death", rank: "normal", mainsnak: { snaktype: "somevalue" } },
+      ],
+    }),
+  );
+  assert.equal(
+    db.prepare("select count(*) n from people where death is null").get().n,
+    2,
+  );
+  assert.equal(db.prepare("select id from protected_people").get().id, "Q12");
+  assert.equal(
+    db.prepare("select birth from people where id='Q13'").get().birth,
+    null,
+  );
+  db.close();
+});
+
+import { discovery } from "../live/server.mjs";
+test("Réseau documentaire public distinct des liens familiaux", () => {
+  const db = init(":memory:");
+  db.exec(
+    "delete from queue; insert into people(id,name,normalized,source,facts) values('Q1','A','a','s','[]'),('Q2','B','b','s','[]');insert into queue(id,origin) values('Q2','Q1'),('Q3','Q1')",
+  );
+  assert.deepEqual(
+    discovery(db, "Q1").outgoing.map((x) => x.id),
+    ["Q2"],
+  );
+  assert.equal(discovery(db, "Q2").incoming[0].first, true);
+  assert.equal(discovery(db, "Q3"), null);
+  assert.equal(db.prepare("select count(*) n from links").get().n, 0);
+  db.close();
+});

@@ -19,6 +19,9 @@ coverage/
 !examples/demo.json
 *.html
 !ui/index.html
+!live/web/index.html
+*.jsonl
+*.jsonl.gz
 *.wasm
 *.png
 *.jpg

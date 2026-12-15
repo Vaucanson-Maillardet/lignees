@@ -1,0 +1,289 @@
+// Vérification locale et isolée du flux, sans accès à la base de production.
+import { chromium, expect } from "@playwright/test";
+import { DatabaseSync } from "node:sqlite";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { once } from "node:events";
+import { liveServer } from "../server.mjs";
+
+const demo = JSON.parse(
+  await readFile(new URL("../../examples/demo.json", import.meta.url)),
+);
+const schema = await readFile(
+  new URL("../schema.sql", import.meta.url),
+  "utf8",
+);
+const browser = await chromium.launch({
+  channel: process.env.BROWSER_CHANNEL || undefined,
+});
+try {
+  for (const [width, height] of [
+    [1280, 800],
+    [390, 844],
+  ]) {
+    const folder = await mkdtemp(join(tmpdir(), "lignees-ui-"));
+    const file = join(folder, "test.sqlite");
+    const db = new DatabaseSync(file);
+    db.exec(schema);
+    const server = await liveServer(file, 100);
+    const page = await browser.newPage({
+      viewport: { width, height },
+      locale: "fr-FR",
+    });
+    try {
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(String(error)));
+      let navigations = 0;
+      page.on("framenavigated", () => navigations++);
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      await page.goto(
+        "http://127.0.0.1:" + server.address().port + "/?id=iris",
+      );
+      const $ = (selector) => page.locator(selector);
+      await expect($("#total")).toHaveText("0");
+      await $("#queueHistory").click();
+      await expect($(".qHeader span")).toHaveCount(5);
+      await expect($(".qLine")).toBeVisible();
+      expect(
+        await $("dialog").evaluate((el) => el.scrollWidth === el.clientWidth),
+      ).toBe(true);
+      await $("#close").click();
+      expect(
+        await page.evaluate(() => [
+          life({ birth: "-0006", death: "0030" }),
+          euro("0066-05-04"),
+          euro("1926-04-21"),
+        ]),
+      ).toEqual([
+        "6 av. J.-C. – 30 ap. J.-C.",
+        "04/05/66 ap. J.-C.",
+        "21/04/1926",
+      ]);
+      const source = "https://example.invalid/";
+      for (const p of demo.places)
+        db.prepare("INSERT INTO labels VALUES(?,?,?,?,?)").run(
+          p.id,
+          p.label,
+          p.lat,
+          p.lon,
+          source,
+        );
+      const ids = new Set();
+      function add(p) {
+        ids.add(p.id);
+        const facts = demo.facts
+          .filter((f) => f.person === p.id)
+          .map((f) => ({
+            ...f,
+            kind:
+              f.kind === "birth"
+                ? "birthPlace"
+                : f.kind === "death"
+                  ? "deathPlace"
+                  : f.kind,
+            target: f.place,
+            source,
+          }));
+        if (p.id === "iris")
+          facts.push(
+            ...["Adresse", "Ville"].map((value) => ({
+              kind: "birthPlace",
+              label: "Lieu de naissance",
+              value,
+              source,
+            })),
+          );
+        db.prepare(
+          "INSERT INTO people(id,name,normalized,birth,death,source,facts) VALUES (?,?,?,?,?,?,?)",
+        ).run(
+          p.id,
+          p.name,
+          p.name.toLowerCase(),
+          facts.find((f) => f.kind === "birthPlace")?.date || null,
+          facts.find((f) => f.kind === "deathPlace")?.date || null,
+          source,
+          JSON.stringify(facts),
+        );
+        db.prepare("INSERT INTO changes(id) VALUES (?)").run(p.id);
+      }
+      const people = demo.people.filter((p) => p.visibility === "public"),
+        last = people.pop();
+      db.exec("BEGIN");
+      people.forEach(add);
+      db.exec(
+        "INSERT INTO links(a,b,kind,source,evidence) VALUES ('iris','lou','sibling','https://example.invalid/','[]')",
+      );
+      for (const e of demo.links)
+        if (ids.has(e.from) && ids.has(e.to))
+          db.prepare(
+            "INSERT INTO links(a,b,kind,source,evidence) VALUES (?,?,?,?,?)",
+          ).run(e.from, e.to, e.kind, source, "[]");
+      db.exec("COMMIT");
+      await expect($("#detail h1")).toHaveText(people[0].name);
+      const sample = await $("#portrait").screenshot();
+      await $("#portrait").click();
+      await $("#photoFile").setInputFiles({
+        name: "test.png",
+        mimeType: "image/png",
+        buffer: sample,
+      });
+      await expect($("#portrait img")).toBeVisible();
+      await $("#portrait").click();
+      await $("#removePhoto").click();
+      await expect($("#portrait img")).toHaveCount(0);
+      await expect($("#stage [data-id='iris']")).toBeVisible();
+      await expect($("#detail")).toContainText("Fratrie");
+      await expect($("#stage [data-kind=sibling]")).toHaveCount(0);
+      await expect($("#detail")).toContainText("Adresse");
+      await expect($("#detail")).toContainText("Ville");
+      await expect($("#detail [data-event=birth]")).toHaveCount(1);
+      await $("#dismiss").click();
+      await expect($("#detail")).toBeHidden();
+      await $("#reopen").click();
+      await expect($("#detail")).toBeVisible();
+      await $("[data-tab=catalog]").click();
+      await expect($("#stage [data-id]")).toHaveCount(people.length);
+      await $("#action").click();
+      await expect($("#action")).toContainText("Toutes les fiches");
+      await $("[data-tab=tree]").click();
+      await expect($("#stage [data-id=iris]")).toBeVisible();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width);
+      await $("#plus").click();
+      const box = await $("#stage").boundingBox();
+      await page.mouse.move(box.x + 8, box.y + 55);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 58, box.y + 75, { steps: 5 });
+      await page.mouse.up();
+      await expect($("#stage")).toHaveAttribute("data-x", "50");
+      const camera = () =>
+        $("#stage").evaluate((el) => ({
+          x: el.dataset.x,
+          y: el.dataset.y,
+          k: el.dataset.zoom,
+        }));
+      const before = await camera();
+      db.exec("BEGIN");
+      add(last);
+      for (const e of demo.links)
+        if (
+          (e.to === last.id || e.from === last.id) &&
+          ids.has(e.from) &&
+          ids.has(e.to)
+        )
+          db.prepare(
+            "INSERT INTO links(a,b,kind,source,evidence) VALUES (?,?,?,?,?)",
+          ).run(e.from, e.to, e.kind, source, "[]");
+      db.exec("COMMIT");
+      await expect($("#latest")).toHaveText(last.name);
+      await expect($("#detail")).toContainText(last.name);
+      expect(await camera()).toEqual(before);
+      await $("[data-tab=circle]").click();
+      await expect($("#stage circle[data-id=iris]")).toBeVisible();
+      await expect($("#stage [data-kind=sibling]")).toHaveCount(0);
+      for (let i = 0; i < 5; i++) await $("#plus").click();
+      await expect($("#stage rect").first()).toBeVisible();
+      await $("[data-tab=time]").click();
+      await expect($("#caption")).toContainText("événement");
+      await expect($("#events")).toContainText("1908");
+      await $("[data-tab=map]").click();
+      await expect($("#stage path").first()).toBeAttached();
+      await expect($("#stage [data-group]").first()).toBeVisible();
+      await $("#action").click();
+      await expect($("#action")).toContainText("sélection");
+      await $("[data-tab=tree]").click();
+      await $("#compare").click();
+      await $("dialog input").fill("iris");
+      await $("dialog [data-id=iris]").click();
+      await expect($("dialog h2")).toHaveText("Lien de parenté");
+      await $("#close").click();
+      await $("#find").click();
+      await $("dialog input").fill("lou");
+      await $("dialog [data-id=lou]").click();
+      await expect($("#stage")).toHaveAttribute("data-focus", "lou");
+      await $("#spectate").click();
+      await expect($("#stage")).toHaveAttribute("data-focus", last.id);
+      await $("#spectate").click();
+      db.exec("BEGIN");
+      for (let i = 0; i < 510; i++)
+        add({ id: "test" + i, name: "Exemple " + i });
+      db.exec("COMMIT");
+      await page.waitForFunction(
+        () => graph?.people.length >= 510 && !busyLayout && !renderFrame,
+      );
+      await $("#reset").click();
+      await expect($("#stage [data-id]")).toHaveCount(ids.size);
+      expect(await page.evaluate(() => !!layoutWorker && !failedWorker)).toBe(
+        true,
+      );
+      await $("#plus").click();
+      await page.waitForFunction(() => !gestureBase && !renderFrame);
+      await expect($("#stage")).toHaveAttribute("data-focus", last.id);
+      await page.route("**/api/network*", (route) =>
+        route.fulfill({
+          json: {
+            people: Array.from({ length: 300 }, (_, i) => ({
+              id: String(i),
+              name: "Exemple " + i,
+            })),
+            links: Array.from({ length: 299 }, (_, i) => ({
+              a: String(i < 40 ? 0 : i),
+              b: String(i + 1),
+              kind: "parent",
+            })),
+          },
+        }),
+      );
+      await page.evaluate(() => {
+        const proto = CanvasRenderingContext2D.prototype,
+          arc = proto.arc,
+          clear = proto.clearRect;
+        proto.clearRect = function (...args) {
+          if (this.canvas.closest("#wikinet")) window.networkDots = [];
+          return clear.apply(this, args);
+        };
+        proto.arc = function (x, y, r, ...args) {
+          if (this.canvas.closest("#wikinet") && this.globalAlpha === 1)
+            window.networkDots.push({ x, y, r });
+          return arc.call(this, x, y, r, ...args);
+        };
+      });
+      await $("#network").click();
+      await page.waitForFunction(() => window.networkDots?.length > 0);
+      const result = await page.evaluate(() => {
+        const dots = window.networkDots;
+        let gap = Infinity;
+        for (let i = 0; i < dots.length; i++)
+          for (let j = 0; j < i; j++) {
+            const u = dots[i],
+              v = dots[j];
+            gap = Math.min(gap, Math.hypot(u.x - v.x, u.y - v.y) - u.r - v.r);
+          }
+        return { gap, count: dots.length, ratio: dots[0].r / dots[1].r };
+      });
+      expect(result.count).toBe(300);
+      expect(result.gap).toBeGreaterThan(0);
+      expect(result.ratio).toBeCloseTo(40);
+      await page.keyboard.press("Escape");
+      expect(navigations).toBe(1);
+      expect(errors).toEqual([]);
+      console.log(
+        width +
+          " × " +
+          height +
+          " · flux, caméra, vues, recherche, parenté et spectateur validés",
+      );
+    } finally {
+      await page.close();
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+      db.close();
+      await rm(folder, { recursive: true, force: true });
+    }
+  }
+} finally {
+  await browser.close();
+}
