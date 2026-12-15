@@ -330,12 +330,17 @@ function openQueue() {
       return;
     }
     box.innerHTML = ranked
-      ? "<strong>Le plus de proches à explorer</strong>"
+      ? "<strong>Branches à potentiel</strong>"
       : "<strong>Branches au hasard</strong>";
     for (const p of picks) {
       const b = document.createElement("button");
       b.textContent =
         p.name +
+        (p.bridges
+          ? " · " +
+            p.bridges +
+            (p.bridges === 1 ? " pont possible" : " ponts possibles")
+          : "") +
         (p.pending
           ? " · " + p.pending + (p.pending === 1 ? " piste" : " pistes")
           : "");
@@ -484,7 +489,7 @@ async function queueSeries(before = 0, all = false) {
       '">' +
       time(last.at) +
       "</text></svg>" +
-      '<div class="qReadout" aria-live="polite"></div><div class="movements"><div class="qHeader"><span>Date et heure</span><span>Personne explorée</span><span title="Nouvelles références à vérifier">Pistes ajoutées</span><span title="Références sorties de la file après examen">Pistes retirées de la file</span><span title="Ajouts moins retraits">Variation nette</span></div>' +
+      '<div class="qReadout" aria-live="polite"></div><div class="movements"><div class="qHeader"><span>Date et heure</span><span>Origine du mouvement</span><span title="Nouvelles références à vérifier">Pistes ajoutées</span><span title="Références sorties de la file après examen">Pistes retirées de la file</span><span title="Ajouts moins retraits">Variation nette</span></div>' +
       events
         .map(
           (p) =>
@@ -495,7 +500,7 @@ async function queueSeries(before = 0, all = false) {
             "><time>" +
             time(p.at) +
             "</time><span>" +
-            esc(p.name || "Sans fiche publique") +
+            esc(p.name || p.reason || "Référence sans fiche") +
             "</span><b>+" +
             fmt(p.added) +
             "</b><i>−" +
@@ -518,7 +523,7 @@ async function queueSeries(before = 0, all = false) {
         (p.added == null
           ? " · Relevé"
           : " · " +
-            (p.name || "Sans fiche publique") +
+            (p.name || p.reason || "Référence sans fiche") +
             " · " +
             signed(p.added - p.removed));
     };

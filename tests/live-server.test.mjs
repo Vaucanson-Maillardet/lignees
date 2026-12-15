@@ -305,3 +305,18 @@ test("Cartes privées anonymes sans fiche ouvrable ni données de source", async
   assert.equal((await get("stats")).protectedCount, 2);
   assert.deepEqual(await get("search?q=Q987654321"), []);
 });
+
+test("Le graphique distingue les reclassements, les identités à revoir et les fiches privées", async (t) => {
+  const { db, get } = await fixture(t);
+  db.exec(`insert into protected_people values('secret','prive');
+ insert into review values('secret2','identity','prive');
+ insert into queue(id,origin) values('Q8','secret'),('Q9','secret2');
+ insert into queue_events(at,actor,delta,total) values(unixepoch(),'system:legacy',1,4)`);
+  const { events } = await get("queue-history");
+  assert.deepEqual(
+    events.slice(0, 3).map((e) => e.reason),
+    ["Pistes reclassées", "Identité à vérifier", "Fiche privée"],
+  );
+  assert.ok(events.every((e) => e.id === null));
+  assert.doesNotMatch(JSON.stringify(events), /secret|prive|system:legacy/);
+});

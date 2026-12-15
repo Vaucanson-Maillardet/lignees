@@ -1,3 +1,4 @@
+import { branchScores } from "./branches.mjs";
 import { contributors } from "./metrics.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { init } from "./collect.mjs";
@@ -163,6 +164,7 @@ export function snapshot(src, out) {
     if (ids.has(r.id)) done.run(r.id, ids.has(r.origin) ? r.origin : null);
   const add = out.prepare("insert into campaign values(?,?,?)");
   const pending = out.prepare("insert into queue(id,priority) values(?,?)");
+  const queued = new Set();
   let pos = 0;
   for (const r of rows(`select q.id,q.priority from queue q left join
  (select id,max(seq) seq from frontier where source='wikidata' group by id) f on f.id=q.id
@@ -171,8 +173,14 @@ export function snapshot(src, out) {
     if (!safe(r.id) || ids.has(r.id)) continue;
     requireSafe([0, 1, 2, 9].includes(r.priority));
     pending.run(r.id, r.priority);
+    queued.add(r.id);
     add.run(++pos, r.id, Math.ceil(pos / 100));
   }
+  out.exec(
+    "create table branch_totals(id text primary key,pending integer,bridges integer)",
+  );
+  const summarize = insert(out, "branch_totals", "id,pending,bridges");
+  for (const row of branchScores(src, ids, queued)) summarize(row);
   out.exec(
     "delete from link_counts;insert into link_counts(at,total) select unixepoch(),count(*) from links;delete from queue_events; delete from queue_samples;insert into queue_samples select unixepoch(),count(*) from campaign;insert into meta values('status','Instantané public'),('seeds','1');insert into changes select rowid,id from people;",
   );

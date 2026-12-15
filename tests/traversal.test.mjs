@@ -189,3 +189,35 @@ test("Une entité hors périmètre ne prolonge pas une branche généalogique", 
   e.claims.P31.push(ref("Q5"));
   assert.deepEqual(familyReferences(e), ["Q101"]);
 });
+import { deferLegacy } from "../live/defer-legacy.mjs";
+test("Reclassement des pistes anciennes sans perdre les preuves, la réservation ni les autres sources", (t) => {
+  const db = init(":memory:");
+  t.after(() => db.close());
+  const walk = traversal(db, "wikidata", "worker");
+  db.exec(`insert into frontier(source,root,id,depth) values
+ ('wikidata','Q1','Q2',1),('wikidata','Q1','Q3',2),('wikidata','Q1','Q3',3),
+ ('wikidata','Q1','Q4',1),('archive','Q1','Q5',1),('wikidata','Q1','Q6',2);
+ insert into edges(a,b,kind,source) values('Q2','Q1','parent','proof');
+ insert into queue(id,priority) values('Q4',1);`);
+  const task = walk.next(() => null);
+  assert.equal(deferLegacy(db).references, 1);
+  assert.equal(db.prepare("select count(*) n from frontier").get().n, 6);
+  assert.deepEqual(deferLegacy(db, true), {
+    positions: 2,
+    references: 1,
+    applied: true,
+  });
+  assert.equal(deferLegacy(db, true).positions, 0);
+  assert.equal(
+    db.prepare("select priority from queue where id='Q3'").get().priority,
+    9,
+  );
+  assert.equal(db.prepare("select count(*) n from legacy_frontier").get().n, 2);
+  assert.equal(
+    db.prepare("select count(*) n from frontier where source='archive'").get()
+      .n,
+    1,
+  );
+  walk.finish(task, []);
+  assert.equal(walk.next(() => null).id, "Q4");
+});

@@ -1,3 +1,4 @@
+import { branchPicks } from "./branches.mjs";
 import { quality, support } from "./quality.mjs";
 import { randomUUID } from "node:crypto";
 import { frenchName, frenchText, needsFrench } from "./french.mjs";
@@ -424,19 +425,8 @@ function reader(db, wasm, addresses) {
         return contributors(db);
       case "/api/metrics":
         return metrics(db, q.get("kind") === "links");
-      case "/api/branches": {
-        const ranked = q.get("sort") === "potential";
-        const picks = sql(`WITH candidates AS (
- SELECT a id,b target FROM edges UNION SELECT b,a FROM edges)
- SELECT p.id,p.name,count(*) pending FROM candidates c JOIN people p ON p.id=c.id
- JOIN queue q ON q.id=c.target WHERE q.state='pending'
- GROUP BY p.id ORDER BY ${ranked ? "pending DESC,p.name,p.id" : "random()"} LIMIT 3`).all();
-        return picks.length || ranked
-          ? picks
-          : sql(
-              "select id,name,0 pending from people where exists(select 1 from links where a=people.id or b=people.id) order by random() limit 3",
-            ).all();
-      }
+      case "/api/branches":
+        return branchPicks(db, q.get("sort") === "potential");
       case "/api/queue-history": {
         if (
           !sql(
@@ -445,7 +435,14 @@ function reader(db, wasm, addresses) {
         )
           return { samples: [], events: [] };
         const before = Number(q.get("before")) || Number.MAX_SAFE_INTEGER;
-        const rows = sql(`SELECT e.seq,e.at,e.actor,e.delta,e.total,p.name
+        const rows = sql(`SELECT e.seq,e.at,e.actor,e.delta,e.total,p.name,
+         CASE WHEN e.actor='system:legacy' THEN 'Pistes reclassées'
+         WHEN e.actor IS NULL THEN 'Ajout sans origine renseignée'
+         WHEN p.id IS NOT NULL THEN NULL
+         ${supportsLocks ? "WHEN EXISTS(SELECT 1 FROM protected_people WHERE id=e.actor) THEN 'Fiche privée'" : ""}
+         WHEN EXISTS(SELECT 1 FROM review WHERE id=e.actor AND reason='identity') THEN 'Identité à vérifier'
+         WHEN EXISTS(SELECT 1 FROM queue WHERE id=e.actor AND state='unresolved') THEN 'Référence non résolue'
+         ELSE 'Référence sans fiche' END AS reason
          FROM queue_events e LEFT JOIN people p ON p.id=e.actor
          WHERE e.seq<? ORDER BY e.seq DESC LIMIT 2001`).all(before);
         const events = [];
@@ -459,6 +456,7 @@ function reader(db, wasm, addresses) {
               key: r.actor,
               id: r.name ? r.actor : null,
               name: r.name,
+              reason: r.reason,
               added: 0,
               removed: 0,
             };

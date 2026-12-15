@@ -35,6 +35,7 @@ for (const name of [
   "live/date.mjs",
   "live/quality.mjs",
   "live/metrics.mjs",
+  "live/branches.mjs",
   "live/web/app.js",
   "live/web/forest.js",
   "live/web/index.html",

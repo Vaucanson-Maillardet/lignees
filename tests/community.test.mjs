@@ -79,3 +79,26 @@ test("Projection publique, ordre familial et reprise bornée sans réseau", () =
     out.close();
   }
 });
+import { branchPicks } from "../live/branches.mjs";
+test("Un pont entre îlots passe avant la quantité, sans rapprochement automatique", (t) => {
+  const db = init(":memory:");
+  t.after(() => db.close());
+  db.exec(`insert into people(id,name,normalized,source,facts) values('A','A','a','test','[]'),('B','B','b','test','[]'),('C','C','c','test','[]');
+ insert into links values('A','B','parent',null,'test','[]');
+ insert into queue(id) values('X'),('Y'),('Z'),('K');
+ insert into edges(a,b,source) values('X','A','1'),('X','B','2'),('A','X','3'),('Y','B','4'),('Z','A','5'),('Z','C','6'),('K','B','7'),('K','C','8');
+ insert into protected_people values('K','test');`);
+  const picks = branchPicks(db, true);
+  assert.deepEqual(
+    picks.map((r) => [r.id, r.bridges, r.pending]),
+    [
+      ["A", 1, 2],
+      ["C", 1, 1],
+      ["B", 0, 2],
+    ],
+  );
+  assert.equal(db.prepare("select count(*) n from links").get().n, 1);
+  assert.ok(!JSON.stringify(picks).includes("K"));
+  db.exec("insert into links values('B','C','spouse',null,'test','[]')");
+  assert.ok(branchPicks(db, true).every((p) => !p.bridges));
+});
