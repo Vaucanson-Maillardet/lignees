@@ -777,7 +777,12 @@ function periodLabel(f) {
   const y = Number(year(f.date || f.value)),
     n = Math.abs(y);
   if (!n) return "Époque à préciser";
-  const era = y < 0 ? " av. J.-C." : n < 1000 ? " ap. J.-C." : "";
+  const era =
+    y < 0
+      ? " av. J.-C."
+      : n < 1000 || (n === 1000 && prec < 8)
+        ? " ap. J.-C."
+        : "";
   if (prec === 8) return "Années " + Math.floor(n / 10) * 10 + era;
   if (prec === 7 || prec === 6) {
     const unit = Math.ceil(n / (prec === 7 ? 100 : 1000));
@@ -2404,13 +2409,16 @@ function directory() {
 function eventDate(e) {
   return e.gregorian
     ? euro(e.gregorian) + " (grég.)"
-    : qualifiedDate(e.date, e.dateNote);
+    : qualifiedDate(e.date, e.dateNote) || e.period?.label || "";
 }
 function dated(a, b) {
   const x = a.gregorian || a.date,
     y = b.gregorian || b.date;
   return (
-    Number(year(x) || 99999) - Number(year(y) || 99999) ||
+    (a.period?.start ?? Number(year(x) || Number.MAX_SAFE_INTEGER)) -
+      (b.period?.start ?? Number(year(y) || Number.MAX_SAFE_INTEGER)) ||
+    (b.period?.end ?? Number.MIN_SAFE_INTEGER) -
+      (a.period?.end ?? Number.MIN_SAFE_INTEGER) ||
     String(x || "z").localeCompare(y || "z")
   );
 }
@@ -2511,7 +2519,9 @@ function timeline() {
         (e) =>
           e.id === anchor.id &&
           e.kind === anchor.kind &&
-          e.date === anchor.date &&
+          (e.date === anchor.date ||
+            e.kind === "birthPlace" ||
+            e.kind === "deathPlace") &&
           e.label === anchor.label,
       );
     const focused =

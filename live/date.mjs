@@ -70,7 +70,7 @@ function matchingDays(facts, kind) {
 }
 // A period is a display hint only. Never feed an arbitrary representative
 // year to chronological checks, the map or the sibling sort.
-function sharedPeriod(facts, kind) {
+export function sharedPeriod(facts, kind) {
   let period;
   for (const f of facts) {
     if (f.kind !== kind || f.rank === "deprecated") continue;
@@ -86,16 +86,24 @@ function sharedPeriod(facts, kind) {
     const y = Number(f.date);
     if (!y) return;
     const n = Math.abs(y);
-    const era = y < 0 ? " av. J.-C." : n < 1000 ? " ap. J.-C." : "";
-    const unit = Math.ceil(n / (precision === 7 ? 100 : 1000));
+    const span = 10 ** (9 - precision);
+    const unit = Math.ceil(n / span);
+    const low =
+      precision === 8 ? Math.floor(n / 10) * 10 : (unit - 1) * span + 1;
+    const high = low + span - 1;
+    const era = y < 0 ? " av. J.-C." : low < 1000 ? " ap. J.-C." : "";
     const label =
       (precision === 8
         ? "Années " + Math.floor(n / 10) * 10
         : unit +
           (unit === 1 ? "er" : "e") +
           (precision === 7 ? " siècle" : " millénaire")) + era;
-    if (period && period !== label) return;
-    period = label;
+    if (period && period.label !== label) return;
+    period = {
+      label,
+      start: y < 0 ? -high : Math.max(1, low),
+      end: y < 0 ? -Math.max(1, low) : high,
+    };
   }
   return period;
 }
@@ -105,7 +113,7 @@ export function dateNotes(facts, person) {
     if (!person[k]) {
       Object.assign(result, matchingDays(facts, k));
       const period = sharedPeriod(facts, k);
-      if (period) result[k + "Period"] = period;
+      if (period) result[k + "Period"] = period.label;
       continue;
     }
     const matches = facts.filter(
