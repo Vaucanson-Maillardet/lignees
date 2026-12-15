@@ -94,9 +94,85 @@ export function chronologyIssue(p, l) {
       : "Enfant né plus d’un an après le décès du parent";
 }
 
+// Allow only known vocabulary. No raw qualifier or third-party identifier
+// leaves the evidence store via this projection.
+export const relationVocabulary = {
+  adoption: ["Q20746725", "Q20746728", "Q61740757", "Q61740758", "Q130320631"],
+  foster: ["Q20747105", "Q2793701"],
+  biological: ["Q66363652", "Q110262280"],
+  legal: ["Q66363656"],
+  step: ["Q4346792"],
+  possibleFather: ["Q21152551"],
+  socialSibling: ["Q108709553"],
+  disputed: ["Q18912752", "Q104378399"],
+  hypothesis: [
+    "Q41719",
+    "Q18603603",
+    "Q30230067",
+    "Q18122778",
+    "Q32188232",
+    "Q13649246",
+  ],
+};
+function describeEvidence(raw, kind) {
+  const tags = new Set();
+  let doubt;
+  for (const proof of raw) {
+    const q = proof.qualifiers;
+    const has = (property, key) =>
+      Array.isArray(q?.[property]) &&
+      q[property].some((x) => relationVocabulary[key].includes(x?.id));
+    if (has("P5102", "disputed")) doubt = "Lien contesté";
+    else if (
+      has("P5102", "hypothesis") ||
+      (kind === "parent" && has("P1039", "possibleFather"))
+    )
+      doubt ??= "Lien hypothétique";
+    if (kind === "parent") {
+      for (const [key, label] of [
+        ["adoption", "adoption"],
+        ["biological", "filiation biologique"],
+        ["legal", "filiation légale"],
+        ["foster", "famille d’accueil"],
+        ["step", "famille recomposée"],
+      ])
+        if (has("P1039", key)) tags.add(label);
+    } else if (kind === "sibling" && has("P1039", "socialSibling"))
+      tags.add("fratrie non biologique");
+  }
+  if (tags.size || doubt) return { tags: [...tags], doubt };
+}
+export function sourceNotes(sources, proofs, kind) {
+  const notes = sources.map((url) => {
+    const info = describeEvidence(
+      proofs.filter((p) => p.source === url),
+      kind,
+    );
+    return info ? [...info.tags, info.doubt].filter(Boolean).join(" · ") : "";
+  });
+  return notes.some(Boolean) ? notes : undefined;
+}
+const relationKey = (a, b, kind) => JSON.stringify([a, b, kind]);
+export function familyIndex(db) {
+  return lineageChecks(
+    db
+      .prepare(
+        "select a,b,role,kind,case when instr(evidence,'P5102') or instr(evidence,'P1039') then evidence end as proof from links where kind='parent' or instr(evidence,'P5102') or instr(evidence,'P1039')",
+      )
+      .iterate(),
+  );
+}
+export function qualify(checks, l) {
+  const info = checks.details.get(relationKey(l.from, l.to, l.kind));
+  if (info?.tags.length) l.tags = info.tags;
+  if (info?.doubt) l.doubt = info.doubt;
+  return !info?.doubt && !cyclic(checks, l);
+}
+
 // Two iterative traversals keep deep lineages off the call stack. Only edges
 // within a strongly connected component are cyclic, not its descendants.
 export function lineageChecks(rows) {
+  const details = new Map();
   const vertices = new Map(),
     conflicts = new Map();
   function vertex(id) {
@@ -104,7 +180,10 @@ export function lineageChecks(rows) {
       vertices.set(id, { id, up: [], down: [], cursor: 0 });
     return vertices.get(id);
   }
-  for (const { a, b, role } of rows) {
+  for (const { a, b, role, kind = "parent", proof } of rows) {
+    const info = proof && describeEvidence(JSON.parse(proof), kind);
+    if (info) details.set(relationKey(a, b, kind), info);
+    if (kind !== "parent" || info?.doubt) continue;
     const from = vertex(a),
       to = vertex(b);
     from.down.push(to);
@@ -156,7 +235,7 @@ export function lineageChecks(rows) {
     for (const child of v.down)
       if (v.group === child.group) cycles.add(JSON.stringify([v.id, child.id]));
   }
-  return { cycles, conflicts };
+  return { cycles, conflicts, details };
 }
 export function cyclic(checks, link) {
   return (
@@ -175,13 +254,28 @@ export function annotateFamily(p, checks) {
   for (const l of p.links) {
     if (!l.other) continue;
     const issues = [];
+    qualify(checks, l);
+    if (l.doubt) {
+      const label = {
+        parent: "Filiation",
+        sibling: "Fratrie",
+        spouse: "Union",
+        divorce: "Rupture",
+      }[l.kind];
+      issues.push(
+        (label
+          ? label +
+            (l.doubt === "Lien contesté" ? " contestée" : " hypothétique")
+          : l.doubt) + " · hors arbre et calcul de parenté",
+      );
+    }
     const types = kinds.get(l.other.id);
     if (l.kind === "parent") {
       if (cyclic(checks, l))
         issues.push(
           "Boucle de filiation · lien écarté de l’arbre et du calcul de parenté",
         );
-      const c = checks.conflicts.get(l.to);
+      const c = !l.doubt && checks.conflicts.get(l.to);
       if (c?.father && l.role === "father")
         issues.push("Plusieurs pères indiqués");
       else if (c?.mother && l.role === "mother")

@@ -587,7 +587,25 @@ $("#latest").onclick = () => select(stats?.last?.id);
 function isParent(l) {
   return ["parent", "adoptive"].includes(l.kind);
 }
+function qualifiedTitle(l, base) {
+  if (l.tags?.includes("fratrie non biologique"))
+    return "Fratrie non biologique";
+  if (l.tags?.length === 1 && l.tags[0] === "adoption") {
+    return (
+      {
+        Père: "Père adoptif",
+        Mère: "Mère adoptive",
+        Parent: "Parent adoptif",
+        Enfant: "Enfant adopté",
+      }[base] || base
+    );
+  }
+  return [base, ...(l.tags || [])].join(" · ");
+}
 function relation(l, id) {
+  return qualifiedTitle(l, relationType(l, id));
+}
+function relationType(l, id) {
   return isParent(l)
     ? (l.from === id ? "Enfant" : "Parent") +
         (l.kind === "adoptive" ? " · adoption" : "")
@@ -1289,9 +1307,9 @@ function profile(p) {
             ...new Set(
               ls.map((l) =>
                 l.role === "father" && l.to === p.id
-                  ? "Père"
+                  ? qualifiedTitle(l, "Père")
                   : l.role === "mother" && l.to === p.id
-                    ? "Mère"
+                    ? qualifiedTitle(l, "Mère")
                     : relation(l, p.id),
               ),
             ),
@@ -1307,7 +1325,14 @@ function profile(p) {
           );
           return (
             '<div class="relative">' +
-            row(q, [...extra, life(q)].join(" · ")) +
+            row(
+              q,
+              [...extra, life(q)]
+                .filter(
+                  (x) => x && (x !== "Années non précisées" || !extra.length),
+                )
+                .join(" · "),
+            ) +
             '<details class="kinProof"><summary title="Références" aria-label="Références pour ' +
             esc(q.name) +
             '">' +
@@ -1320,8 +1345,13 @@ function profile(p) {
                   .map((url, i) =>
                     source(
                       url,
-                      relation(l, p.id) +
-                        (urls.length > 1 ? " " + (i + 1) : ""),
+                      (l.sourceNotes?.[i] === "fratrie non biologique"
+                        ? "Fratrie non biologique"
+                        : relationType(l, p.id) +
+                          (l.sourceNotes?.[i]
+                            ? " · " + l.sourceNotes[i]
+                            : "")) +
+                        (urls.length > 1 ? " (" + (i + 1) + ")" : ""),
                     ),
                   )
                   .join("");
@@ -1515,7 +1545,12 @@ function mergeGraph(old, patch) {
     }
     const k = key(link),
       next = incoming.get(k);
-    if (!next || link.role !== next.role) dirty = true;
+    if (
+      !next ||
+      link.role !== next.role ||
+      String(link.tags) !== String(next.tags)
+    )
+      dirty = true;
     if (next) links.push(next);
     incoming.delete(k);
   }

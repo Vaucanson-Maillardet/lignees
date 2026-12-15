@@ -3,8 +3,9 @@ import { branchPicks } from "./branches.mjs";
 import {
   quality,
   support,
-  lineageChecks,
-  cyclic,
+  familyIndex,
+  sourceNotes,
+  qualify,
   annotateFamily,
 } from "./quality.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -155,9 +156,7 @@ function reader(db, wasm, addresses) {
   function lineage() {
     const rev = revision();
     if (checkedRevision !== rev) {
-      const updated = lineageChecks(
-        sql("select a,b,role from links where kind='parent'").iterate(),
-      );
+      const updated = familyIndex(db);
       if (
         checks &&
         (checks.cycles.size !== updated.cycles.size ||
@@ -171,9 +170,7 @@ function reader(db, wasm, addresses) {
   }
   function drawable(links) {
     const current = lineage();
-    return current.cycles.size
-      ? links.filter((l) => !cyclic(current, l))
-      : links;
+    return links.filter((l) => qualify(current, l));
   }
   const near = (id) =>
     drawable(
@@ -311,10 +308,11 @@ function reader(db, wasm, addresses) {
       links: sql("SELECT " + edges + ",evidence FROM links WHERE a=? OR b=?")
         .all(id, id)
         .map(({ evidence, ...e }) => {
+          const proofs = JSON.parse(evidence || "[]");
           const sources = [
             ...new Set([
               e.source,
-              ...JSON.parse(evidence || "[]")
+              ...proofs
                 .map((v) => v.source)
                 .filter((url) =>
                   /^https:\/\/www\.wikidata\.org\/w\/index\.php\?oldid=\d+#[qQ]\d+\$[\w-]+$/.test(
@@ -323,7 +321,12 @@ function reader(db, wasm, addresses) {
                 ),
             ]),
           ];
-          return { ...e, sources, other: person(opposite(e, id)) };
+          return {
+            ...e,
+            sources,
+            sourceNotes: sourceNotes(sources, proofs, e.kind),
+            other: person(opposite(e, id)),
+          };
         }),
     };
     annotateFamily(profile, lineage());
@@ -347,7 +350,7 @@ function reader(db, wasm, addresses) {
       index = makeGraph(wasm, sql("SELECT id FROM people").iterate(), {
         *[Symbol.iterator]() {
           for (const link of pairs.iterate())
-            if (!cyclic(current, link)) yield link;
+            if (qualify(current, link)) yield link;
         },
       });
       version = rev;
