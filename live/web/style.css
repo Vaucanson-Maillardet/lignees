@@ -1249,7 +1249,7 @@ details summary {
   }
 }
 dialog:has(#queuePlot) {
-  width: min(960px, 94vw);
+  width: 94vw;
   max-height: 92dvh;
 }
 #queuePlot .qLine text {
@@ -1274,7 +1274,7 @@ dialog:has(#queuePlot) {
 #queuePlot .movements button,
 #queuePlot .qHeader {
   display: grid;
-  grid-template-columns: 145px minmax(0, 1fr) repeat(3, 86px);
+  grid-template-columns: minmax(145px, 16%) minmax(0, 1fr) 15% 21% 15%;
   align-items: center;
   gap: 8px;
   padding: 10px 12px;
@@ -1298,7 +1298,7 @@ dialog:has(#queuePlot) {
 @media (max-width: 735px) {
   #queuePlot .movements button,
   #queuePlot .qHeader {
-    grid-template-columns: minmax(0, 1fr) repeat(3, 51px);
+    grid-template-columns: minmax(0, 1fr) 19% 23% 19%;
     font-size: 11px;
     gap: 3px;
     padding: 8px 3px;

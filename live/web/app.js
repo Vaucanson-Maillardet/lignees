@@ -327,11 +327,19 @@ async function queueSeries(before = 0, all = false) {
     const low = Math.min(...points.map((p) => p.total)),
       high = Math.max(...points.map((p) => p.total));
     const plotWidth = Math.max(440, Math.round(el.clientWidth));
+    const plotHeight = Math.min(
+      340,
+      Math.max(194, Math.round(innerHeight * 0.3)),
+    );
     const x = (p) =>
       70 +
       ((p.at - first.at) / Math.max(1, last.at - first.at)) * (plotWidth - 86);
     const y = (p) =>
-      high === low ? 87 : 155 - ((p.total - low) / (high - low)) * 132;
+      high === low
+        ? plotHeight / 2
+        : plotHeight -
+          39 -
+          ((p.total - low) / (high - low)) * (plotHeight - 62);
     const graph = points
       .map((p, i) => (i ? "L" : "M") + x(p) + " " + y(p))
       .join(" ");
@@ -342,12 +350,14 @@ async function queueSeries(before = 0, all = false) {
       fmt(last.total) +
       "</strong><span>" +
       signed(net) +
-      ' net</span><button id="qScale">' +
+      ' sur la période</span><button id="qScale">' +
       (all ? "Détail récent" : "Vue longue") +
       "</button></div>" +
       '<svg viewBox="0 0 ' +
       plotWidth +
-      ' 194" class="qLine" role="img" aria-label="File de ' +
+      " " +
+      plotHeight +
+      '" class="qLine" role="img" aria-label="File de ' +
       fmt(first.total) +
       " à " +
       fmt(last.total) +
@@ -387,14 +397,18 @@ async function queueSeries(before = 0, all = false) {
             "</title></circle>",
         )
         .join("") +
-      '<text x="68" y="188">' +
+      '<text x="68" y="' +
+      (plotHeight - 6) +
+      '">' +
       time(first.at) +
       '</text><text x="' +
       (plotWidth - 13) +
-      '" text-anchor="end" y="188">' +
+      '" text-anchor="end" y="' +
+      (plotHeight - 6) +
+      '">' +
       time(last.at) +
       "</text></svg>" +
-      '<div class="qReadout" aria-live="polite"></div><div class="movements"><div class="qHeader"><span>Date et heure</span><span>Personne</span><span>Entrées</span><span>Sorties</span><span>Solde</span></div>' +
+      '<div class="qReadout" aria-live="polite"></div><div class="movements"><div class="qHeader"><span>Date et heure</span><span>Personne explorée</span><span title="Nouvelles références à vérifier">Pistes ajoutées</span><span title="Références sorties de la file après examen">Pistes retirées de la file</span><span title="Ajouts moins retraits">Variation nette</span></div>' +
       events
         .map(
           (p) =>
