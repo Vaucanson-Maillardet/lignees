@@ -250,6 +250,7 @@ function liveRefresh() {
 document.addEventListener(
   "visibilitychange",
   () => {
+    if (!document.hidden && dialog.open) $("#wikinet")?.refreshNetwork?.();
     if (
       !document.hidden &&
       stats &&
@@ -269,7 +270,7 @@ function update(counts) {
     $("#metrics")?.refresh?.();
   if (
     dialog.open &&
-    (old?.people !== counts.people || old?.links !== counts.links)
+    (old?.revision !== counts.revision || old?.epoch !== counts.epoch)
   )
     $("#wikinet")?.refreshNetwork?.();
   const plot = $("#queuePlot");
@@ -2913,6 +2914,43 @@ const watchUI = setInterval(checkUI, 3500);
 checkUI();
 
 $("#network").onclick = () => openWeb();
+// Keep insertion order for spectator history and stable adjacency order for
+// layout. The patch replaces all incident family links AND discovery mentions.
+function mergeNetwork(old, patch) {
+  if (patch.reset !== false || old.epoch !== patch.epoch) return patch;
+  old.revision = patch.revision;
+  if (!patch.people.length) return old;
+  const changed = new Map(patch.people.map((p) => [p.id, p]));
+  const key = (l) => l.a + "|" + l.b + "|" + l.kind;
+  const pending = new Map(patch.links.map((l) => [key(l), l]));
+  const links = [];
+  let dirty = false;
+  for (const l of old.links) {
+    if (!changed.has(l.a) && !changed.has(l.b)) {
+      links.push(l);
+      continue;
+    }
+    const k = key(l),
+      next = pending.get(k);
+    if (!next || l.review !== next.review) dirty = true;
+    if (next) links.push(next);
+    pending.delete(k);
+  }
+  const people = old.people.map((p) => {
+    const next = changed.get(p.id);
+    if (!next) return p;
+    changed.delete(p.id);
+    if (p.name !== next.name) dirty = true;
+    return next;
+  });
+  if (!dirty && !pending.size && !changed.size) return old;
+  return {
+    people: people.concat([...changed.values()]),
+    links: links.concat([...pending.values()]),
+    epoch: patch.epoch,
+    revision: patch.revision,
+  };
+}
 async function openWeb(id) {
   modal(
     "Réseau",
@@ -3021,27 +3059,49 @@ async function openWeb(id) {
   }
   watch.onclick = () => setWatch(!watching);
 
+  let queued = false;
   el.refreshNetwork = () => {
-    if (pending) return;
+    if (!dialog.open || !el.isConnected || document.hidden) return;
+    if (pending) {
+      queued = true;
+      return;
+    }
     pending = setTimeout(
       async () => {
+        queued = false;
         try {
           if (!dialog.open || !el.isConnected || document.hidden) return;
-          const fresh = await api("network");
-          if (el.isConnected && dialog.open) {
+          if (drag) {
+            queued = true;
+            return;
+          }
+          const params = data.epoch
+            ? { epoch: data.epoch, since: data.revision }
+            : {};
+          const patch = await api("network", params);
+          if (!el.isConnected || !dialog.open) return;
+          if (drag) {
+            queued = true;
+            return;
+          }
+          const fresh = mergeNetwork(data, patch);
+          if (fresh !== data) {
             data = fresh;
             layout(true);
             refreshSelection();
           }
         } catch {
+          queued = true;
         } finally {
           pending = null;
+          if (queued) el.refreshNetwork();
         }
       },
       watching ? 2500 : 8000,
     );
   };
   function layout(preserve = false) {
+    const anchor = preserve && !watching ? nodes.get(selected) : null;
     const reviewing = filter.value === "review";
     const leads = reviewing ? data.links.filter((l) => l.review) : data.links;
     const involved = reviewing
@@ -3243,6 +3303,21 @@ async function openWeb(id) {
       n.y /= extent;
     }
     if (preserve === true) {
+      const current = nodes.get(selected);
+      const w = canvas.clientWidth,
+        h = canvas.clientHeight;
+      if (
+        anchor &&
+        current &&
+        anchor.sx >= 0 &&
+        anchor.sx <= w &&
+        anchor.sy >= 0 &&
+        anchor.sy <= h
+      ) {
+        pack(w, h);
+        dx = anchor.sx - w / 2 - current.px * zoom;
+        dy = anchor.sy - h / 2 - current.py * zoom;
+      }
       hover = null;
       schedule();
     } else reset();
@@ -3587,6 +3662,12 @@ async function openWeb(id) {
   };
   layout();
   refreshSelection();
+  if (
+    data.epoch &&
+    stats &&
+    (stats.epoch !== data.epoch || stats.revision > data.revision)
+  )
+    el.refreshNetwork();
   const observer = new ResizeObserver(schedule);
   observer.observe(canvas);
   dialog.addEventListener(

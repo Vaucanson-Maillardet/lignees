@@ -58,3 +58,9 @@ Le lecteur n’a ni compte ni mécanisme de révocation. Un fichier distribué r
 ## Évolution envisagée
 
 La version locale charge le graphe en mémoire. Elle ne prétend pas explorer des milliards d’identités dans le navigateur. Les prochains travaux seraient un journal de propositions versionnées, des revues humaines, des fusions réversibles, un index de recherche de candidats et un chargement par voisinage. La séparation entre le graphe validé et sa projection doit précéder toute API partagée.
+
+## Actualisation du réseau
+
+Le premier appel à `/api/network` donne les personnes publiques, les liens familiaux, les mentions et les champs `epoch` et `revision`. Le lecteur renvoie `epoch` et utilise la dernière révision comme valeur de `since`. Si `reset` vaut vrai, remplacer tout le réseau. Sinon, conserver la position des personnes connues dans la liste et remplacer tous les liens touchant les personnes reçues, dans les deux sens. L’absence d’un ancien lien dans cette réponse signifie son retrait.
+
+Le lecteur reprend une copie complète après un redémarrage, une évolution des cycles, une référence absente de la table publique, plus de 512 changements ou plus de 128 personnes modifiées. Il ne transmet aucun identifiant privé comme marqueur de suppression. Le client suspend les lectures lorsque l’onglet est masqué et diffère le déplacement des points pendant un glissement. La dernière personne sélectionnée reste au même endroit à l’écran si elle est visible et que le mode Spectateur est inactif.
