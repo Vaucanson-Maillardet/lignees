@@ -29,9 +29,21 @@ function index(ids, rows) {
     if (!owners.has(code)) owners.set(code, id);
     if (owners.get(code) !== id) owners.set(code, null);
   }
+  const viafOwners = new Map();
+  for (const [id, codes] of people)
+    for (const numbers of codes.values())
+      for (const number of numbers) {
+        if (!viafOwners.has(number)) viafOwners.set(number, id);
+        else if (viafOwners.get(number) !== id) viafOwners.set(number, null);
+      }
   const unique = new Map();
   for (const [code, id] of owners)
-    if (id && people.get(id).size === 1 && people.get(id).get(code).size)
+    if (
+      id &&
+      people.get(id).size === 1 &&
+      people.get(id).get(code).size === 1 &&
+      viafOwners.get([...people.get(id).get(code)][0]) === id
+    )
       unique.set(code, { id, viafs: people.get(id).get(code) });
   return unique;
 }
@@ -120,6 +132,74 @@ export async function fetchBindings(url, request = fetch, pause = wait) {
     }
   }
 }
+function notice(code, viaf, captured) {
+  return {
+    kind: "archive",
+    label: "BnF · notice d’autorité",
+    value: "BnF · VIAF " + viaf,
+    source: "https://data.bnf.fr/ark:/12148/cb" + code,
+    captured,
+    rank: "normal",
+  };
+}
+function storeFacts(db, id, facts, first) {
+  if (first)
+    db.exec(
+      "INSERT INTO meta(key,value) VALUES ('extraSources','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1",
+    );
+  db.prepare("UPDATE people SET facts=? WHERE id=?").run(
+    JSON.stringify(facts),
+    id,
+  );
+  db.prepare("INSERT INTO changes(id) VALUES (?)").run(id);
+}
+// Use only previous positive matches. Never infer a birth or death date.
+export function recoverNotices(db) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    let added = 0;
+    const rows = db
+      .prepare(
+        `select b.id,b.code,b.viaf,date(b.checked,'unixepoch') captured,p.facts
+      from bnf_checked b join people p using(id)
+      where b.code is not null and b.checked>0 and b.checked<=unixepoch()
+      and not exists(select 1 from protected_people where id=b.id)
+      and not exists(select 1 from review where id=b.id and reason='identity')
+      and b.code in (select code from bnf_checked where code is not null group by code having count(*)=1)
+      and b.viaf in (select viaf from bnf_checked where viaf is not null group by viaf having count(*)=1)
+      and instr(p.facts,'data.bnf.fr/ark:/12148/cb')=0`,
+      )
+      .all();
+    for (const { id, code, viaf, captured, facts } of rows) {
+      if (!valid.test(code) || !/^\d+$/.test(viaf) || !captured) continue;
+      storeFacts(
+        db,
+        id,
+        [...JSON.parse(facts), notice(code, viaf, captured)],
+        true,
+      );
+      added++;
+    }
+    db.exec("COMMIT");
+    return added;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+export function batchCursor(db) {
+  // Freeze the upper bound. New arrivals belong to the next pass.
+  const end = db.prepare("select coalesce(max(rowid),0) n from people").get().n;
+  const pending = db.prepare(
+    "SELECT rowid,id FROM people WHERE rowid>? AND rowid<=? AND id NOT IN (SELECT id FROM protected_people UNION SELECT id FROM review WHERE reason='identity' UNION SELECT id FROM bnf_checked WHERE checked>unixepoch()-2592000) ORDER BY rowid LIMIT 40",
+  );
+  let after = 0;
+  return () => {
+    const rows = pending.all(after, end);
+    if (rows.length) after = rows.at(-1).rowid;
+    return rows.map((r) => r.id);
+  };
+}
 export async function collectBatch(db, ids, request = query) {
   if (
     !ids.length ||
@@ -167,8 +247,10 @@ export async function collectBatch(db, ids, request = query) {
       if (
         match &&
         db
-          .prepare("SELECT 1 FROM bnf_checked WHERE code=? AND id<>?")
-          .get(match.code, id)
+          .prepare(
+            "SELECT 1 FROM bnf_checked WHERE (code=? OR viaf=?) AND id<>?",
+          )
+          .get(match.code, match.viaf, id)
       )
         continue;
       save.run(id, match?.code ?? null, match?.viaf ?? null);
@@ -194,16 +276,12 @@ export async function collectBatch(db, ids, request = query) {
             rank: "normal",
           });
       }
-      if (facts.length === before) continue;
-      if (first)
-        db.exec(
-          "INSERT INTO meta(key,value) VALUES ('extraSources','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1",
+      if (first && !match.dates.size)
+        facts.push(
+          notice(match.code, match.viaf, new Date().toISOString().slice(0, 10)),
         );
-      db.prepare("UPDATE people SET facts=? WHERE id=?").run(
-        JSON.stringify(facts),
-        id,
-      );
-      db.prepare("INSERT INTO changes(id) VALUES (?)").run(id);
+      if (facts.length === before) continue;
+      storeFacts(db, id, facts, first);
       added++;
     }
     db.exec("COMMIT");
@@ -217,37 +295,43 @@ if (
   process.argv[1] &&
   pathToFileURL(process.argv[1]).href === import.meta.url
 ) {
-  const file = process.argv[2];
-  if (!file || !existsSync(file)) throw Error("node live/bnf.mjs BASE [--all]");
-  try {
-    setPriority(0, constants.priority.PRIORITY_BELOW_NORMAL);
-  } catch {}
-  const db = new DatabaseSync(file);
-  try {
-    db.exec(
-      "PRAGMA busy_timeout=10000;CREATE TABLE IF NOT EXISTS bnf_checked(id TEXT PRIMARY KEY,checked INTEGER,code TEXT,viaf TEXT)",
-    );
-    track(db, "agent:bnf");
-    const pending = db.prepare(
-      "SELECT id FROM people WHERE id NOT IN (SELECT id FROM protected_people UNION SELECT id FROM review WHERE reason='identity' UNION SELECT id FROM bnf_checked WHERE checked>unixepoch()-2592000) ORDER BY rowid LIMIT 40",
-    );
-    let last = cpu();
-    do {
-      await wait(1200);
-      const now = cpu(),
-        busy = 1 - (now[0] - last[0]) / Math.max(1, now[1] - last[1]);
-      last = now;
-      if (overloaded(busy, freemem(), totalmem())) {
-        await wait(6000);
-        continue;
+  async function main() {
+    const file = process.argv[2];
+    if (!file || !existsSync(file))
+      throw Error("node live/bnf.mjs BASE [--all]");
+    try {
+      setPriority(0, constants.priority.PRIORITY_BELOW_NORMAL);
+    } catch {}
+    const db = new DatabaseSync(file);
+    try {
+      db.exec(
+        "PRAGMA busy_timeout=10000;CREATE TABLE IF NOT EXISTS bnf_checked(id TEXT PRIMARY KEY,checked INTEGER,code TEXT,viaf TEXT)",
+      );
+      track(db, "agent:bnf");
+      if (process.argv.includes("--notices")) {
+        console.log("Notices récupérées", recoverNotices(db));
+        return;
       }
-      const ids = pending.all().map((r) => r.id);
-      if (!ids.length) break;
-      console.log(await collectBatch(db, ids));
-      if (!process.argv.includes("--all")) break;
-      await wait(14000);
-    } while (true);
-  } finally {
-    db.close();
+      const pending = batchCursor(db);
+      let last = cpu();
+      do {
+        await wait(1200);
+        const now = cpu(),
+          busy = 1 - (now[0] - last[0]) / Math.max(1, now[1] - last[1]);
+        last = now;
+        if (overloaded(busy, freemem(), totalmem())) {
+          await wait(6000);
+          continue;
+        }
+        const ids = pending();
+        if (!ids.length) break;
+        console.log(await collectBatch(db, ids));
+        if (!process.argv.includes("--all")) break;
+        await wait(14000);
+      } while (true);
+    } finally {
+      db.close();
+    }
   }
+  await main();
 }
