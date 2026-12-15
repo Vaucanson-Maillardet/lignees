@@ -1,5 +1,25 @@
 # Architecture locale
 
+## Moteur du lecteur en direct
+
+À partir de 500 fiches, le lecteur ouvre l’arbre sur la sélection. « Tout l’arbre » restitue la vue d’ensemble. Dans le cercle dense, chaque génération utilise sa propre circonférence. Ouvrir un point restitue les liens de sa branche. Les positions dans cette vue d’ensemble ne constituent aucune preuve de parenté.
+
+Le navigateur calcule le réseau dans un worker. Les tableaux d’indices passent au module Rust compilé en WebAssembly. Ce module calcule les ponts, le placement du réseau, l’espacement des rangées et les grandes descendances simples. JavaScript gère les règles de présentation, les familles complexes et les interactions. À partir de 2 000 sommets, WebGPU peut conserver la géométrie du réseau en mémoire vidéo. Canvas 2D reste disponible, notamment pour le mode Spectateur et en cas de perte du périphérique.
+
+Node.js sert les vues et ouvre SQLite en lecture seule. Le plus court chemin utilise le module WAT. Le calcul du degré de parenté utilise le même code Rust en WebAssembly ou, en option sous Linux, via Node-API. Ni la compilation ni le lancement du lecteur ne démarrent la collecte.
+
+Le module `engine/layout.wasm` est fourni. Pour le reconstruire avec Rust stable et tester le résultat, exécuter ces commandes à la racine après `npm ci --ignore-scripts`.
+
+```sh
+rustup target add wasm32-unknown-unknown
+npm run build:engine
+node --test tests/kernel.test.mjs
+```
+
+Pour tester le module natif facultatif sous Linux, exécuter `npm run build:native` puis `LIGNEES_NATIVE=1 node --test tests/kernel.test.mjs tests/live-server.test.mjs`. Définir cette variable uniquement si le module natif est installé. La version distribuée utilise WebAssembly par défaut.
+
+## Lecteur de fichier
+
 Le modèle est un graphe. La vue initiale affiche tout le fichier. « Voir les proches » conserve toutes les générations de descendants. Les enfants ayant les mêmes parents visibles partagent une seule branche qui part du milieu du trait entre les deux parents. Cette jonction ne présume aucun mariage. Les liens privés restent neutres.
 
 Pour compléter un prénom seul, renseigner `role` sur les liens de filiation, avec `father` ou `mother`. Le lecteur privilégie le patronyme du père puis celui de la mère, parmi les données visibles. Il signale les déductions sans réécrire les identités. Utiliser `givenOnly: true` pour un prénom composé sans patronyme et `familyName` pour préciser un nom de famille composé.

@@ -25,6 +25,7 @@ import {
   calendarReview,
 } from "./date.mjs";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { readFile, stat } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { resolve } from "node:path";
@@ -117,7 +118,7 @@ export function discovery(db, id) {
   return result;
 }
 
-function reader(db, wasm, addresses) {
+function reader(db, wasm, addresses, module) {
   function location(target, label) {
     const data = addresses[target] || {};
     const parts = [label, data.region, data.country]
@@ -461,7 +462,16 @@ function reader(db, wasm, addresses) {
         : 0,
       revision: revision(),
       epoch,
-      status: meta.status || "En attente",
+      status:
+        ["Exploration Wikidata", "Nouvelle tentative Wikidata"].includes(
+          meta.status,
+        ) &&
+        sql("SELECT 1 FROM sqlite_master WHERE name='leases'").get() &&
+        !sql(
+          "SELECT 1 FROM leases WHERE source='wikidata' AND expires>unixepoch()",
+        ).get()
+          ? "Pause · collecte arrêtée"
+          : meta.status || "En attente",
       target: Number(meta.target || 10000),
     };
   }
@@ -596,12 +606,17 @@ function reader(db, wasm, addresses) {
       const pairs = sql('SELECT a as "from",b as "to",kind FROM links');
       const current = lineage();
       // Both passes share the request snapshot.
-      index = makeGraph(wasm, sql("SELECT id FROM people").iterate(), {
-        *[Symbol.iterator]() {
-          for (const link of pairs.iterate())
-            if (qualify(current, link)) yield link;
+      index = makeGraph(
+        wasm,
+        sql("SELECT id FROM people").iterate(),
+        {
+          *[Symbol.iterator]() {
+            for (const link of pairs.iterate())
+              if (qualify(current, link)) yield link;
+          },
         },
-      });
+        module,
+      );
       version = rev;
     }
     const ids = index.path(a, b);
@@ -1177,20 +1192,25 @@ export async function liveServer(
   let stamp;
   let bytes = 0;
   const maxBytes = 24 * 1024 * 1024;
-  const [wasm, atlas, notice] = await Promise.all([
+  const [wasm, atlas, notice, layout] = await Promise.all([
     compile(),
     world(),
     readFile(
       new URL("../node_modules/world-atlas/LICENSE", import.meta.url),
       "utf8",
     ),
+    readFile(new URL("../engine/layout.wasm", import.meta.url)),
   ]);
   const db = new DatabaseSync(filename, { readOnly: true });
   db.exec("PRAGMA busy_timeout=1000");
   const addresses = await readFile(filename + ".addresses.json", "utf8")
     .then(JSON.parse)
     .catch(() => ({}));
-  const { api, batch } = reader(db, wasm, addresses);
+  const engine =
+    process.env.LIGNEES_NATIVE === "1"
+      ? createRequire(import.meta.url)("../dist/kinship.node")
+      : new WebAssembly.Module(layout);
+  const { api, batch } = reader(db, wasm, addresses, engine);
   function snapshot(fn) {
     db.exec("BEGIN");
     try {
@@ -1231,6 +1251,8 @@ export async function liveServer(
   }
   const timer = setInterval(tick, interval).unref();
   const assets = new Map([
+    ["/kernel.js", "text/javascript"],
+    ["/gpu.js", "text/javascript"],
     ["/", "text/html"],
     ["/index.html", "text/html"],
     ["/app.js", "text/javascript"],
@@ -1258,6 +1280,14 @@ export async function liveServer(
         "http://" + host,
       );
       const key = edition && editionKey(route, q, stamp);
+      if (route === "/layout.wasm") {
+        const bytes = layout;
+        res.writeHead(200, {
+          "Content-Type": "application/wasm",
+          "Content-Length": bytes.length,
+        });
+        return res.end(bytes);
+      }
       if (key) {
         let item = saved.get(key);
         if (!item) {
@@ -1292,6 +1322,9 @@ export async function liveServer(
           "./web/app.js",
           "./web/style.css",
           "./web/index.html",
+          "./web/kernel.js",
+          "../engine/layout.wasm",
+          "./web/gpu.js",
         ].map((p) => new URL(p, import.meta.url));
         if (route === "/api/ui") {
           const version = (await Promise.all(files.map((f) => stat(f))))
@@ -1300,7 +1333,9 @@ export async function liveServer(
           return send(200, JSON.stringify({ version }));
         }
         const scripts = await Promise.all(
-          files.slice(0, 3).map((f) => readFile(f, "utf8")),
+          [files[5], files[7], ...files.slice(0, 3)].map((f) =>
+            readFile(f, "utf8"),
+          ),
         );
         return send(
           200,

@@ -12,7 +12,7 @@ Ce dépôt public contient le code et une démonstration fictive. Pour les essai
 
 1. Lire [l’architecture](docs/architecture.md) et [les règles de preuve](docs/contributions.md).
 2. Installer avec `npm ci --ignore-scripts`. Préserver le fichier de verrouillage et les versions exactes. Exécuter `npm run lint` et `npm run check`. Vérifier une modification visuelle avec `npm run test:ui` sur Chromium installé.
-3. Écrire un test sur données synthétiques pour chaque évolution du modèle. Toute modification du moteur se fait dans `engine/path.wat`. Conserver les tests de comparaison avec l’algorithme de référence.
+3. Écrire un test sur données synthétiques pour chaque évolution du modèle. Modifier le plus court chemin dans `engine/path.wat` et les calculs de placement, de réseau et de parenté dans `engine/layout.rs`. Après tout changement Rust, régénérer le module avec `npm run build:engine`. Conserver les tests de comparaison avec l’algorithme de référence.
 4. Filtrer les données dans `core/projection.mjs` avant la génération du lecteur. Toute donnée envoyée au navigateur doit être considérée comme lisible. Vérifier le HTML brut.
 5. Conserver les propositions en lecture seule. Ne jamais fusionner des identités ni valider une filiation automatiquement. Documenter les limites et tests réellement exécutés dans la PR.
 6. Contrôler `git diff --cached` avant toute publication. La compilation et les tests n’exigent aucun serveur, jeton ou compte utilisateur.
