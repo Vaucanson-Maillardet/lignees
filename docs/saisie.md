@@ -93,9 +93,11 @@ Pour le GND, deux dates identiques concordent. Une année et une date plus déta
 
 ### Bibliothèque nationale de France
 
-Sur la base de collecte publique uniquement, lancer `node live/bnf.mjs CHEMIN_SQLITE` pour 40 fiches au maximum. Ajouter `--all` pour traiter les lots suivants avec une pause entre eux. La reprise saute les contrôles aboutis des 30 derniers jours. En cas d’erreur temporaire, la collecte attend au moins 30 secondes et respecte le délai du fournisseur. Après quatre nouvelles tentatives infructueuses, la passe s’arrête sans valider le lot.
+Sur la base de collecte publique uniquement, lancer `node live/bnf.mjs CHEMIN_SQLITE` pour 40 fiches au maximum. Ajouter `--all` pour traiter les lots suivants avec une pause entre eux. La passe se limite aux fiches présentes au démarrage. Les nouvelles arrivées attendent la passe suivante, ce qui évite les petites requêtes répétées pendant la collecte. La reprise saute les contrôles aboutis des 30 derniers jours. En cas d’erreur temporaire, la collecte attend au moins 30 secondes et respecte le délai du fournisseur. Après quatre nouvelles tentatives infructueuses, la passe s’arrête sans valider le lot.
 
 Écarter les fiches protégées et les identités en révision avant toute requête. Vérifier l’identifiant BnF (P268) et la présence du même identifiant VIAF (P214) sur la notice BnF de personne. Si plusieurs codes BnF sont candidats ou si le code est partagé dans le lot, laisser le rapprochement en attente. Ne jamais déduire une parenté de ce rapprochement.
+
+Quand une correspondance est établie sans date exploitable, conserver la notice et le numéro VIAF sans ajouter de date de vie. Pour les anciennes correspondances, `node live/bnf.mjs CHEMIN_SQLITE --notices` rétablit les références absentes depuis les contrôles locaux sans requête réseau. La date de récupération reste celle de la consultation d’origine. Les identifiants partagés et les fiches protégées ou en attente de vérification restent exclus.
 
 Conserver chaque date exploitable avec sa précision, le lien ARK et la date de récupération. Une divergence appelle une vérification humaine. La date principale reste inchangée. Les métadonnées de la Bibliothèque nationale de France sont sous [Licence Ouverte](https://data.bnf.fr/licence). Conserver le fichier SOURCES.md de l’édition et les champs source et captured de chaque fait lors de la redistribution.
 
