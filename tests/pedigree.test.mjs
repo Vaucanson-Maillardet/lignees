@@ -452,9 +452,10 @@ test("Grande descendance continue, centrée et sans croisement", () => {
   const attached = new Set();
   assert.ok(clearDrawing(c, false, attached));
   assert.equal(attached.size, 4096);
-  for (const i of c.descent.families) {
-    const kids = c.descent.kids[i];
-    if (!kids) continue;
+  const { order, starts, children } = c.descent;
+  for (const i of order) {
+    const kids = children.subarray(starts[i], starts[i + 1]);
+    if (!kids.length) continue;
     assert.equal(
       c.nodes[i].x + c.nodes[c.descent.mate[i]].x,
       c.nodes[kids[0]].x + c.nodes[kids.at(-1)].x,
@@ -526,4 +527,87 @@ test("Unions multiples, ancêtres communs et découpage sans perte des tracés",
     );
     assert.equal(visiblePaths(c, near), emphasizePaths(part, c.lineage));
   }
+});
+test("Les fenêtres par génération conservent les unions, la sélection et tous les effectifs", () => {
+  const {
+    descentLayout,
+    attachDescent,
+    descentPaths,
+    descentGroups,
+    descentWindow,
+    descentLineage,
+    ringCards,
+    packForest,
+  } = runInNewContext(
+    src +
+      "\n({descentLayout,attachDescent,descentPaths,descentGroups,descentWindow,descentLineage,ringCards,packForest})",
+    { isParent: (e) => e.kind === "parent" },
+  );
+  const model = family(8192);
+  const layout = structuredClone(descentLayout(model));
+  const c = layout.components[0];
+  assert.ok(!("nodes" in c) && !("records" in c));
+  attachDescent(c, model.people);
+  const packed = packForest(layout, 1.2);
+  const selected = "s8130";
+  assert.equal(packed.points.size, 8192);
+  assert.equal(packed.points.get(selected).p.id, selected);
+  const { cards, cardRows, x } = c.descent;
+  for (let row = 0; row < c.levels; row++) {
+    for (let i = cardRows[row] + 1; i < cardRows[row + 1]; i++)
+      assert.ok(x[cards[i]] - x[cards[i - 1]] >= 212);
+  }
+  for (const i of [0, 1, 2, 99, 4051, 8130, 8191]) {
+    const n = c.nodes[i];
+    const box = {
+      left: n.x - 617,
+      right: n.x + 123,
+      top: n.y - 318,
+      bottom: n.y + 25,
+    };
+    const overlaps = (l, r, t, b) =>
+      r >= box.left && l <= box.right && b >= box.top && t <= box.bottom;
+    const inside = (v) => overlaps(v.x, v.x, v.y, v.y);
+    const clipped = Array.from(descentWindow(c, box), (j) => c.nodes[j]).filter(
+      inside,
+    );
+    assert.deepEqual(
+      clipped.map((v) => v.p.id).sort(),
+      Array.from(c.nodes.filter(inside), (v) => v.p.id).sort(),
+    );
+    assert.equal(descentPaths(c, overlaps, box), descentPaths(c, overlaps));
+  }
+  for (const [X, Y, k] of [
+    [640, 350, 0.00015],
+    [300, 250, 0.003],
+    [320, 450, 0.012],
+    [212, 10, 0.01],
+  ]) {
+    const groups = Array.from(descentGroups(c, X, Y, k, 1280, 800, selected));
+    const inside = c.nodes.filter(
+      (n) =>
+        X + k * (n.x + 90) >= 0 &&
+        X + k * (n.x - 90) <= 1280 &&
+        Y + k * (n.y - 25 + 53) >= 0 &&
+        Y + k * (n.y - 25 - 53) <= 800,
+    );
+    assert.equal(
+      groups.reduce((sum, g) => sum + g.weight, 0),
+      inside.length,
+    );
+    assert.equal(
+      groups.some((g) => g.p.id === selected),
+      inside.some((g) => g.p.id === selected),
+    );
+  }
+  const direct = descentLineage(c, "s2");
+  assert.deepEqual(Array.from(direct.slice(0, 8)), [1, 1, 1, 0, 0, 0, 1, 0]);
+  const partner = descentLineage(c, "s3");
+  assert.deepEqual(Array.from(partner.slice(0, 8)), [0, 0, 0, 1, 0, 0, 1, 0]);
+  assert.equal(
+    Array.from(ringCards(c, 0, 15, 1, selected)).filter(
+      (n) => n.p.id === selected,
+    ).length,
+    1,
+  );
 });

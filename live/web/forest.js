@@ -18,9 +18,12 @@ function radial({ components, loose }) {
     offset += c.w;
     items.push({ cx, cy, c });
   }
-  const coords = items.flatMap(({ cx, cy, c }) =>
-    c.nodes.map((n) => ({ x: n.x + cx, y: n.y + cy, p: n.p })),
-  );
+  const compact = components[0]?.descent ? components[0] : null;
+  const coords = compact
+    ? []
+    : items.flatMap(({ cx, cy, c }) =>
+        c.nodes.map((n) => ({ x: n.x + cx, y: n.y + cy, p: n.p })),
+      );
   loose.forEach((p, i) =>
     coords.push({
       x: ((i + 0.5) / loose.length - 0.5) * Math.max(span, loose.length * 212),
@@ -28,7 +31,14 @@ function radial({ components, loose }) {
       p,
     }),
   );
-  const anchor = coords.find((n) => n.p.id === selected) || coords[0];
+  const count = compact ? compact.records.length : coords.length;
+  const anchor = compact
+    ? descentNode(
+        compact,
+        Math.max(0, descentIndex(compact, selected)),
+        items[0].cy,
+      )
+    : coords.find((n) => n.p.id === selected) || coords[0];
   const radius = step * 2.7 * bend + (t * span) / tau;
   function project(x, y) {
     const a =
@@ -70,6 +80,15 @@ function radial({ components, loose }) {
       xy(u, y)
     );
   }
+  const flatBox =
+    compact && !bend
+      ? {
+          left: -X / scale - 110,
+          right: (width - X) / scale + 110,
+          top: -Y / scale - 110 - items[0].cy,
+          bottom: (height - Y) / scale + 110 - items[0].cy,
+        }
+      : null;
   let html = "";
   if (bend)
     for (let i = 0; i < N; i++) {
@@ -93,19 +112,26 @@ function radial({ components, loose }) {
       continue;
     const drawing =
       c.descent || c.ranges
-        ? t === 0 && (c.descent || coords.length > 15000)
+        ? t === 0 && (c.descent || count > 15000)
           ? ""
-          : visiblePaths(c, (l, r, top, bottom) => {
-              const [u, v] = xy(cx + (l + r) / 2, cy + (top + bottom) / 2);
-              const stretch = bend
-                ? ((radius + ((cy + bottom) / 250) * spacing * bend) * tau) /
-                  span
-                : 1;
-              const pad = (110 + spacing + ((r - l) / 2) * stretch) * scale;
-              return (
-                u >= -pad && v >= -pad && u <= width + pad && v <= height + pad
-              );
-            })
+          : visiblePaths(
+              c,
+              (l, r, top, bottom) => {
+                const [u, v] = xy(cx + (l + r) / 2, cy + (top + bottom) / 2);
+                const stretch = bend
+                  ? ((radius + ((cy + bottom) / 250) * spacing * bend) * tau) /
+                    span
+                  : 1;
+                const pad = (110 + spacing + ((r - l) / 2) * stretch) * scale;
+                return (
+                  u >= -pad &&
+                  v >= -pad &&
+                  u <= width + pad &&
+                  v <= height + pad
+                );
+              },
+              flatBox,
+            )
         : c.lit || c.svg;
     html += drawing
       .replace(/<path fill="none" [^>]+?d="([^"]+)"\/>/g, (path, d) => {
@@ -139,10 +165,14 @@ function radial({ components, loose }) {
           ")",
       );
   }
-  const cells =
-    (components[0]?.descent || coords.length > 15000) && !t ? new Set() : null;
-  if (cells) stage.dataset.count = coords.length;
-  for (const { x, y, p } of coords) {
+  const cells = (compact || count > 15000) && !t ? new Set() : null;
+  if (cells) stage.dataset.count = count;
+  const candidates = compact
+    ? !t
+      ? ringCards(compact, items[0].cy, step, scale, selected)
+      : descentCards(compact, items[0].cy, flatBox)
+    : coords;
+  for (const { x, y, p } of candidates) {
     const [u, v] = xy(x, y);
     if (
       u < -110 * scale ||
@@ -540,8 +570,8 @@ function routeOverview(nodes, links, focus = null, ranges = null) {
 }
 const componentCache = new Map();
 let cachedNodes = 0;
-function visiblePaths(c, visible) {
-  if (c.descent) return descentPaths(c, visible);
+function visiblePaths(c, visible, window) {
+  if (c.descent) return descentPaths(c, visible, window);
   if (!c.ranges) return c.lit || c.svg;
   const a = c.ranges;
   let svg = "",
@@ -561,7 +591,8 @@ function descentLayout(model) {
   if (largeLayouts.has(model)) return largeLayouts.get(model);
   largeLayouts.set(model, null);
   const { people, links } = model;
-  const index = new Map(people.map((p, i) => [p.id, i]));
+  const index = new Map();
+  for (let i = 0; i < people.length; i++) index.set(people[i].id, i);
   if (index.size !== people.length) return;
   const n = people.length;
   const mate = new Int32Array(n).fill(-1),
@@ -601,7 +632,7 @@ function descentLayout(model) {
     heads[i] =
       m === -1 || parent[i] !== -1 ? i : parent[m] !== -1 ? m : Math.min(i, m);
   }
-  const kids = new Array(n);
+  const starts = new Uint32Array(n + 1);
   let root = -1;
   for (let i = 0; i < n; i++) {
     if (parent[i] === -1) {
@@ -611,7 +642,8 @@ function descentLayout(model) {
     } else {
       // Never show a partner as a parent without their own recorded edge.
       if (mate[parent[i]] !== second[i]) return;
-      (kids[heads[parent[i]]] ??= []).push(i);
+      parent[i] = heads[parent[i]];
+      starts[parent[i] + 1]++;
     }
   }
   if (root === -1) return;
@@ -619,12 +651,21 @@ function descentLayout(model) {
     if (e.kind === "sibling") {
       const a = parent[index.get(e.from)],
         b = parent[index.get(e.to)];
-      if (a < 0 || b < 0 || heads[a] !== heads[b]) return;
+      if (a < 0 || b < 0 || a !== b) return;
     }
-  const order = [root],
+  // A single adjacency array keeps each sibship contiguous.
+  for (let i = 1; i <= n; i++) starts[i] += starts[i - 1];
+  const children = new Uint32Array(starts[n]);
+  for (let i = 0; i < n; i++)
+    if (parent[i] !== -1) children[starts[parent[i]]++] = i;
+  starts.copyWithin(1, 0);
+  starts[0] = 0;
+  const order = new Uint32Array(children.length + 1),
     level = new Int32Array(n),
     side = new Int8Array(n);
-  let count = 0;
+  order[0] = root;
+  let count = 0,
+    tail = 1;
   side[root] = mate[root] === -1 ? 0 : 1;
   const age = (i, j) => {
     const a = String(people[i].birth || "999999"),
@@ -635,14 +676,17 @@ function descentLayout(model) {
       i - j
     );
   };
-  for (const i of order) {
+  for (let k = 0; k < tail; k++) {
+    const i = order[k],
+      start = starts[i],
+      end = starts[i + 1];
     count += mate[i] === -1 ? 1 : 2;
-    if (!kids[i]) continue;
-    const list = kids[i].sort(age);
-    for (const j of list) {
+    if (end - start > 1) children.subarray(start, end).sort(age);
+    for (let a = start; a < end; a++) {
+      const j = children[a];
       level[j] = level[i] + 1;
-      side[j] = mate[j] === -1 ? 0 : list.length > 1 && j === list[0] ? -1 : 1;
-      order.push(j);
+      side[j] = mate[j] === -1 ? 0 : end - start > 1 && a === start ? -1 : 1;
+      order[tail++] = j;
     }
   }
   if (count !== n) return;
@@ -651,10 +695,10 @@ function descentLayout(model) {
     x = new Float64Array(n);
   for (let k = order.length - 1; k >= 0; k--) {
     const i = order[k],
-      list = kids[i];
+      list = children.subarray(starts[i], starts[i + 1]);
     left[i] = Math.min(0, side[i] * 212);
     right[i] = Math.max(0, side[i] * 212);
-    if (!list) continue;
+    if (!list.length) continue;
     let end = 0;
     for (const j of list) {
       x[j] = end - left[j];
@@ -666,34 +710,112 @@ function descentLayout(model) {
     right[i] = Math.max(right[i], end - 212 + shift);
   }
   const levels = level[order.at(-1)] + 1,
-    nodes = new Array(n),
-    families = [];
+    rows = new Uint32Array(levels + 1);
+  const cards = new Uint32Array(n),
+    cardRows = new Uint32Array(levels + 1);
+  let card = 0;
   x[root] = -(left[root] + right[root]) / 2;
-  for (const i of order) {
-    const y = level[i] * 250 - (levels - 1) * 125;
-    nodes[i] = { p: people[i], x: x[i], y };
-    if (mate[i] !== -1)
-      nodes[mate[i]] = { p: people[mate[i]], x: x[i] + side[i] * 212, y };
-    if (kids[i]) for (const j of kids[i]) x[j] += x[i];
-    if (kids[i] || union[i]) families.push(i);
+  for (let k = 0; k < order.length; k++) {
+    const i = order[k],
+      m = mate[i];
+    if (k === 0 || level[i] !== level[order[k - 1]]) {
+      rows[level[i]] = k;
+      cardRows[level[i]] = card;
+    }
+    if (side[i] === -1) cards[card++] = m;
+    cards[card++] = i;
+    if (side[i] === 1) cards[card++] = m;
+    if (m !== -1) {
+      x[m] = x[i] + side[i] * 212;
+      level[m] = level[i];
+    }
+    for (let j = starts[i]; j < starts[i + 1]; j++) x[children[j]] += x[i];
   }
+  rows[levels] = order.length;
+  cardRows[levels] = card;
   const c = {
-    nodes,
     svg: "",
     w: right[root] - left[root] + 340,
     h: (levels - 1) * 250 + 245,
     levels,
-    descent: { families, kids, mate, union, dashed },
+    descent: {
+      cards,
+      cardRows,
+      order,
+      rows,
+      starts,
+      children,
+      mate,
+      union,
+      dashed,
+      x,
+      level,
+      parent,
+    },
   };
+  attachDescent(c, people);
   const layout = { components: [c], loose: [] };
   largeLayouts.set(model, layout);
   return layout;
 }
+// Keep records out of structured clones. Audits can still request the full
+// node list, but interactive views only materialize the cards they draw.
+function attachDescent(c, people) {
+  if (c.records === people) return;
+  let nodes;
+  Object.defineProperties(c, {
+    records: { value: people },
+    nodes: {
+      get() {
+        return (nodes ??= people.map((_, i) => descentNode(c, i)));
+      },
+    },
+  });
+}
+function descentNode(c, i, dy = 0) {
+  return {
+    p: c.records[i],
+    x: c.descent.x[i],
+    y: c.descent.level[i] * 250 - (c.levels - 1) * 125 + dy,
+  };
+}
+function descentIndex(c, id) {
+  if (c.anchorId !== id) {
+    c.anchorId = id;
+    c.anchorIndex = c.records.findIndex((p) => p.id === id);
+  }
+  return c.anchorIndex;
+}
+function descentLineage(c, id) {
+  const { order, starts, children, parent, mate } = c.descent;
+  const selectedIndex = descentIndex(c, id);
+  const direct = new Uint8Array(c.records.length);
+  if (selectedIndex < 0) return direct;
+  direct[selectedIndex] = 1;
+  for (const i of order) {
+    if (!direct[i] && !direct[mate[i]]) continue;
+    for (let j = starts[i]; j < starts[i + 1]; j++) direct[children[j]] = 1;
+  }
+  // Mark ancestors last so their other children never become descendants.
+  for (let i = parent[selectedIndex]; i >= 0; i = parent[i]) {
+    direct[i] = 1;
+    if (mate[i] !== -1) direct[mate[i]] = 1;
+  }
+  return direct;
+}
 // Generate only the household lines which intersect the visible window.
-function descentPaths(c, visible) {
-  const { families, kids, mate, union, dashed } = c.descent;
-  const { nodes, direct } = c;
-  const strong = (i) => direct?.has(nodes[i].p.id);
+function descentPaths(c, visible, window) {
+  const {
+    order,
+    starts,
+    children,
+    mate,
+    union,
+    dashed,
+    x: xs,
+    level,
+  } = c.descent;
+  const strong = (i) => c.direct?.[i];
   const path = (d, bold, dash = false) =>
     '<path fill="none" stroke="' +
     (bold ? "#155746" : "#709585") +
@@ -705,38 +827,43 @@ function descentPaths(c, visible) {
     d +
     '"/>';
   let svg = "";
-  for (const i of families) {
-    const a = nodes[i],
-      b = nodes[mate[i]] || a,
-      cs = kids[i],
-      cx = (a.x + b.x) / 2,
-      y = a.y,
+  for (const i of window ? descentWindow(c, window, true) : order) {
+    const start = starts[i],
+      end = starts[i + 1],
+      m = mate[i],
+      single = m === -1;
+    if (start === end && !union[i]) continue;
+    const ax = xs[i],
+      bx = single ? ax : xs[m],
+      cx = (ax + bx) / 2,
+      y = level[i] * 250 - (c.levels - 1) * 125,
       bar = y + 125;
-    const first = cs ? nodes[cs[0]].x : cx,
-      last = cs ? nodes[cs.at(-1)].x : cx;
+    const first = start < end ? xs[children[start]] : cx,
+      last = start < end ? xs[children[end - 1]] : cx;
     if (
       !visible(
-        Math.min(a.x, b.x, first),
-        Math.max(a.x, b.x, last),
+        Math.min(ax, bx, first),
+        Math.max(ax, bx, last),
         y,
-        cs ? y + 250 : y,
+        start < end ? y + 250 : y,
       )
     )
       continue;
     svg +=
       '<g data-parents="' +
-      (a === b ? 1 : 2) +
+      (single ? 1 : 2) +
       '" data-children="' +
-      (cs?.length || 0) +
+      (end - start) +
       '">';
-    if (a !== b) svg += path("M" + a.x + " " + y + " H" + b.x, false);
-    if (cs) {
+    if (!single) svg += path("M" + ax + " " + y + " H" + bx, false);
+    if (start < end) {
       let l = cx,
         r = cx,
         bold = false;
-      const active = strong(i) || (a !== b && strong(mate[i]));
-      for (const j of cs) {
-        const x = nodes[j].x;
+      const active = strong(i) || (!single && strong(m));
+      for (let pos = start; pos < end; pos++) {
+        const j = children[pos],
+          x = xs[j];
         const lit = active && strong(j);
         if (lit) {
           bold = true;
@@ -883,8 +1010,135 @@ function forestLayout(model, anchorFamily = false, overview = false) {
   loose.sort((a, b) => a.name.localeCompare(b.name, "fr"));
   return { components, loose };
 }
+// Search a generation by projected position, including partners at the
+// outer edges. Equal screen cells can be counted without visiting every card.
+function rowLowerBound(d, lo, hi, x) {
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (d.x[d.cards[mid]] < x) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+function* descentGroups(c, X, Y, k, width, height, id) {
+  const d = c.descent,
+    { cards, cardRows, x, level } = d;
+  const target = descentIndex(c, id);
+  const offset = (c.levels - 1) * 125 + 25;
+  const first = Math.max(0, Math.ceil((-Y / k + offset - 53) / 250));
+  const last = Math.min(
+    c.levels - 1,
+    Math.floor(((height - Y) / k + offset + 53) / 250),
+  );
+  for (let row = first; row <= last; row++) {
+    const end = cardRows[row + 1],
+      y = row * 250 - offset;
+    let lo = rowLowerBound(d, cardRows[row], end, -X / k - 90);
+    while (lo < end) {
+      const start = x[cards[lo]];
+      if (X + k * start - 90 * k > width) break;
+      const edge = (Math.floor((X + k * start) / 32) + 1) * 32;
+      const stop = Math.min((edge - X) / k, (width - X) / k + 90);
+      let hi = rowLowerBound(d, lo + 1, end, stop);
+      if (
+        hi < end &&
+        X + k * x[cards[hi]] - 90 * k === width &&
+        X + k * x[cards[hi]] < edge
+      )
+        hi++;
+      const active =
+        level[target] === row &&
+        start <= x[target] &&
+        x[target] <= x[cards[hi - 1]];
+      const i = active ? target : cards[(lo + hi - 1) >>> 1];
+      yield { p: c.records[i], x: x[i], y, weight: hi - lo };
+      lo = hi;
+    }
+  }
+}
+function* ringCards(c, dy, step, scale, id) {
+  const d = c.descent,
+    { cards, cardRows, x } = d;
+  const target = descentIndex(c, id);
+  for (let row = 0; row < c.levels; row++) {
+    const end = cardRows[row + 1];
+    const spacing = c.w / (2 * Math.PI * step * (2.7 + row) * scale);
+    let lo = cardRows[row];
+    while (lo < end) {
+      const i = cards[lo];
+      if (i !== target) yield descentNode(c, i, dy);
+      lo = rowLowerBound(d, lo + 1, end, x[i] + spacing);
+    }
+  }
+  if (target >= 0) yield descentNode(c, target, dy);
+}
+function* descentWindow(c, box, lines = false) {
+  const { rows, order, starts, children, mate, x } = c.descent;
+  const offset = (c.levels - 1) * 125;
+  const first = Math.max(
+    0,
+    Math.ceil((box.top + offset - (lines ? 250 : 0)) / 250),
+  );
+  const last = Math.min(c.levels - 1, Math.floor((box.bottom + offset) / 250));
+  for (let row = first; row <= last; row++) {
+    let lo = rows[row],
+      hi = rows[row + 1];
+    // Subtree bounds are disjoint and ordered left to right on every row.
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1,
+        i = order[mid],
+        m = mate[i];
+      let right = m < 0 ? x[i] : Math.max(x[i], x[m]);
+      if (lines && starts[i] < starts[i + 1])
+        right = Math.max(right, x[children[starts[i + 1] - 1]]);
+      if (right < box.left) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let k = lo; k < rows[row + 1]; k++) {
+      const i = order[k],
+        m = mate[i];
+      let left = m < 0 ? x[i] : Math.min(x[i], x[m]);
+      if (lines && starts[i] < starts[i + 1])
+        left = Math.min(left, x[children[starts[i]]]);
+      if (left > box.right) break;
+      yield i;
+      if (!lines && m >= 0) yield m;
+    }
+  }
+}
+function* descentCards(c, dy, box) {
+  if (box) {
+    for (const i of descentWindow(c, box)) yield descentNode(c, i, dy);
+  } else {
+    for (let i = 0; i < c.records.length; i++) yield descentNode(c, i, dy);
+  }
+}
 function packForest(layout, aspect) {
   const { components, loose } = layout;
+  const c0 = components[0];
+  if (c0?.descent) {
+    const points = {
+      size: c0.records.length,
+      get(id) {
+        const i = descentIndex(c0, id);
+        return i >= 0 ? descentNode(c0, i, -25) : undefined;
+      },
+      has(id) {
+        return descentIndex(c0, id) >= 0;
+      },
+      values() {
+        return descentCards(c0, -25);
+      },
+    };
+    return {
+      points,
+      w: c0.w,
+      h: c0.h + 50,
+      freeY: c0.h + 50,
+      loose,
+      blocks: [{ component: c0, cx: 0, cy: -25 }],
+    };
+  }
   const area = components.reduce((s, c) => s + c.w * c.h, 0);
   const maxW = components.reduce((m, c) => Math.max(m, c.w), 212);
   let best;
@@ -1115,8 +1369,9 @@ function forkConflict(a, b) {
     near(b, a.u, a.v)
   );
 }
-function clearDrawing({ nodes, svg, descent }, fixed = false, attached = null) {
-  if (descent && !svg) svg = descentPaths({ nodes, descent }, () => true);
+function clearDrawing(component, fixed = false, attached = null) {
+  let { nodes, svg, descent } = component;
+  if (descent && !svg) svg = descentPaths(component, () => true);
   const cards = drawingIndex(nodes.length >= 64);
   for (const n of nodes) {
     if (!fixed)
@@ -1634,6 +1889,11 @@ let landscape,
 function highlightLineage(layout, model, id) {
   if (layout.highlight === id) return;
   layout.highlight = id;
+  const c0 = layout.components[0];
+  if (c0?.descent) {
+    c0.direct = descentLineage(c0, id);
+    return;
+  }
   const direct = new Set([id]);
   const index = syncIndex(model);
   for (const up of [true, false]) {
@@ -1649,10 +1909,6 @@ function highlightLineage(layout, model, id) {
     }
   }
   for (const c of layout.components) {
-    if (c.descent) {
-      c.direct = direct;
-      continue;
-    }
     const at = new Map(
       c.nodes
         .filter((n) => direct.has(n.p.id))
@@ -1953,6 +2209,7 @@ let layoutWorker,
   failedWorker = false,
   workerModel;
 function sameNeighborhood(previous, next, layout) {
+  if (layout.components[0]?.descent) return false;
   const ids = new Set([
     ...layout.loose.map((p) => p.id),
     ...layout.components.flatMap((c) => c.nodes.map((n) => n.p.id)),
@@ -1992,6 +2249,7 @@ function prepareLayout(focused) {
   const model = graph;
   function accept(value) {
     if (value.components[0]?.descent) {
+      attachDescent(value.components[0], model.people);
       landscape = value;
       modelRef = model;
     }
@@ -2069,6 +2327,14 @@ if (
 }
 // World-space buckets are rebuilt only when the packed layout changes.
 function visiblePoints(layout, x, y, k, w, h) {
+  const component = layout.blocks?.[0]?.component;
+  if (component?.descent)
+    return descentCards(component, -25, {
+      left: -x / k - 90,
+      right: (w - x) / k + 90,
+      top: -y / k - 53 + 25,
+      bottom: (h - y) / k + 53 + 25,
+    });
   const { points } = layout;
   const size = 1024;
   const minX = Math.floor((-x / k - 90) / size),
@@ -2155,6 +2421,12 @@ function tree() {
                 x + l * k <= width + 20 &&
                 y + d * k >= -20 &&
                 y + t * k <= height + 20,
+              {
+                left: (-20 - x) / k,
+                right: (width + 20 - x) / k,
+                top: (-20 - y) / k,
+                bottom: (height + 20 - y) / k,
+              },
             )
           : c.lit || c.svg;
       paths +=
@@ -2171,10 +2443,12 @@ function tree() {
 
   const bins = largeTree && k < 0.015 ? new Map() : null;
   const candidates =
-    zoomToSelection && !largeTree
-      ? points.values()
-      : visiblePoints(packed, X, Y, k, width, height);
-  for (const { p, x, y } of candidates) {
+    bins && layout.components[0]?.descent
+      ? descentGroups(layout.components[0], X, Y, k, width, height, selected)
+      : zoomToSelection && !largeTree
+        ? points.values()
+        : visiblePoints(packed, X, Y, k, width, height);
+  for (const { p, x, y, weight = 1 } of candidates) {
     const u = X + k * x,
       v = Y + k * y;
     if (
@@ -2185,7 +2459,7 @@ function tree() {
         v - 53 * k > height)
     )
       continue;
-    visible++;
+    visible += weight;
     if (bins) {
       const i = Math.floor(u / 32),
         j = Math.floor(v / 20),
@@ -2196,9 +2470,9 @@ function tree() {
           key,
           (bin = { i, j, x: 0, y: 0, n: 0, active: false, free: true, p }),
         );
-      bin.x += u;
-      bin.y += v;
-      bin.n++;
+      bin.x += u * weight;
+      bin.y += v * weight;
+      bin.n += weight;
       if (p.id === selected) bin.active = true;
       if (!p.isolated) bin.free = false;
       continue;
