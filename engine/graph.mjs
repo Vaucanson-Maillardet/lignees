@@ -21,25 +21,34 @@ export function makeGraph(bytes, people, links) {
   const { memory, search } = new WebAssembly.Instance(
     new WebAssembly.Module(bytes),
   ).exports;
-  const ids = people.map((p) => p.id);
-  const index = new Map(ids.map((id, i) => [id, i]));
-  const n = ids.length;
-  if (index.size !== n) throw Error("Identifiant en double");
-  function number(id) {
-    if (!index.has(id)) throw Error("Identifiant inconnu");
-    return index.get(id);
+  const ids = [],
+    index = new Map();
+  for (const { id } of people) {
+    if (index.has(id)) throw Error("Identifiant en double");
+    index.set(id, ids.length);
+    ids.push(id);
   }
-  const adjacent = Array.from({ length: n }, () => []);
-  const parents = new Map(ids.map((id) => [id, []]));
+  const n = ids.length;
+  function number(id) {
+    const i = index.get(id);
+    if (i === undefined) throw Error("Identifiant inconnu");
+    return i;
+  }
+  // Two passes over a stable source (array or repeatable SQLite query).
+  const degree = new Uint32Array(n + 1),
+    offsets = new Uint32Array(n + 1);
+  const parentKind = (k) => k === "parent" || k === "adoptive";
+  let count = 0;
   for (const { from, to, kind } of links) {
     const a = number(from),
       b = number(to);
-    adjacent[a].push(b);
-    adjacent[b].push(a);
-    if (kind === "parent" || kind === "adoptive") parents.get(to).push(from);
+    degree[a + 1]++;
+    degree[b + 1]++;
+    if (parentKind(kind)) offsets[b + 1]++;
+    count++;
   }
   const edges = n + 1,
-    prev = edges + 2 * links.length,
+    prev = edges + 2 * count,
     queue = prev + n;
   const size = 4 * (queue + n);
   if (size >= 2 ** 32)
@@ -47,14 +56,25 @@ export function makeGraph(bytes, people, links) {
   const more = Math.ceil((size - memory.buffer.byteLength) / 65536);
   if (more > 0) memory.grow(more);
   const words = new Uint32Array(memory.buffer);
-  let cursor = 0;
-  for (let i = 0; i < n; i++) {
-    words[i] = cursor;
-    words.set(adjacent[i], edges + cursor);
-    cursor += adjacent[i].length;
+  for (let i = 1; i <= n; i++) {
+    words[i] = words[i - 1] + degree[i];
+    offsets[i] += offsets[i - 1];
   }
-  words[n] = cursor;
-
+  const parents = new Uint32Array(offsets[n]);
+  // Borrow the search workspace as write cursors until construction ends.
+  words.set(words.subarray(0, n), prev);
+  words.set(offsets.subarray(0, n), queue);
+  for (const { from, to, kind } of links) {
+    const a = number(from),
+      b = number(to);
+    words[edges + words[prev + a]++] = b;
+    words[edges + words[prev + b]++] = a;
+    if (parentKind(kind)) parents[words[queue + b]++] = a;
+  }
+  for (let i = 0; i < n; i++) {
+    if (words[prev + i] !== words[i + 1] || words[queue + i] !== offsets[i + 1])
+      throw Error("Relations modifiées pendant la construction");
+  }
   function path(a, b) {
     const start = number(a),
       end = number(b);
@@ -67,7 +87,11 @@ export function makeGraph(bytes, people, links) {
     number(start);
     const dist = new Map([[start, 0]]);
     for (const [v, steps] of dist) {
-      for (const p of parents.get(v)) if (!dist.has(p)) dist.set(p, steps + 1);
+      const i = number(v);
+      for (let j = offsets[i]; j < offsets[i + 1]; j++) {
+        const p = ids[parents[j]];
+        if (!dist.has(p)) dist.set(p, steps + 1);
+      }
     }
     return dist;
   }

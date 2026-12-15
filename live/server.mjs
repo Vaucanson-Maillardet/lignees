@@ -273,11 +273,11 @@ function reader(db, wasm, addresses) {
       return { people: [], links: [], kinship: null };
     const rev = revision();
     if (version !== rev) {
-      index = makeGraph(
-        wasm,
-        sql("SELECT id FROM people").all(),
-        sql('SELECT a as "from",b as "to",kind FROM links').all(),
-      );
+      const pairs = sql('SELECT a as "from",b as "to",kind FROM links');
+      // Both passes share the request snapshot.
+      index = makeGraph(wasm, sql("SELECT id FROM people").iterate(), {
+        [Symbol.iterator]: () => pairs.iterate(),
+      });
       version = rev;
     }
     const ids = index.path(a, b);
