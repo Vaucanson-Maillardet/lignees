@@ -1,3 +1,7 @@
+import { comparisonLabel } from "./date.mjs";
+import { cpu, overloaded } from "./collect.mjs";
+import { freemem, totalmem, setPriority, constants } from "node:os";
+import { track } from "./journal.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -54,7 +58,7 @@ function indexPeople(db) {
     byId = new Map();
   for (const { id, number } of db
     .prepare(
-      `SELECT p.id,json_extract(j.value,'$.value') number FROM people p,json_each(p.facts) j WHERE json_extract(j.value,'$.kind')='gnd'`,
+      `SELECT p.id,json_extract(j.value,'$.value') number FROM people p,json_each(p.facts) j WHERE json_extract(j.value,'$.kind')='gnd' and coalesce(json_extract(j.value,'$.rank'),'')!='deprecated'`,
     )
     .iterate()) {
     if (!valid.test(number)) continue;
@@ -112,21 +116,9 @@ export function reconcile(db) {
       { ...base, label: "GND · notice réciproque", value: number },
     ];
     for (const [field, date] of dates) {
-      const ref = person[field];
-      const status = !ref
-        ? "à comparer"
-        : ref === date
-          ? "concordance"
-          : ref.startsWith(date + "-") || date.startsWith(ref + "-")
-            ? "compatible"
-            : "divergence";
       additions.push({
         ...base,
-        label:
-          "GND · " +
-          (field === "birth" ? "naissance" : "décès") +
-          " · " +
-          status,
+        label: comparisonLabel(field, person[field], date),
         value: date,
         date,
       });
@@ -189,7 +181,8 @@ async function retrieve(numbers) {
     try {
       response = await fetch(url, {
         headers: {
-          "User-Agent": "Lignees/1.0 (genealogy authority cross-check)",
+          "User-Agent":
+            "Lignees/1.0 (https://github.com/Vaucanson-Maillardet/lignees)",
         },
         signal: AbortSignal.timeout(30000),
       });
@@ -231,6 +224,22 @@ export async function collect(db, watch = false, request = retrieve) {
         pending.delete(number);
       const numbers = [...pending.keys()];
       for (let i = 0; i < numbers.length; i += 20) {
+        if (request === retrieve) {
+          for (;;) {
+            const a = cpu();
+            await sleep(1000);
+            const b = cpu();
+            if (
+              !overloaded(
+                1 - (b[0] - a[0]) / Math.max(1, b[1] - a[1]),
+                freemem(),
+                totalmem(),
+              )
+            )
+              break;
+            await sleep(15000);
+          }
+        }
         const batch = numbers.slice(i, i + 20);
         const rows = await request(batch);
         db.exec("BEGIN IMMEDIATE");
@@ -251,9 +260,11 @@ export async function collect(db, watch = false, request = retrieve) {
           "/",
           numbers.length,
           "· fiches enrichies",
-          reconcile(db),
+          i + 20 >= numbers.length || (i + 20) % 100 === 0
+            ? reconcile(db)
+            : "en attente",
         );
-        if(request===retrieve)await sleep(15000);
+        if (request === retrieve && i + 20 < numbers.length) await sleep(15000);
       }
       if (!numbers.length) reconcile(db);
       cursor = end;
@@ -269,8 +280,12 @@ if (
   const path = process.argv[2];
   if (!path || !existsSync(path))
     throw Error("node live/gnd.mjs BASE_EXISTANTE [--watch]");
+  try {
+    setPriority(0, constants.priority.PRIORITY_BELOW_NORMAL);
+  } catch {}
   const db = new DatabaseSync(path);
   try {
+    track(db, "agent:gnd");
     await collect(db, process.argv.includes("--watch"));
   } finally {
     db.close();

@@ -1,3 +1,4 @@
+import { track } from "../journal.mjs";
 // Vérification locale et isolée du flux, sans accès à la base de production.
 import { chromium, expect } from "@playwright/test";
 import { DatabaseSync } from "node:sqlite";
@@ -26,6 +27,7 @@ try {
     const file = join(folder, "test.sqlite");
     const db = new DatabaseSync(file);
     db.exec(schema);
+    track(db, "agent:demo");
     const server = await liveServer(file, 100);
     const page = await browser.newPage({
       viewport: { width, height },
@@ -43,6 +45,11 @@ try {
       );
       const $ = (selector) => page.locator(selector);
       await expect($("#total")).toHaveText("0");
+      for (const metric of ["total", "relations"]) {
+        await $("#" + metric + "Stats").click();
+        await expect($("#metrics .metricTotal")).toBeVisible();
+        await page.keyboard.press("Escape");
+      }
       await $("#queueHistory").click();
       await expect($(".qHeader span")).toHaveCount(5);
       await expect($(".qLine")).toBeVisible();
@@ -53,13 +60,50 @@ try {
       expect(
         await page.evaluate(() => [
           life({ birth: "-0006", death: "0030" }),
+          cardYears({ birth: "0755", death: "0834", birthNote: "Vers" }),
           euro("0066-05-04"),
           euro("1926-04-21"),
         ]),
       ).toEqual([
         "6 av. J.-C. – 30 ap. J.-C.",
+        "≈755 – 834 ap. J.-C.",
         "04/05/66 ap. J.-C.",
         "21/04/1926",
+      ]);
+      expect(
+        await page.evaluate(() => {
+          const f = {
+            kind: "birth",
+            date: "1926-04-21",
+            value: "1926-04-21",
+            source: "https://www.wikidata.org/wiki/Q1",
+          };
+          const a = {
+            ...f,
+            kind: "archive",
+            label: "BnF · naissance · concordance",
+            source: "https://data.bnf.fr/ark:/12148/cb12345678b",
+            support: "Source seule",
+          };
+          return ["Q1985727", "Q1985786"].map((id) => {
+            const el = document.createElement("div");
+            el.innerHTML = proof([
+              {
+                ...f,
+                time: { calendarmodel: "http://www.wikidata.org/entity/" + id },
+              },
+              a,
+            ]);
+            return [
+              el.querySelectorAll(".evidence").length,
+              el.querySelectorAll("a").length,
+              el.textContent.includes("Source seule"),
+            ];
+          });
+        }),
+      ).toEqual([
+        [1, 2, false],
+        [2, 2, true],
       ]);
       const source = "https://example.invalid/";
       for (const p of demo.places)
@@ -122,6 +166,13 @@ try {
           ).run(e.from, e.to, e.kind, source, "[]");
       db.exec("COMMIT");
       await expect($("#detail h1")).toHaveText(people[0].name);
+      await $("#totalStats").click();
+      await expect($("#metrics .contributions")).toContainText("Agent · demo");
+      await page.keyboard.press("Escape");
+      await $("#queueHistory").click();
+      await expect($("#branchPicks button").first()).toBeVisible();
+      await $("#branchPicks button:last-child").click();
+      await page.keyboard.press("Escape");
       const sample = await $("#portrait").screenshot();
       await $("#portrait").click();
       await $("#photoFile").setInputFiles({
@@ -143,6 +194,29 @@ try {
       await expect($("#detail")).toBeHidden();
       await $("#reopen").click();
       await expect($("#detail")).toBeVisible();
+      expect(
+        await page.evaluate(() => {
+          const initial = {
+            people: [
+              { id: "b", name: "B" },
+              { id: "z", name: "Z" },
+              { id: "lock-1", name: "Fiche privée", masked: true },
+            ],
+            links: [],
+          };
+          const before = directoryRows(initial, []);
+          const next = {
+            people: [...initial.people, { id: "a", name: "A" }],
+            links: [{ from: "a", to: "lock-1" }],
+          };
+          return directoryRows(next, before).map((p) => [p.id, p.isolated]);
+        }),
+      ).toEqual([
+        ["a", false],
+        ["b", true],
+        ["z", true],
+        ["lock-1", false],
+      ]);
       await $("[data-tab=catalog]").click();
       await expect($("#stage [data-id]")).toHaveCount(people.length);
       await $("#action").click();
@@ -184,16 +258,102 @@ try {
       await $("[data-tab=circle]").click();
       await expect($("#stage circle[data-id=iris]")).toBeVisible();
       await expect($("#stage [data-kind=sibling]")).toHaveCount(0);
+      await $("#stage circle[data-id=iris]").press("Enter");
+      await expect($("#stage")).toHaveAttribute("data-shape", "flat");
+      await $("#reset").click();
+      await expect($("#stage")).toHaveAttribute("data-shape", "circle");
       for (let i = 0; i < 5; i++) await $("#plus").click();
       await expect($("#stage rect").first()).toBeVisible();
       await $("[data-tab=time]").click();
       await expect($("#caption")).toContainText("événement");
       await expect($("#events")).toContainText("1908");
+      expect(
+        await page.evaluate(() => {
+          const original = places;
+          const list = document.querySelector("#events");
+          showAll = true;
+          places = Array.from({ length: 10000 }, (_, i) => ({
+            id: "row" + i,
+            kind: "workPlace",
+            name: "Exemple",
+            date: "1900",
+            label: "Lieu",
+          }));
+          timeline();
+          list.scrollTop = 5000 * eventHeight + 9;
+          paintChronology(list);
+          const row = list.querySelector('[data-index="5001"]');
+          row.focus({ preventScroll: true });
+          const top = row.getBoundingClientRect().top;
+          places = [
+            { id: "old", kind: "birthPlace", date: "1850", name: "Exemple" },
+            ...places,
+          ];
+          timeline();
+          const result = [
+            list.querySelectorAll(".row").length < 60,
+            document.activeElement.dataset.id,
+            document.activeElement.getBoundingClientRect().top - top,
+          ];
+          document.activeElement.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "End", bubbles: true }),
+          );
+          result.push(document.activeElement.dataset.id);
+          showAll = false;
+          places = original;
+          timeline();
+          return result;
+        }),
+      ).toEqual([true, "row5001", 0, "row9999"]);
       await $("[data-tab=map]").click();
-      await expect($("#stage path").first()).toBeAttached();
+      await expect($("#stage [data-geography=ready] path")).toBeAttached();
+      expect(
+        await page.evaluate(() => {
+          const base = stage.querySelector("[data-geography] path");
+          atlas();
+          const sample = [0, 29, 30, 31, 60, 90, 101].map((lon) => ({
+            lon,
+            lat: 0,
+          }));
+          const groups = clusterEvents(sample, 0, 0, 1, 100, 100);
+          return [
+            stage.querySelector("[data-geography] path") === base,
+            ...[...groups.values()].map((g) => g.events.length),
+          ];
+        }),
+      ).toEqual([true, 2, 2, 1, 1]);
       await expect($("#stage [data-group]").first()).toBeVisible();
       await $("#action").click();
       await expect($("#action")).toContainText("sélection");
+      await page.waitForFunction(() => syncedView?.view === "map");
+      const delta = page.waitForResponse(
+        (r) =>
+          r.url().includes("/api/sync?") && r.url().includes("previous=map"),
+      );
+      db.prepare("UPDATE people SET facts=? WHERE id=?").run("[]", last.id);
+      db.prepare("INSERT INTO changes(id) VALUES (?)").run(last.id);
+      const change = await (await delta).json();
+      expect(change.reset).toBe(false);
+      expect(change.sameLocks).toBe(true);
+      expect(change.people.map((p) => p.id)).toEqual([last.id]);
+      await page.waitForFunction(
+        (rev) => graph.revision === rev,
+        change.revision,
+      );
+      expect(
+        await page.evaluate(async () => {
+          const full = await api("sync", { view: "map" });
+          const ordered = (a) => a.map((x) => JSON.stringify(x)).sort();
+          return [
+            [graph.people, full.people],
+            [graph.links, full.links],
+            [places, full.events],
+          ].every(
+            ([a, b]) =>
+              JSON.stringify(ordered(a)) === JSON.stringify(ordered(b)),
+          );
+        }),
+      ).toBe(true);
       await $("[data-tab=tree]").click();
       await $("#compare").click();
       await $("dialog input").fill("iris");
@@ -268,6 +428,45 @@ try {
       expect(result.gap).toBeGreaterThan(0);
       expect(result.ratio).toBeCloseTo(40);
       await page.keyboard.press("Escape");
+      await $("[data-tab=catalog]").click();
+      await page.waitForFunction(() => catalog.length >= 510 && !renderFrame);
+      const measured = await page.evaluate(() => {
+        stream.close();
+        requestVersion++;
+        const sample = { name: "Exemple", id: "sample" };
+        catalog = new Array(1000003).fill(sample);
+        fit = true;
+        pos = { x: 0, y: 0, k: 1 };
+        const t = performance.now();
+        directory();
+        const bins = Array.from(stage.querySelectorAll("[data-cluster]"));
+        return {
+          zoom: pos.k,
+          count: bins.length,
+          total: bins.reduce((n, b) => n + Number(b.dataset.cluster), 0),
+          ms: performance.now() - t,
+        };
+      });
+      console.log("Fiches, test de charge", measured);
+      expect(measured.total).toBe(1000003);
+      expect(measured.count).toBeLessThan(500);
+      await $("#stage [data-cluster]")
+        .nth(Math.floor(measured.count / 2))
+        .press("Enter");
+      await page.waitForFunction(() => !renderFrame);
+      expect(await page.evaluate(() => pos.k)).toBeGreaterThan(
+        measured.zoom * 1.9,
+      );
+      for (let i = 0; i < 6; i++) {
+        const tiles = $("#stage [data-cluster]");
+        const count = await tiles.count();
+        if (!count) break;
+        await tiles.nth(Math.floor(count / 2)).press("Enter");
+        await page.waitForFunction(() => !renderFrame);
+      }
+      const individual = await $("#stage [data-id]").count();
+      expect(individual).toBeGreaterThan(0);
+      expect(individual).toBeLessThanOrEqual(3000);
       expect(navigations).toBe(1);
       expect(errors).toEqual([]);
       console.log(

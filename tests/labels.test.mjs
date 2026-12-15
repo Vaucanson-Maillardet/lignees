@@ -71,3 +71,28 @@ test("WDQS émet un seul signal par personne, reprend sans requête inutile et s
   assert.equal(db.prepare("SELECT id FROM label_retry").get().id, "Q3");
   await run(db, true);
 });
+test("Un lot tronqué ne peut pas valider une coordonnée unique par erreur", async () => {
+  await assert.rejects(
+    fetchLabels(["Q1"], async () =>
+      Response.json(
+        { results: { bindings: [binding("Q1", "fr", "Lieu", "Point(0 1)")] } },
+        { headers: { "X-SQL-State": "S1T00" } },
+      ),
+    ),
+    /WDQS/,
+  );
+});
+test("Les noms multilingues sont un repli et les libellés français restent prioritaires", () => {
+  const rows = labelsFor(
+    ["Q1", "Q2"],
+    [
+      binding("Q1", "mul", "Exemple"),
+      binding("Q2", "fr", "Prénom"),
+      binding("Q2", "nl", "Voornaam"),
+    ],
+  );
+  assert.deepEqual(
+    rows.map((r) => r.label),
+    ["Exemple", "Prénom"],
+  );
+});

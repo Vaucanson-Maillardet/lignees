@@ -1105,3 +1105,16 @@ label {
     font-size: 12px;
   }
 }
+.node.locked,
+.orbit-person.locked {
+  background: #fff;
+  color: #45685d;
+  border: 1px solid #b6c9bf;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.locked svg {
+  max-width: 65%;
+  max-height: 65%;
+}

@@ -102,3 +102,18 @@ test("compare every pair in 24 generated graphs against Floyd-Warshall", () => {
       }
   }
 });
+test("Double lecture, ordre des parents et cycles", () => {
+  const people = [{ id: "A" }, { id: "B" }, { id: "C" }];
+  const links = [
+    { from: "B", to: "C", kind: "parent" },
+    { from: "A", to: "C", kind: "adoptive" },
+    { from: "C", to: "B", kind: "parent" },
+  ];
+  const g = makeGraph(wasm, people.values(), links);
+  assert.deepEqual(g.path("B", "A"), ["B", "C", "A"]);
+  assert.deepEqual(g.kinship("A", "B"), { degree: 2, ancestors: ["A"] });
+  assert.throws(
+    () => makeGraph(wasm, people, links.values()),
+    /Relations modifiées/,
+  );
+});

@@ -1,4 +1,15 @@
-import { consistentDate } from "./date.mjs";
+import { branchPicks } from "./branches.mjs";
+import { quality, support, chronologyIssue } from "./quality.mjs";
+import { createHash, randomUUID } from "node:crypto";
+import { frenchName, frenchText, needsFrench } from "./french.mjs";
+import { metrics, contributors } from "./metrics.mjs";
+import {
+  consistentDate,
+  dateIndex,
+  dateNote,
+  normalizeComparisons,
+  calendarReview,
+} from "./date.mjs";
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
@@ -29,7 +40,7 @@ async function world() {
 const fields = "id,name,birth,death,description";
 const edges = 'a as "from",b as "to",kind,role,source';
 const opposite = (e, id) => (e.from === id ? e.to : e.from);
-const places = ["birthPlace", "deathPlace", "residence", "burial"];
+const places = ["birthPlace", "deathPlace", "residence", "burial", "workPlace"];
 const normalize = (s) =>
   s
     .toLowerCase()
@@ -90,7 +101,9 @@ export function discovery(db, id) {
 function reader(db, wasm, addresses) {
   function location(target, label) {
     const data = addresses[target] || {};
-    const parts = [label, data.region, data.country].filter(Boolean);
+    const parts = [label, data.region, data.country]
+      .filter(Boolean)
+      .map(frenchText);
     return [...new Set(parts)].join(", ");
   }
   function priority(f) {
@@ -106,7 +119,9 @@ function reader(db, wasm, addresses) {
     if (!cache.has(query)) cache.set(query, db.prepare(query));
     return cache.get(query);
   }
+  const notes = dateIndex(db);
   function resolveDates(row) {
+    notes.apply(row);
     if (!row || (row.birth && row.death)) return row;
     const facts = JSON.parse(
       row.facts ?? sql("SELECT facts FROM people WHERE id=?").get(row.id).facts,
@@ -132,6 +147,7 @@ function reader(db, wasm, addresses) {
   const revision = () =>
     sql("SELECT coalesce(max(seq),0) n FROM changes").get().n;
   const count = (query) => sql("SELECT count(*) n FROM " + query).get().n;
+  const epoch = randomUUID();
   function stats() {
     const meta = Object.fromEntries(
       sql("SELECT key,value FROM meta")
@@ -141,6 +157,7 @@ function reader(db, wasm, addresses) {
     const people = count("people");
     return {
       people,
+      protectedCount: supportsLocks ? count("protected_people") : 0,
       links: count("links"),
       sources: people + count("labels") + Number(meta.extraSources || 0),
       duplicates: Number(meta.duplicates || 0),
@@ -155,6 +172,7 @@ function reader(db, wasm, addresses) {
         ? sql("SELECT max(seq) n FROM queue_events").get().n
         : 0,
       revision: revision(),
+      epoch,
       status: meta.status || "En attente",
       target: Number(meta.target || 10000),
     };
@@ -184,7 +202,20 @@ function reader(db, wasm, addresses) {
       "SELECT " + fields + ",source,facts FROM people WHERE id=?",
     ).get(id);
     if (!row) return null;
+    row.originalName = row.name;
+    row.descriptionFr = frenchText(row.description);
     const facts = JSON.parse(row.facts);
+    if (supportsLocks) {
+      const hidden = new Set(
+        sql("select id from protected_people")
+          .all()
+          .map((r) => r.id),
+      );
+      for (const f of facts)
+        if (f.qualifiers)
+          for (const [prop, list] of Object.entries(f.qualifiers))
+            if (list.some((v) => hidden.has(v?.id))) delete f.qualifiers[prop];
+    }
     for (const f of facts) {
       if (!f.target) continue;
       const label = sql(
@@ -192,6 +223,18 @@ function reader(db, wasm, addresses) {
       ).get(f.target);
       if (label) {
         f.value = label.label || f.value;
+        if (
+          [
+            "office",
+            "occupation",
+            "country",
+            "language",
+            "cause",
+            "education",
+            "workPlace",
+          ].includes(f.kind)
+        )
+          f.valueFr = frenchText(f.value);
         f.labelSource = label.source;
         if (places.includes(f.kind))
           f.place = {
@@ -201,20 +244,61 @@ function reader(db, wasm, addresses) {
           };
       } else f.value = person(f.target)?.name || f.value;
     }
+    if (
+      needsFrench(row.descriptionFr) &&
+      !/^monarch of /i.test(row.descriptionFr)
+    ) {
+      const roles = facts
+        .filter(
+          (f) =>
+            f.kind === "occupation" &&
+            f.rank !== "deprecated" &&
+            f.valueFr &&
+            !needsFrench(f.valueFr) &&
+            !/^Q\d+$/.test(f.valueFr),
+        )
+        .map((f) => f.valueFr);
+      row.descriptionFr = [...new Set(roles)].slice(0, 2).join(" · ");
+      row.noticeSource = true;
+    }
     for (const kind of ["birthPlace", "deathPlace"]) {
       const options = facts
         .filter((f) => f.kind === kind)
         .sort((a, b) => priority(b) - priority(a));
       options.forEach((f, i) => {
         f.alternative = i > 0;
-        f.multiple = options.length > 1;
+        f.multiple = new Set(options.map((o) => o.target || o.value)).size > 1;
       });
     }
-    return {
+    const profile = {
       ...resolveDates(row),
       facts,
-      links: near(id).map((e) => ({ ...e, other: person(opposite(e, id)) })),
+      links: sql("SELECT " + edges + ",evidence FROM links WHERE a=? OR b=?")
+        .all(id, id)
+        .map(({ evidence, ...e }) => {
+          const sources = [
+            ...new Set([
+              e.source,
+              ...JSON.parse(evidence || "[]")
+                .map((v) => v.source)
+                .filter((url) =>
+                  /^https:\/\/www\.wikidata\.org\/w\/index\.php\?oldid=\d+#[qQ]\d+\$[\w-]+$/.test(
+                    url,
+                  ),
+                ),
+            ]),
+          ];
+          return { ...e, sources, other: person(opposite(e, id)) };
+        }),
     };
+    for (const l of profile.links) l.warning = chronologyIssue(profile, l);
+    normalizeComparisons(facts, profile);
+    calendarReview(facts, profile);
+    for (const f of facts) {
+      f.support = support(f);
+      f.dateNote = dateNote(f);
+    }
+    return { ...profile, quality: quality(profile) };
   }
   let index, version;
   function path(a, b) {
@@ -222,20 +306,24 @@ function reader(db, wasm, addresses) {
       return { people: [], links: [], kinship: null };
     const rev = revision();
     if (version !== rev) {
-      index = makeGraph(
-        wasm,
-        sql("SELECT id FROM people").all(),
-        sql('SELECT a as "from",b as "to",kind FROM links').all(),
-      );
+      const pairs = sql('SELECT a as "from",b as "to",kind FROM links');
+      // Both passes share the request snapshot.
+      index = makeGraph(wasm, sql("SELECT id FROM people").iterate(), {
+        [Symbol.iterator]: () => pairs.iterate(),
+      });
       version = rev;
     }
     const ids = index.path(a, b);
+    const kinship = index.kinship(a, b);
     return {
       people: ids.map(person),
       links: ids
         .slice(1)
         .map((id, i) => near(id).find((e) => opposite(e, id) === ids[i])),
-      kinship: index.kinship(a, b),
+      kinship,
+      common: (kinship?.ancestors ?? [])
+        .filter((id) => id !== a && id !== b)
+        .map(person),
     };
   }
   let latestMap, mapVersion;
@@ -247,7 +335,8 @@ function reader(db, wasm, addresses) {
   coalesce(f.value->>'date',case f.value->>'kind' when 'birthPlace' then p.birth when 'deathPlace' then p.death end) date,l.source placeSource,f.value->>'source' source
   FROM people p CROSS JOIN json_each(p.facts) f JOIN labels l ON l.id=(f.value->>'target')
   WHERE ${id ? "p.id=? AND " : ""}l.lat BETWEEN -90 AND 90 AND l.lon BETWEEN -180 AND 180
-  AND (f.value->>'kind') IN ('birthPlace','deathPlace','residence','burial')
+  AND coalesce(f.value->>'rank','')!='deprecated'
+  AND (f.value->>'kind') IN ('birthPlace','deathPlace','residence','burial','workPlace')
   ORDER BY p.rowid DESC`).all(...(id ? [id] : []));
     const unique = new Map();
     for (const [i, r] of rows.entries()) {
@@ -267,7 +356,184 @@ function reader(db, wasm, addresses) {
     }
     return result;
   }
+  const supportsLocks = !!sql(
+    "select 1 from sqlite_master where type='table' and name='protected_people'",
+  ).get();
+  const tokens = new Map();
+  function withLocks(data, catalog, partial = false) {
+    if (!supportsLocks) return data;
+    const people = catalog ? data : data.people;
+    const visible = new Set(people.map((p) => p.id));
+    const hidden = new Map();
+    for (const { id } of sql(
+      "select id from protected_people where id not in (select id from people)",
+    ).all()) {
+      if (!tokens.has(id)) tokens.set(id, "lock-" + randomUUID());
+      hidden.set(id, tokens.get(id));
+    }
+    if (!hidden.size) return data;
+    const isPublic = (id) =>
+      visible.has(id) ||
+      (partial && !!sql("SELECT 1 FROM people WHERE id=?").get(id));
+    const linked = new Set(),
+      seen = new Set();
+    const edges = sql(
+      "select a,b,kind from edges where a in (select id from protected_people) or b in (select id from protected_people)",
+    ).all();
+    for (const { a, b, kind } of edges) {
+      if (a === b || !["parent", "sibling", "spouse", "divorce"].includes(kind))
+        continue;
+      const from = hidden.get(a) || (isPublic(a) ? a : null),
+        to = hidden.get(b) || (isPublic(b) ? b : null);
+      if (!from || !to) continue;
+      const key =
+        kind +
+        "|" +
+        (kind === "parent" ? [from, to] : [from, to].sort()).join("|");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      linked.add(from);
+      linked.add(to);
+      if (!catalog) data.links.push({ from, to, kind });
+    }
+    const cards = Array.from(hidden.values(), (id) => ({
+      id,
+      masked: true,
+      name: "Fiche privée",
+      isolated: !linked.has(id),
+    }));
+    cards.sort((a, b) => a.id.localeCompare(b.id));
+    people.push(...cards);
+    return data;
+  }
+  const displayNames = new Map();
+  function local(row) {
+    notes.apply(row);
+    if (!row?.name) return row;
+    if (!displayNames.has(row.name)) {
+      if (displayNames.size > 20000) displayNames.clear();
+      displayNames.set(row.name, frenchName(row.name));
+    }
+    row.name = displayNames.get(row.name);
+    return row;
+  }
+  // Serve a consistent graph and its events from the same SQLite snapshot.
+  // Never send a removed or protected identifier, even as a deletion marker.
+  function sync(q) {
+    const rev = revision(),
+      since = Number(q.get("since"));
+    notes.refresh(rev);
+    const view = ["map", "history"].includes(q.get("view"))
+      ? q.get("view")
+      : "";
+    const valid =
+      q.get("epoch") === epoch &&
+      q.has("since") &&
+      Number.isSafeInteger(since) &&
+      since >= 0 &&
+      since <= rev &&
+      rev - since <= 512;
+    const ids = valid
+      ? sql(
+          "SELECT DISTINCT id FROM changes WHERE seq>? ORDER BY seq LIMIT 129",
+        )
+          .all(since)
+          .map((r) => r.id)
+      : [];
+    const json = JSON.stringify(ids);
+    const people =
+      valid && ids.length <= 128
+        ? sql(
+            "SELECT id,name,birth,death FROM people WHERE id IN (SELECT value FROM json_each(?)) ORDER BY rowid",
+          )
+            .all(json)
+            .map(resolveDates)
+            .map(local)
+        : [];
+    const reset = !valid || people.length !== ids.length;
+    const graph = reset
+      ? api("/api/forest", new URLSearchParams({ masked: "1" }))
+      : {
+          people,
+          links: sql(
+            'SELECT a as "from",b as "to",kind,role FROM links WHERE a IN (SELECT value FROM json_each(?)) OR b IN (SELECT value FROM json_each(?)) ORDER BY rowid',
+          ).all(json, json),
+        };
+    if (!reset) withLocks(graph, false, true);
+    // Only anonymous, per-session tokens participate in the lock signature.
+    const maskedEdge = (e) =>
+      e.from.startsWith("lock-") || e.to.startsWith("lock-");
+    const locks = createHash("sha256")
+      .update(
+        JSON.stringify([
+          graph.people.filter((p) => p.masked),
+          graph.links.filter(maskedEdge),
+        ]),
+      )
+      .digest("base64url");
+    const sameLocks = !reset && locks === q.get("locks");
+    if (sameLocks) {
+      graph.people = graph.people.filter((p) => !p.masked);
+      graph.links = graph.links.filter((e) => !maskedEdge(e));
+    }
+    const fullEvents = !!view && (reset || q.get("previous") !== view);
+    const events = !view
+      ? undefined
+      : fullEvents
+        ? api("/api/" + view, new URLSearchParams())
+        : ids.flatMap((id) => api("/api/" + view, new URLSearchParams({ id })));
+    return {
+      ...graph,
+      epoch,
+      revision: rev,
+      reset,
+      view,
+      events,
+      fullEvents,
+      locks,
+      sameLocks,
+    };
+  }
   function api(route, q) {
+    if (route === "/api/sync") return sync(q);
+    if (
+      [
+        "/api/forest",
+        "/api/catalog",
+        "/api/graph",
+        "/api/person",
+        "/api/path",
+        "/api/map",
+        "/api/search",
+        "/api/history",
+      ].includes(route)
+    )
+      notes.refresh(revision());
+    const data = rawApi(route, q);
+    if (
+      q.get("masked") === "1" &&
+      ["/api/catalog", "/api/forest"].includes(route)
+    )
+      withLocks(data, route === "/api/catalog");
+    if (Array.isArray(data)) data.forEach(local);
+    else if (data) {
+      local(data);
+      local(data.last);
+      local(data.center);
+      for (const rows of [
+        data.people,
+        data.incoming,
+        data.outgoing,
+        data.events,
+        data.top,
+      ])
+        if (Array.isArray(rows)) rows.forEach(local);
+      if (route === "/api/person") for (const e of data.links) local(e.other);
+    }
+    return data;
+  }
+  let aliases, aliasesRev;
+  function rawApi(route, q) {
     const id = q.get("id");
     const bounded = (key, max, n) =>
       Math.max(1, Math.min(max, Number.parseInt(q.get(key), 10) || n));
@@ -283,6 +549,36 @@ function reader(db, wasm, addresses) {
         return discovery(db, id);
       case "/api/stats":
         return stats();
+      case "/api/contributors":
+        return contributors(db);
+      case "/api/metrics":
+        return metrics(db, q.get("kind") === "links");
+      case "/api/campaign": {
+        if (
+          !sql(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign'",
+          ).get()
+        )
+          return { campaign: null, lots: [], nextOffset: null };
+        const campaign =
+          sql("SELECT value FROM meta WHERE key='campaign'").get()?.value ??
+          "atlas-2026-12-15";
+        if (!/^atlas-(?:2026-12-15|[0-9a-f]{12})$/.test(campaign)) return null;
+        const offset = Math.max(
+          0,
+          Math.min(10000000, Number.parseInt(q.get("offset"), 10) || 0),
+        );
+        const lots = sql(
+          "SELECT c.lot,count(*) total,sum(q.state='pending') pending,sum(q.state='unresolved') unresolved FROM campaign c JOIN queue q USING(id) GROUP BY c.lot ORDER BY c.lot LIMIT 21 OFFSET ?",
+        ).all(offset);
+        return {
+          campaign,
+          lots: lots.slice(0, 20),
+          nextOffset: lots.length === 21 ? offset + 20 : null,
+        };
+      }
+      case "/api/branches":
+        return branchPicks(db, q.get("sort") === "potential");
       case "/api/queue-history": {
         if (
           !sql(
@@ -291,7 +587,14 @@ function reader(db, wasm, addresses) {
         )
           return { samples: [], events: [] };
         const before = Number(q.get("before")) || Number.MAX_SAFE_INTEGER;
-        const rows = sql(`SELECT e.seq,e.at,e.actor,e.delta,e.total,p.name
+        const rows = sql(`SELECT e.seq,e.at,e.actor,e.delta,e.total,p.name,
+         CASE WHEN e.actor='system:legacy' THEN 'Pistes reclassées'
+         WHEN e.actor IS NULL THEN 'Ajout sans origine renseignée'
+         WHEN p.id IS NOT NULL THEN NULL
+         ${supportsLocks ? "WHEN EXISTS(SELECT 1 FROM protected_people WHERE id=e.actor) THEN 'Fiche privée'" : ""}
+         WHEN EXISTS(SELECT 1 FROM review WHERE id=e.actor AND reason='identity') THEN 'Identité à vérifier'
+         WHEN EXISTS(SELECT 1 FROM queue WHERE id=e.actor AND state='unresolved') THEN 'Référence non résolue'
+         ELSE 'Référence sans fiche' END AS reason
          FROM queue_events e LEFT JOIN people p ON p.id=e.actor
          WHERE e.seq<? ORDER BY e.seq DESC LIMIT 2001`).all(before);
         const events = [];
@@ -305,6 +608,7 @@ function reader(db, wasm, addresses) {
               key: r.actor,
               id: r.name ? r.actor : null,
               name: r.name,
+              reason: r.reason,
               added: 0,
               removed: 0,
             };
@@ -375,7 +679,7 @@ function reader(db, wasm, addresses) {
           }
           for (const f of facts)
             if (
-              ["burial", "residence"].includes(f.kind) &&
+              ["burial", "residence", "workPlace"].includes(f.kind) &&
               f.rank !== "deprecated"
             )
               add(f.kind, f.date, f);
@@ -411,24 +715,47 @@ function reader(db, wasm, addresses) {
           return sql(
             "SELECT " + fields + " FROM people ORDER BY rowid DESC LIMIT 30",
           ).all();
-        // Scan only the name index, then look up at most 30 full rows.
+        if (aliasesRev !== revision()) {
+          aliasesRev = revision();
+          aliases = sql("select id,name from people")
+            .all()
+            .flatMap((p) => {
+              const fr = frenchName(p.name);
+              return fr !== p.name ? [{ id: p.id, key: normalize(fr) }] : [];
+            });
+        }
+        const extra = aliases
+          .filter((a) => a.key.includes(term))
+          .slice(0, 30)
+          .map((a) => a.id);
+
         return sql(
           "SELECT " +
             fields +
-            ` FROM people WHERE id=? OR rowid IN
+            ` FROM people WHERE id=? OR id in (select value from json_each(?)) OR rowid IN
             (SELECT rowid FROM people INDEXED BY person_name
              WHERE instr(normalized,?)>0 ORDER BY normalized=? DESC,normalized LIMIT 30)
             ORDER BY id=? DESC, normalized=? DESC,normalized LIMIT 30`,
-        ).all(term.toUpperCase(), term, term, term.toUpperCase(), term);
+        ).all(
+          term.toUpperCase(),
+          JSON.stringify(extra),
+          term,
+          term,
+          term.toUpperCase(),
+          term,
+        );
       }
     }
   }
   function batch(since) {
     const current = stats();
+    local(current.last);
     const changed =
       since == null
         ? []
-        : sql("SELECT DISTINCT id FROM changes WHERE seq>? AND seq<=?")
+        : sql(
+            "SELECT DISTINCT id FROM changes WHERE seq>? AND seq<=? and exists(select 1 from people p where p.id=changes.id)",
+          )
             .all(since, current.revision)
             .map((r) => r.id);
     return { ...current, changed };

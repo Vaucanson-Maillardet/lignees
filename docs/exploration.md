@@ -46,3 +46,11 @@ node live/collect.mjs CHEMIN_BASE
 Le serveur écoute sur la boucle locale au port 43873. La sauvegarde simple vérifie l’intégrité SQLite et les clés étrangères. L’option `--watch` de la sauvegarde ajoute un instantané par palier de 500 personnes. Le collecteur réutilise la file existante. Sur une base neuve, il commence par Élisabeth II. Interrompre le processus avec Ctrl+C pour arrêter la collecte. La commande de collecte n’est jamais un test.
 
 Pour les audits, définir `LIGNEES_AUDIT_LOG` vers un fichier local propre à la version et à la base contrôlées. Lancer `node live/audit.mjs CHEMIN_BASE`. Le journal permet la reprise. Commencer par un contrôle détaillé par personne. Après dix contrôles détaillés réussis, espacer de 10, 20, 30 fiches et ainsi de suite. Revenir au contrôle individuel dès une anomalie. Vérifier les captures sur mobile et ordinateur. Les tests automatiques ne remplacent pas cette lecture.
+
+## Reprise des anciennes piles Wikidata
+
+Certaines versions parcouraient les liens de famille avant de vérifier le type humain. Sur une ancienne base de travail, utiliser `node live/defer-legacy.mjs BASE` pour compter les pistes sans preuve familiale ni entrée dans la file. Après sauvegarde, `node live/defer-legacy.mjs BASE --apply` les conserve comme références secondaires, à raison d’une piste par identifiant. La racine, la profondeur et la position d’origine restent dans la table locale `legacy_frontier`. La transaction préserve la tête de pile en cours de traitement et les réservations. Le graphique indique « Pistes reclassées ». Ce mouvement ne correspond à aucune création de fiche ni à une nouvelle filiation.
+
+## Classement des pistes
+
+Dans « À explorer », un pont possible désigne une référence familiale en attente citée depuis au moins deux composantes distinctes. Les mentions documentaires ne relient pas ces composantes. Une même référence compte une seule fois par fiche, quel que soit le nombre de preuves. Écarter les identités protégées et les dossiers à revoir. Classer par nombre de ponts possibles, puis par nombre de proches à explorer. Le classement ne valide aucune filiation. Les nouvelles éditions publiques conservent uniquement les décomptes par fiche publique.

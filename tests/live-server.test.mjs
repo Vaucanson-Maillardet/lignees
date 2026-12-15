@@ -171,11 +171,15 @@ test(
   },
 );
 test(
-  "MCP stdio : initialisation, 7 lectures et refus des écritures",
+  "MCP stdio : initialisation, 10 lectures et refus des écritures",
   { timeout: 15000 },
   async (t) => {
     const { port, db, get } = await fixture(t);
     assert.equal((await get("exploration")).initialized, false);
+    assert.equal((await get("campaign")).campaign, null);
+    db.exec(
+      "create table campaign(id text,lot integer);insert into campaign values('secret',1);insert into meta values('campaign','atlas-0123456789ab')",
+    );
     const walk = traversal(db, "demo", "agent");
     walk.next(() => "s1");
     const child = spawn(
@@ -207,6 +211,9 @@ test(
       chemin: { a: "s1", b: "s3" },
       arbres: {},
       chronologie: { id: "s1" },
+      contributions: {},
+      branches: {},
+      campagne: {},
       supprimer: { id: "s1" },
     }))
       send("tools/call", ++id, { name: "lignees_" + tool, arguments: args });
@@ -220,11 +227,20 @@ test(
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
-    assert.equal(rows.length, 11);
+    assert.equal(rows.length, 14);
     assert.equal(rows[0].result.protocolVersion, "2025-11-25");
-    assert.equal(rows[1].result.tools.length, 7);
+    for (const term of [
+      "lecture seule",
+      "doublons",
+      "source précise",
+      "fiche libre",
+      "docs/saisie.md",
+      "données privées",
+    ])
+      assert.ok(rows[0].result.instructions.includes(term));
+    assert.equal(rows[1].result.tools.length, 10);
     assert(rows[1].result.tools.every((t) => t.annotations.readOnlyHint));
-    const data = rows.slice(2, 9).map((r) => {
+    const data = rows.slice(2, 12).map((r) => {
       assert.equal(r.result.isError, false);
       return JSON.parse(r.result.content[0].text);
     });
@@ -235,8 +251,13 @@ test(
     assert.equal(data[4].people.length, 2);
     assert.equal(data[5].trees[0].reserved, 1);
     assert.equal(data[6][0].date, "1810-06");
-    assert.equal(rows[9].error.code, -32602);
-    assert.equal(rows[10].error.code, -32602);
+    assert.deepEqual(data[7], []);
+    assert.deepEqual(data[8], []);
+    assert.equal(data[9].campaign, "atlas-0123456789ab");
+    assert.equal(data[9].lots[0].pending, 1);
+    assert.match(data[9].lots[0].reservation, /vérifier/);
+    assert.equal(rows[13].error.code, -32602);
+    assert.equal(rows[12].error.code, -32602);
     assert(!output.includes("secret"));
   },
 );
@@ -252,4 +273,264 @@ test("File en attente, historique des mouvements et protection des références 
   assert.equal(history.events[1].added, 2);
   assert.equal(history.events[1].name, "B");
   assert(!JSON.stringify(history).includes("secret"));
+});
+
+test("Cartes privées anonymes sans fiche ouvrable ni données de source", async (t) => {
+  const { db, get, request } = await fixture(t);
+  db.exec(
+    "insert into protected_people values('Q987654321','ne-pas-montrer'),('Q987654322','autre-secret');insert into edges values('s1','Q987654321','parent','father','source-cachee','{}')",
+  );
+  const forest = await get("forest?masked=1"),
+    catalog = await get("catalog?masked=1");
+  const cards = forest.people.filter((p) => p.masked);
+  assert.equal(cards.length, 2);
+  assert.equal(cards.filter((p) => p.isolated).length, 1);
+  assert.deepEqual(
+    cards,
+    catalog.filter((p) => p.masked),
+  );
+  const card = cards.find((p) => !p.isolated);
+  assert.deepEqual(Object.keys(card).sort(), [
+    "id",
+    "isolated",
+    "masked",
+    "name",
+  ]);
+  assert.ok(
+    forest.links.some(
+      (e) =>
+        e.from === "s1" &&
+        e.to === card.id &&
+        e.kind === "parent" &&
+        !e.role &&
+        !e.source,
+    ),
+  );
+  assert.doesNotMatch(
+    JSON.stringify([forest, catalog]),
+    /Q98765432|ne-pas-montrer|autre-secret|source-cachee/,
+  );
+  assert.equal((await request("/api/person?id=" + card.id)).status, 404);
+  assert.equal((await get("forest")).people.length, 4);
+  assert.equal((await get("stats")).protectedCount, 2);
+  assert.deepEqual(await get("search?q=Q987654321"), []);
+});
+
+test("Le graphique distingue les reclassements, les identités à revoir et les fiches privées", async (t) => {
+  const { db, get } = await fixture(t);
+  db.exec(`insert into protected_people values('secret','prive');
+ insert into review values('secret2','identity','prive');
+ insert into queue(id,origin) values('Q8','secret'),('Q9','secret2');
+ insert into queue_events(at,actor,delta,total) values(unixepoch(),'system:legacy',1,4)`);
+  const { events } = await get("queue-history");
+  assert.deepEqual(
+    events.slice(0, 3).map((e) => e.reason),
+    ["Pistes reclassées", "Identité à vérifier", "Fiche privée"],
+  );
+  assert.ok(events.every((e) => e.id === null));
+  assert.doesNotMatch(JSON.stringify(events), /secret|prive|system:legacy/);
+});
+test("Dates approximatives sur les vues et retrait après correction", async (t) => {
+  const { db, get } = await fixture(t);
+  const f = {
+    kind: "birth",
+    date: "1810-06",
+    time: { precision: 10 },
+    qualifiers: { P1480: [{ id: "Q5727902" }] },
+  };
+  db.prepare(
+    "update people set facts=json_insert(facts,'$[#]',json(?)) where id='s1'",
+  ).run(JSON.stringify(f));
+  db.exec("insert into changes(id) values('s1')");
+  for (const route of [
+    "forest",
+    "catalog",
+    "search?q=etoile",
+    "person?id=s1",
+    "history?id=s1",
+    "map?id=s1",
+  ]) {
+    const data = await get(route);
+    const p = (data.people || (Array.isArray(data) ? data : [data])).find(
+      (r) => r.id === "s1",
+    );
+    assert.equal(p?.birthNote || p?.dateNote, "Vers", route);
+  }
+  db.exec(
+    "update people set facts='[]' where id='s1'; insert into changes(id) values('s1')",
+  );
+  assert.equal((await get("person?id=s1")).birthNote, undefined);
+});
+test("Carte et chronologie · activité professionnelle géolocalisée, lieu déprécié exclu", async (t) => {
+  const { get, db } = await fixture(t);
+  const facts = [
+    { kind: "workPlace", target: "place", date: "1850", source: "sourceA" },
+    {
+      kind: "residence",
+      target: "place",
+      rank: "deprecated",
+      source: "sourceB",
+    },
+  ];
+  db.prepare("update people set facts=? where id='s2'").run(
+    JSON.stringify(facts),
+  );
+  db.exec("insert into changes(id) values ('s2')");
+  const events = await get("map?id=s2");
+  assert.deepEqual(
+    events.map((e) => [e.kind, e.date, e.lat, e.lon]),
+    [["workPlace", "1850", 0, 1]],
+  );
+  assert.equal(
+    (await get("history?id=s2"))
+      .filter((e) => e.label)
+      .map((e) => e.kind)
+      .join(),
+    "workPlace",
+  );
+  assert.equal((await get("person?id=s2")).facts[0].place.label, "Île fictive");
+});
+test("Synchronisation · changements groupés, redémarrage, protection et rattrapage", async (t) => {
+  const { get, db } = await fixture(t);
+  db.exec(
+    "insert into protected_people values('secret-id','secret-source');insert into edges values('s1','secret-id','parent',null,'secret-source','{}')",
+  );
+  const initial = await get("sync?view=map");
+  assert.equal(initial.reset, true);
+  assert.deepEqual(initial.events, await get("map"));
+  const locked = initial.people.find((p) => p.masked);
+  const query = "sync?epoch=" + initial.epoch + "&since=" + initial.revision;
+  db.exec(
+    "update people set name='Modifié' where id='s2';insert into changes(id) values ('s2'),('s2')",
+  );
+  const patch = await get(query + "&view=map&previous=map");
+  assert.equal(patch.reset, false);
+  const sparse = await get(query + "&locks=" + initial.locks);
+  assert.equal(sparse.sameLocks, true);
+  assert.deepEqual(
+    sparse.people.map((p) => p.id),
+    ["s2"],
+  );
+  assert.equal(sparse.links.length, 1);
+  db.exec(
+    "insert into edges values('s2','secret-id','sibling',null,'secret-source2','{}')",
+  );
+  const changed = await get(query + "&locks=" + initial.locks);
+  assert.equal(changed.sameLocks, false);
+  assert.ok(changed.links.some((e) => e.from === "s2" && e.to === locked.id));
+  assert.doesNotMatch(JSON.stringify(changed), /secret-id|secret-source/);
+  assert.deepEqual(
+    patch.people.map((p) => p.id),
+    ["s2", locked.id],
+  );
+  assert.equal(patch.people[0].name, "Modifié");
+  assert.equal(patch.links.length, 2);
+  assert.equal(patch.links.find((e) => e.from === "s1").to, locked.id);
+  assert.deepEqual(patch.events, []);
+  assert.deepEqual(
+    (await get(query + "&view=history&previous=map")).events,
+    await get("history"),
+  );
+  assert.equal((await get("sync?epoch=stale&since=0")).reset, true);
+  assert.equal(
+    (await get("sync?epoch=" + initial.epoch + "&since=999999")).reset,
+    true,
+  );
+  db.exec("insert into changes(id) values('secret-id')");
+  const hidden = await get(query);
+  assert.equal(hidden.reset, true);
+  assert.doesNotMatch(
+    JSON.stringify([patch, hidden]),
+    /secret-id|secret-source/,
+  );
+});
+test("Un décalage calendaire possible reste à vérifier et conserve la source et la date originales", async (t) => {
+  const { get, db } = await fixture(t);
+  const facts = [
+    {
+      kind: "birth",
+      date: "1908-12-30",
+      time: {
+        precision: 11,
+        calendarmodel: "http://www.wikidata.org/entity/Q1985786",
+      },
+    },
+    { kind: "birthPlace", target: "place" },
+    {
+      kind: "archive",
+      label: "GND · naissance · divergence",
+      date: "1909-01-12",
+      value: "1909-01-12",
+      source: "https://lobid.org/gnd/123.json",
+    },
+  ];
+  db.prepare("update people set birth=?,facts=? where id='s1'").run(
+    facts[0].date,
+    JSON.stringify(facts),
+  );
+  db.exec("insert into changes(id) values ('s1')");
+  const p = await get("person?id=s1");
+  assert.equal(p.birth, "1908-12-30");
+  assert.equal(p.birthGregorian, "1909-01-12");
+  assert.equal(p.facts[2].label, "GND · naissance · calendrier à vérifier");
+  assert.deepEqual(p.quality.issues, ["Calendrier de naissance à vérifier"]);
+  for (const mode of ["map", "history"]) {
+    const [event] = await get(mode + "?id=s1");
+    assert.equal(event.date, p.birth);
+    assert.equal(event.gregorian, p.birthGregorian);
+  }
+  assert.equal(
+    db.prepare("select facts from people where id='s1'").get().facts,
+    JSON.stringify(facts),
+  );
+  facts[0].time.calendarmodel = "http://www.wikidata.org/entity/Q1985727";
+  db.prepare("update people set facts=? where id='s1'").run(
+    JSON.stringify(facts),
+  );
+  db.exec("insert into changes(id) values ('s1')");
+  assert.deepEqual((await get("person?id=s1")).quality.issues, [
+    "Dates de naissance divergentes",
+  ]);
+  assert.equal((await get("history?id=s1"))[0].gregorian, undefined);
+});
+test("Une alerte de filiation identifie le lien concerné et préserve ses sources distinctes", async (t) => {
+  const { get, db } = await fixture(t);
+  const extra = "https://www.wikidata.org/w/index.php?oldid=123#Q1$abc";
+  db.prepare("UPDATE links SET evidence=? WHERE a='s1' and b='s3'").run(
+    JSON.stringify([
+      { source: extra },
+      { source: extra },
+      { source: "secret" },
+    ]),
+  );
+  db.exec(
+    "update people set birth='1805' where id='s3';insert into changes(id) values ('s3')",
+  );
+  const child = await get("person?id=s3");
+  const suspect = child.links.find((l) => l.from === "s1");
+  assert.deepEqual(suspect.sources, ["sourceA", extra]);
+  assert.equal(suspect.warning, "Parent né après son enfant");
+  assert.equal(child.links.find((l) => l.from === "s2").warning, undefined);
+  assert.equal((await get("person?id=s1")).links[0].warning, suspect.warning);
+  assert.equal((await get("forest")).links[0].sources, undefined);
+});
+test("Campagne · pagination bornée des lots, sans identifiant des pistes", async (t) => {
+  const { get, db } = await fixture(t);
+  db.exec(
+    "create table campaign(id text,lot integer);insert into meta values('campaign','atlas-0123456789ab')",
+  );
+  for (let lot = 1; lot <= 21; lot++) {
+    const id = "hidden" + lot;
+    db.prepare("insert into queue(id) values(?)").run(id);
+    db.prepare("insert into campaign values(?,?)").run(id, lot);
+  }
+  const first = await get("campaign?offset=-20");
+  assert.equal(first.lots.length, 20);
+  assert.equal(first.nextOffset, 20);
+  const last = await get("campaign?offset=" + first.nextOffset);
+  assert.deepEqual(last.lots, [
+    { lot: 21, total: 1, pending: 1, unresolved: 0 },
+  ]);
+  assert.equal(last.nextOffset, null);
+  assert.doesNotMatch(JSON.stringify([first, last]), /hidden/);
 });

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { init, plan, overloaded } from "../live/collect.mjs";
+import { init, plan, overloaded, familyReferences } from "../live/collect.mjs";
 test("Charge CPU, réserve absolue et relative de mémoire", () => {
   const gb = 1024 ** 3;
   assert.equal(overloaded(0.2, 4 * gb, 16 * gb), false);
@@ -116,6 +116,37 @@ test("Identité sans décès, visibilité et dates inconnues", async () => {
     2,
   );
   assert.equal(db.prepare("select id from protected_people").get().id, "Q12");
+  const person = entry("Q12", { P551: [claim({ id: "Q99" }, "home")] });
+  for (const url of [
+    "https://commons.wikimedia.org/wiki/Example",
+    "https://fr.wikipedia.org/wiki/Example",
+  ]) {
+    ingest(db, {
+      ...person,
+      sitelinks: { frwiki: { title: "Example", url, badges: ["Q70893996"] } },
+    });
+    assert.equal(
+      db.prepare("select count(*) n from protected_people").get().n,
+      1,
+    );
+  }
+  ingest(db, {
+    ...person,
+    sitelinks: {
+      itwiki: {
+        title: "Example",
+        url: "https://it.wikipedia.org/wiki/Example",
+      },
+    },
+  });
+  assert.equal(
+    db.prepare("select count(*) n from protected_people").get().n,
+    0,
+  );
+  assert.equal(
+    db.prepare("select facts from people where id='Q12'").get().facts,
+    "[]",
+  );
   assert.equal(
     db.prepare("select birth from people where id='Q13'").get().birth,
     null,
@@ -137,4 +168,56 @@ test("Réseau documentaire public distinct des liens familiaux", () => {
   assert.equal(discovery(db, "Q3"), null);
   assert.equal(db.prepare("select count(*) n from links").get().n, 0);
   db.close();
+});
+
+test("Une entité hors périmètre ne prolonge pas une branche généalogique", () => {
+  const ref = (id) => ({ mainsnak: { datavalue: { value: { id } } } });
+  const e = {
+    id: "Q100",
+    claims: {
+      P31: [ref("Q22988604")],
+      P40: [
+        ref("Q101"),
+        ref("Q100"),
+        { ...ref("Q102"), qualifiers: { P1480: [{}] } },
+      ],
+    },
+  };
+  assert.deepEqual(familyReferences(e), []);
+  e.claims.P31.push({ ...ref("Q5"), rank: "deprecated" });
+  assert.deepEqual(familyReferences(e), []);
+  e.claims.P31.push(ref("Q5"));
+  assert.deepEqual(familyReferences(e), ["Q101"]);
+});
+import { deferLegacy } from "../live/defer-legacy.mjs";
+test("Reclassement des pistes anciennes sans perdre les preuves, la réservation ni les autres sources", (t) => {
+  const db = init(":memory:");
+  t.after(() => db.close());
+  const walk = traversal(db, "wikidata", "worker");
+  db.exec(`insert into frontier(source,root,id,depth) values
+ ('wikidata','Q1','Q2',1),('wikidata','Q1','Q3',2),('wikidata','Q1','Q3',3),
+ ('wikidata','Q1','Q4',1),('archive','Q1','Q5',1),('wikidata','Q1','Q6',2);
+ insert into edges(a,b,kind,source) values('Q2','Q1','parent','proof');
+ insert into queue(id,priority) values('Q4',1);`);
+  const task = walk.next(() => null);
+  assert.equal(deferLegacy(db).references, 1);
+  assert.equal(db.prepare("select count(*) n from frontier").get().n, 6);
+  assert.deepEqual(deferLegacy(db, true), {
+    positions: 2,
+    references: 1,
+    applied: true,
+  });
+  assert.equal(deferLegacy(db, true).positions, 0);
+  assert.equal(
+    db.prepare("select priority from queue where id='Q3'").get().priority,
+    9,
+  );
+  assert.equal(db.prepare("select count(*) n from legacy_frontier").get().n, 2);
+  assert.equal(
+    db.prepare("select count(*) n from frontier where source='archive'").get()
+      .n,
+    1,
+  );
+  walk.finish(task, []);
+  assert.equal(walk.next(() => null).id, "Q4");
 });

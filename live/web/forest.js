@@ -8,7 +8,7 @@ function radial({ components, loose }) {
   const step = R / (N + 4),
     tau = Math.PI * 2;
   const span = components.reduce((s, c) => s + c.w, 0) || 212;
-  const scale = 1 + Math.max(0, pos.k - 2.8);
+  const scale = t === 0 ? pos.ring || 1 : 1 + Math.max(0, pos.k - 2.8);
   const spacing = step * bend + 250 * t;
   let offset = -span / 2;
   const items = [];
@@ -133,7 +133,9 @@ function radial({ components, loose }) {
     )
       continue;
     const size =
-      t < 0.02 ? Math.min(0.045, Math.max(0.018, step * 0.0016)) : t * scale;
+      t < 0.02
+        ? scale * Math.min(0.045, Math.max(0.026, step * 0.0016))
+        : t * scale;
     html += forestCard(
       p,
       u,
@@ -147,8 +149,9 @@ function radial({ components, loose }) {
   stage.dataset.shape = t === 1 ? "flat" : t ? "arc" : "circle";
   $("#caption").textContent = t
     ? "Branche sélectionnée · " + (t === 1 ? "dépliée" : "en arc")
-    : N + " générations · fiches libres en périphérie";
+    : N + " générations · Cliquez sur un point pour ouvrir sa branche";
   action(t > 0.5 ? "Replier" : "Déplier", () => {
+    pos.ring = 1;
     pos.k = t > 0.5 ? 1 : 2.8;
     pos.x = pos.y = 0;
     draw();
@@ -284,36 +287,39 @@ function routeOverview(nodes, links, focus = null) {
         if (!level.has(e.from)) level.set(e.from, d + 1);
   }
   const rank = (kids) => Math.min(...kids.map((k) => level.get(k) ?? 999));
-  for (const [key, kids] of [...branches].sort(
+  for (const [key, allKids] of [...branches].sort(
     (a, b) => rank(a[1]) - rank(b[1]) || b[1].length - a[1].length,
   )) {
     const ps = key.split(":").map((id) => at.get(id)),
+      // A repeated ancestor can occupy different generations along two routes.
+      // Route the children on the next row and defer the other paths individually.
+      kids = allKids.filter((id) => at.get(id).y - ps[0].y === 250),
       cs = kids.map((id) => at.get(id));
     const a = ps[0],
       b = ps.at(-1),
       cx = (a.x + b.x) / 2;
     if (
+      !kids.length ||
       ps.length > 2 ||
       a.y !== b.y ||
-      Math.abs(a.x - b.x) > 212 ||
-      cs.some((c) => c.y - a.y !== 250)
+      Math.abs(a.x - b.x) > 212.001
     )
       continue;
-    const xs = cs.map((c) => c.x),
-      left = Math.min(cx, ...xs),
-      right = Math.max(cx, ...xs);
-    if (
-      Math.abs(cx - (Math.min(...xs) + Math.max(...xs)) / 2) >
-      (focus && rank(kids) > 0 && rank(kids) < 999 ? 1500 : 1)
-    )
-      continue;
-    for (const offset of [125, 150, 100, 175, 75]) {
+    function draw(children, offset) {
+      const xs = children.map((c) => c.x),
+        left = Math.min(cx, ...xs),
+        right = Math.max(cx, ...xs);
+      if (
+        Math.abs(cx - (Math.min(...xs) + Math.max(...xs)) / 2) >
+        (focus ? 1500 : 1)
+      )
+        return false;
       const y = a.y + offset;
       const svg =
         '<g data-parents="' +
         ps.length +
         '" data-children="' +
-        kids.length +
+        children.length +
         '">' +
         (a !== b ? path("M" + a.x + " " + a.y + " H" + b.x) : "") +
         path(
@@ -330,7 +336,7 @@ function routeOverview(nodes, links, focus = null) {
             " H" +
             right,
         ) +
-        cs
+        children
           .map((c) =>
             path(
               "M" + c.x + " " + y + " V" + c.y,
@@ -344,19 +350,96 @@ function routeOverview(nodes, links, focus = null) {
       if (
         place(
           svg,
-          kids.flatMap((id) => parents.get(id)),
+          children.flatMap((n) => parents.get(n.p.id)),
         )
       ) {
         ring(key, cx, a.y);
-        break;
+        return true;
       }
     }
+
+    const offsets = [125, 150, 100, 175, 75];
+    if (offsets.some((offset) => draw(cs, offset))) continue;
+    if (!focus || cs.length < 2) continue;
+    // A neighbouring family can block one side of the sibling bar. Keep
+    // accessible children together on a single bar, never duplicate the union.
+    const options = [];
+    for (const offset of offsets) {
+      const y = a.y + offset;
+      let min = -Infinity,
+        max = Infinity;
+      for (const [l, t, r, d] of segmentGroups) {
+        if (t > y + 10 || d < y - 10) continue;
+        if (r < cx) min = Math.max(min, r + 10);
+        else if (l > cx) max = Math.min(max, l - 10);
+        else {
+          min = Infinity;
+          break;
+        }
+      }
+      const free = cs.filter(
+        (c) =>
+          c.x > min &&
+          c.x < max &&
+          !segmentGroups.some(
+            ([l, t, r, d]) =>
+              l - 10 <= c.x && r + 10 >= c.x && d >= y - 10 && t < c.y - 10,
+          ),
+      );
+      if (!free.length || free.length === cs.length) continue;
+      options.push({ free, offset, rank: rank(free.map((n) => n.p.id)) });
+    }
+    options.sort((a, b) => a.rank - b.rank || b.free.length - a.free.length);
+    options.some(({ free, offset }) => draw(free, offset));
   }
   for (const [key, e] of unions) {
     const [a, b] = idsOf(e).map((id) => at.get(id));
     if (shown.has(e) || a.y !== b.y || Math.abs(a.x - b.x) > 212) continue;
     if (place(path("M" + a.x + " " + a.y + " H" + b.x), [e]))
       ring(key, (a.x + b.x) / 2, a.y);
+  }
+  // Prefer the nearest documented sibling when a person has no visible edge.
+  // Never infer a shared parent. A dashed bracket stops at the two cards.
+  if (focus) {
+    const attached = new Set([...shown].flatMap(idsOf));
+    const distance = (e) => Math.abs(at.get(e.from).x - at.get(e.to).x);
+    const siblings = links
+      .filter(
+        (e) =>
+          e.kind === "sibling" &&
+          (!attached.has(e.from) || !attached.has(e.to)),
+      )
+      .sort((a, b) => distance(a) - distance(b));
+    for (const e of siblings) {
+      if (attached.has(e.from) && attached.has(e.to)) continue;
+      const [a, b] = idsOf(e).map((i) => at.get(i));
+      if (a.y !== b.y || distance(e) > 212 * 10) continue;
+      for (const dy of distance(e) <= 212
+        ? [0, -75, 75]
+        : [-75, 75, -100, 100]) {
+        const d =
+          "M" +
+          a.x +
+          " " +
+          a.y +
+          (dy ? " V" + (a.y + dy) : "") +
+          " H" +
+          b.x +
+          (dy ? " V" + b.y : "");
+        if (
+          place(
+            '<g role="img" aria-label="Fratrie"><title>Fratrie</title>' +
+              path(d, true) +
+              "</g>",
+            [e],
+          )
+        ) {
+          attached.add(e.from);
+          attached.add(e.to);
+          break;
+        }
+      }
+    }
   }
   for (const e of links) {
     if (shown.has(e)) continue;
@@ -482,16 +565,16 @@ function forestLayout(model, anchorFamily = false, overview = false) {
       x,
       y,
     }));
+    if (overview) spaceRows(nodes);
     if (anchorFamily && overview) alignPedigree(nodes, edges, start);
     components.push({
       nodes,
       svg: overview
         ? routeOverview(nodes, [...edges], anchorFamily ? start : null)
         : geo.lines.join(""),
-      w:
-        anchorFamily && overview
-          ? Math.max(...nodes.map((n) => Math.abs(n.x))) * 2 + 340
-          : geo.right - geo.left + 340,
+      w: overview
+        ? nodes.reduce((w, n) => Math.max(w, Math.abs(n.x)), 0) * 2 + 340
+        : geo.right - geo.left + 340,
       h: (geo.rows.length - 1) * 250 + 245,
       levels: geo.rows.length,
     });
@@ -508,7 +591,7 @@ function forestLayout(model, anchorFamily = false, overview = false) {
 function packForest(layout, aspect) {
   const { components, loose } = layout;
   const area = components.reduce((s, c) => s + c.w * c.h, 0);
-  const maxW = Math.max(212, ...components.map((c) => c.w));
+  const maxW = components.reduce((m, c) => Math.max(m, c.w), 212);
   let best;
   for (let factor = 0.55; factor <= 2.4; factor += 0.08) {
     const limit = Math.max(
@@ -556,7 +639,40 @@ function packForest(layout, aspect) {
   );
   return { ...best, points, loose };
 }
+function lockedCard(p, x, y, k, angle = 0, height = 96) {
+  const attr = 'data-locked="true" aria-label="Fiche privée" role="img"';
+  if (k < 0.18)
+    return (
+      "<circle " +
+      attr +
+      ' cx="' +
+      x +
+      '" cy="' +
+      y +
+      '" r="' +
+      Math.max(1, k * 35) +
+      '" fill="white" stroke="#718a80" stroke-width=".8"/>'
+    );
+  return (
+    "<g " +
+    attr +
+    ' transform="translate(' +
+    x +
+    " " +
+    y +
+    ") rotate(" +
+    angle +
+    ") scale(" +
+    k +
+    ')"><title>Fiche privée</title><rect x="-85" y="' +
+    -height / 2 +
+    '" width="170" height="' +
+    height +
+    '" rx="12" fill="#fff" stroke="#b6c9bf"/><g stroke="#45685d" stroke-width="2.4" stroke-linecap="round" fill="none"><path d="M-7 -3v-5a7 7 0 0 1 14 0v5"/><rect x="-11" y="-3" width="22" height="17" rx="3"/><path d="M0 4v4"/></g></g>'
+  );
+}
 function forestCard(p, x, y, k, active, angle = 0) {
+  if (p.masked) return lockedCard(p, x, y, k, angle);
   const color = active ? "#ba5625" : p.isolated ? "#bb7539" : "#246952";
   const title = esc(p.name + " · " + life(p));
   const compact = k < 0.32 && !(zoomToSelection && tab === "tree");
@@ -583,7 +699,7 @@ function forestCard(p, x, y, k, active, angle = 0) {
     '<text fill="' +
     (active ? "#d9ece2" : "#546f62") +
     '" font-size="13" y="32">' +
-    esc(life(p)) +
+    esc(cardYears(p)) +
     "</text>";
   return (
     '<g role="button" aria-label="' +
@@ -611,6 +727,9 @@ function forestCard(p, x, y, k, active, angle = 0) {
       : "") +
     "</title>" +
     symbol +
+    (!compact && p.separateFamily
+      ? '<g data-family-detail="true" tabindex="0" role="button" aria-label="Voir le lien familial"><title>Voir le lien familial séparément</title><rect x="47" y="-43" width="32" height="27" rx="9" fill="#e0eee8"/><path d="M63 -37V-29M55 -22V-29H71V-22" fill="none" stroke="#165849" stroke-width="2"/></g>'
+      : "") +
     (!compact && p.continued
       ? '<g class="moreKin" data-hidden="' +
         esc(p.hiddenIds.join(",")) +
@@ -737,13 +856,21 @@ function requiredBranch(edges, id) {
   follow(true);
   return relatives;
 }
-function clearBranch(model, id) {
+const branchIndexes = new WeakMap();
+function branchIndex(model) {
+  if (branchIndexes.has(model)) return branchIndexes.get(model);
   const people = new Map(model.people.map((p) => [p.id, p]));
   const edges = new Map(model.people.map((p) => [p.id, []]));
   for (const e of model.links) {
     edges.get(e.from).push(e);
     edges.get(e.to).push(e);
   }
+  const result = { people, edges };
+  branchIndexes.set(model, result);
+  return result;
+}
+function clearBranch(model, id) {
+  const { people, edges } = branchIndex(model);
   const core = requiredBranch(edges, id);
   const picked = new Set(core);
   const relatives = (p, links) => [
@@ -767,7 +894,7 @@ function clearBranch(model, id) {
   let best = layout(picked);
   const mustRoute = picked.size > 1 && !valid(best, picked.size);
   if (mustRoute) best = layout(picked, true);
-  const compact =
+  let compact =
     mustRoute &&
     best.components.some((c) =>
       c.nodes.some((n) =>
@@ -782,23 +909,30 @@ function clearBranch(model, id) {
     )
       ? compactDescendants(id, people, edges, core, spouse)
       : null;
+  const linksOf = (g) => {
+    const nodes = new Map(g.components[0].nodes.map((n) => [n.p.id, n.p]));
+    const reached = new Set([id]);
+    for (const i of reached) {
+      const p = nodes.get(i);
+      for (const e of edges.get(i)) {
+        const j = e.from === i ? e.to : e.from;
+        if (nodes.has(j) && !p.hiddenIds?.includes(j)) reached.add(j);
+      }
+    }
+    return reached;
+  };
+
+  if (compact && compact.reached.size < compact.components[0].nodes.length) {
+    const previous = linksOf(best);
+    const count = (set) => [...set].filter((i) => core.has(i)).length;
+    if (count(compact.reached) <= count(previous)) compact = null;
+  }
   if (compact) {
+    delete compact.reached;
     best = compact;
     for (const n of best.components[0].nodes) picked.add(n.p.id);
   }
   function preserved(proposed) {
-    const linksOf = (g) => {
-      const nodes = new Map(g.components[0].nodes.map((n) => [n.p.id, n.p]));
-      const reached = new Set([id]);
-      for (const i of reached) {
-        const p = nodes.get(i);
-        for (const e of edges.get(i)) {
-          const j = e.from === i ? e.to : e.from;
-          if (nodes.has(j) && !p.hiddenIds?.includes(j)) reached.add(j);
-        }
-      }
-      return reached;
-    };
     const oldNodes = new Map(
       best.components[0].nodes.map((n) => [n.p.id, n.p]),
     );
@@ -891,7 +1025,56 @@ function clearBranch(model, id) {
       test([...candidates]);
     }
   } while (picked.size > previous);
+  if (mustRoute && !compact) {
+    const omitted = new Map(
+      best.components[0].nodes.map((n) => [n.p.id, new Set(n.p.hiddenIds)]),
+    );
+    best.deferred = [...picked].flatMap((p) =>
+      edges
+        .get(p)
+        .filter(
+          (e) =>
+            isParent(e) &&
+            e.from === p &&
+            picked.has(e.to) &&
+            omitted.get(p)?.has(e.to),
+        ),
+    );
+  }
+  // A sibling may have no recorded parent. Do not invent a couple or
+  // connect through an unrelated card when there is no clear direct path.
+  if (mustRoute) {
+    const cards = new Map(best.components[0].nodes.map((n) => [n.p.id, n.p]));
+    const orphan = (i) =>
+      edges.get(i).every((e) => {
+        const j = e.from === i ? e.to : e.from;
+        return (
+          !cards.has(j) ||
+          cards.get(i)?.hiddenIds?.includes(j) ||
+          best.deferred.includes(e)
+        );
+      });
+    for (const e of edges.get(id)) {
+      if (e.kind !== "sibling" && e.kind !== "twin") continue;
+      const j = e.from === id ? e.to : e.from;
+      if (cards.has(j) && orphan(j)) best.deferred.push(e);
+    }
+  }
+  const complementary = new Set(
+    (best.deferred || []).flatMap((e) => [e.from, e.to]),
+  );
   for (const n of best.components.flatMap((c) => c.nodes)) {
+    const separateFamily =
+      complementary.has(n.p.id) &&
+      core.has(n.p.id) &&
+      !edges.get(n.p.id).some((e) => {
+        const other = e.from === n.p.id ? e.to : e.from;
+        return (
+          picked.has(other) &&
+          !n.p.hiddenIds?.includes(other) &&
+          !best.deferred.includes(e)
+        );
+      });
     const hiddenIds = core.has(n.p.id)
       ? []
       : [
@@ -902,7 +1085,7 @@ function clearBranch(model, id) {
             ),
           ]),
         ];
-    n.p = { ...n.p, hiddenIds, continued: hiddenIds.length };
+    n.p = { ...n.p, hiddenIds, continued: hiddenIds.length, separateFamily };
   }
   return best;
 }
@@ -1086,6 +1269,35 @@ if (
     self.postMessage(recent.get(id));
   };
 }
+// World-space buckets are rebuilt only when the packed layout changes.
+function visiblePoints(layout, x, y, k, w, h) {
+  const { points } = layout;
+  const size = 1024;
+  const minX = Math.floor((-x / k - 90) / size),
+    maxX = Math.floor(((w - x) / k + 90) / size);
+  const minY = Math.floor((-y / k - 53) / size),
+    maxY = Math.floor(((h - y) / k + 53) / size);
+  if (
+    points.size < 1000 ||
+    (maxX - minX + 1) * (maxY - minY + 1) > points.size / 8
+  )
+    return points.values();
+  if (!layout.grid) {
+    const grid = (layout.grid = new Map());
+    for (const p of points.values()) {
+      const key = Math.floor(p.x / size) + "," + Math.floor(p.y / size);
+      if (!grid.has(key)) grid.set(key, []);
+      grid.get(key).push(p);
+    }
+  }
+  const result = [];
+  for (let i = minX; i <= maxX; i++)
+    for (let j = minY; j <= maxY; j++) {
+      const bucket = layout.grid.get(i + "," + j);
+      if (bucket) for (const p of bucket) result.push(p);
+    }
+  return result;
+}
 function tree() {
   const focused = tab === "circle" ? pos.k > 1 : zoomToSelection;
   if (!prepareLayout(focused)) return;
@@ -1145,7 +1357,10 @@ function tree() {
         (c.lit || c.svg) +
         "</g>";
     }
-  for (const { p, x, y } of points.values()) {
+  const candidates = zoomToSelection
+    ? points.values()
+    : visiblePoints(packed, X, Y, k, width, height);
+  for (const { p, x, y } of candidates) {
     const u = X + k * x,
       v = Y + k * y;
     if (
@@ -1195,6 +1410,38 @@ function tree() {
     fit = true;
     draw();
   });
+}
+
+// Project the original positions onto a row with a minimum card pitch.
+// Pool only colliding neighbours. Existing gaps between families stay available.
+function spaceRows(nodes) {
+  const rows = new Map();
+  for (const n of nodes) {
+    if (!rows.has(n.y)) rows.set(n.y, []);
+    rows.get(n.y).push(n);
+  }
+  for (const row of rows.values()) {
+    row.sort((a, b) => a.x - b.x);
+    if (!row.some((n, i) => i && n.x - row[i - 1].x < 211.99)) continue;
+    const blocks = [];
+    for (const [i, n] of row.entries()) {
+      const block = { sum: n.x - 212 * i, count: 1 };
+      while (
+        blocks.length &&
+        blocks.at(-1).sum / blocks.at(-1).count > block.sum / block.count
+      ) {
+        const prev = blocks.pop();
+        block.sum += prev.sum;
+        block.count += prev.count;
+      }
+      blocks.push(block);
+    }
+    let i = 0;
+    for (const b of blocks) {
+      for (let j = 0; j < b.count; j++, i++)
+        row[i].x = 212 * i + b.sum / b.count;
+    }
+  }
 }
 
 function alignPedigree(nodes, edges, focus) {
@@ -1428,7 +1675,15 @@ function compactDescendants(id, people, edges, core, spouse) {
       const q = e.from === p ? e.to : e.from;
       if (!at.get(p).p.hiddenIds?.includes(q)) seen.add(q);
     }
-  if (seen.size !== nodes.length) return;
+
+  // An optional spouse with no visible edge must not become a floating card.
+  // Never remove a member of the priority family.
+  const visible = new Set(core);
+  for (const e of rendered)
+    if (!at.get(e.from).p.hiddenIds?.includes(e.to)) {
+      visible.add(e.from);
+      visible.add(e.to);
+    }
   const deferred = links.filter(
     (e) =>
       isParent(e) &&
@@ -1437,7 +1692,7 @@ function compactDescendants(id, people, edges, core, spouse) {
   return {
     components: [
       {
-        nodes,
+        nodes: nodes.filter((n) => visible.has(n.p.id)),
         svg,
         w: maxX - minX + 340,
         h: maxY - minY + 245,
@@ -1445,6 +1700,7 @@ function compactDescendants(id, people, edges, core, spouse) {
       },
     ],
     loose: [],
+    reached: seen,
     deferred,
   };
 }
@@ -1456,48 +1712,70 @@ function showDeferred(layout) {
   b.id = "relatedFamilies";
   b.textContent =
     pending.length === 1
-      ? "Voir la filiation complémentaire"
-      : "Voir les " + pending.length + " filiations complémentaires";
-  b.onclick = () => {
-    const groups = new Map();
-    for (const { to } of pending) {
-      const ps = [
-        ...new Set(
-          graph.links
-            .filter((e) => isParent(e) && e.to === to)
-            .map((e) => e.from),
-        ),
-      ].sort();
-      const key = ps.join(":");
-      if (!groups.has(key)) groups.set(key, { ps, children: new Set() });
-      groups.get(key).children.add(to);
-    }
-    const html = [...groups.values()]
-      .map(({ ps, children }) => {
-        const ids = new Set([...ps, ...children]);
-        const people = graph.people.filter((p) => ids.has(p.id));
-        const links = graph.links.filter((e) =>
-          isParent(e)
-            ? ps.includes(e.from) && children.has(e.to)
-            : ["spouse", "divorce"].includes(e.kind) &&
-              ps.includes(e.from) &&
-              ps.includes(e.to),
-        );
-        return (
-          "<h3>" +
-          ps
-            .map((id) => esc(people.find((p) => p.id === id).name))
-            .join(" et ") +
-          "</h3>" +
-          comparisonTree({ people, links }, ps[0], ps[1])
-        );
-      })
-      .join("");
-    modal(
-      "Filiations complémentaires",
-      "<p>Ces liens sont présentés séparément pour éviter les croisements dans l’arbre.</p>" +
-        html,
-    );
-  };
+      ? "Voir le lien complémentaire"
+      : "Voir les " + pending.length + " liens complémentaires";
+  b.onclick = () => openFamilies(pending);
   $("#caption").append(b);
+}
+function familyDetail(e) {
+  const badge = e.target.closest("[data-family-detail]");
+  if (!badge) return false;
+  const id = badge.closest("[data-id]").dataset.id;
+  const matches = localLayout?.deferred?.filter(
+    (l) => l.to === id || l.from === id,
+  );
+  if (matches?.length) openFamilies(matches);
+  return true;
+}
+function openFamilies(pending) {
+  const groups = new Map();
+  for (const { to } of pending.filter(isParent)) {
+    const ps = [
+      ...new Set(
+        graph.links
+          .filter((e) => isParent(e) && e.to === to)
+          .map((e) => e.from),
+      ),
+    ].sort();
+    const key = ps.join(":");
+    if (!groups.has(key)) groups.set(key, { ps, children: new Set() });
+    groups.get(key).children.add(to);
+  }
+  const html = [...groups.values()]
+    .map(({ ps, children }) => {
+      const ids = new Set([...ps, ...children]);
+      const people = graph.people.filter((p) => ids.has(p.id));
+      const links = graph.links.filter((e) =>
+        isParent(e)
+          ? ps.includes(e.from) && children.has(e.to)
+          : ["spouse", "divorce"].includes(e.kind) &&
+            ps.includes(e.from) &&
+            ps.includes(e.to),
+      );
+      return (
+        "<h3>" +
+        ps.map((id) => esc(people.find((p) => p.id === id).name)).join(" et ") +
+        "</h3>" +
+        comparisonTree({ people, links }, ps[0], ps[1])
+      );
+    })
+    .join("");
+  const others = pending
+    .filter((e) => !isParent(e))
+    .map((e) => {
+      const people = graph.people.filter(
+        (p) => p.id === e.from || p.id === e.to,
+      );
+      return (
+        "<h3>Fratrie</h3>" +
+        comparisonTree({ people, links: [e] }, e.from, e.to)
+      );
+    })
+    .join("");
+  modal(
+    "Liens familiaux complémentaires",
+    "<p>Ces liens sont présentés séparément pour éviter les croisements dans l’arbre.</p>" +
+      html +
+      others,
+  );
 }

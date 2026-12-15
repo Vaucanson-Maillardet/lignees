@@ -107,3 +107,105 @@ test("Deux branches avec neuf enfants communs restent reliées au foyer initial"
   assert.equal(layout.deferred.length, 9);
   assert.equal(new Set(layout.deferred.map((e) => e.to)).size, 9);
 });
+
+test("Les cases spatiales couvrent toutes les cartes qui touchent les bords", () => {
+  const visible = runInNewContext(src + "\nvisiblePoints");
+  const layout = {
+    points: new Map(
+      Array.from({ length: 5000 }, (_, i) => [
+        i,
+        { x: ((i % 100) - 50) * 200, y: (Math.floor(i / 100) - 25) * 110 },
+      ]),
+    ),
+  };
+  for (const [x, y, k] of [
+    [90, 53, 1],
+    [-300, -220, 2],
+    [1024, 1024, 0.5],
+    [0, 0, 0.001],
+  ]) {
+    const found = new Set(visible(layout, x, y, k, 1100, 700));
+    for (const p of layout.points.values()) {
+      if (
+        x + k * (p.x + 90) >= 0 &&
+        x + k * (p.x - 90) <= 1100 &&
+        y + k * (p.y + 53) >= 0 &&
+        y + k * (p.y - 53) <= 700
+      )
+        assert.ok(found.has(p));
+    }
+    if (k >= 1) assert.ok(found.size < 500);
+  }
+});
+test("Un enfant à une autre profondeur ne supprime pas le lien vertical de son frère", () => {
+  const route = runInNewContext(src + "\nrouteOverview", {
+    isParent: (e) => e.kind === "parent",
+  });
+  const nodes = [
+    { p: { id: "a" }, x: 0, y: 0 },
+    { p: { id: "b" }, x: 0, y: 250 },
+    { p: { id: "c" }, x: 212, y: 0 },
+  ];
+  const links = ["b", "c"].map((to) => ({ from: "a", to, kind: "parent" }));
+  const svg = route(nodes, links, "b");
+  assert.ok(clearDrawing({ nodes, svg }));
+  assert.match(svg, /M0 125 V250/);
+  assert.equal(nodes[0].p.hiddenIds.join(), "c");
+  assert.equal(nodes[1].p.hiddenIds, undefined);
+  assert.equal(nodes[2].p.hiddenIds.join(), "a");
+});
+test("Un lien de fratrie documenté contourne une carte intermédiaire sans créer de parent", () => {
+  const route = runInNewContext(src + "\nrouteOverview", {
+    isParent: (e) => e.kind === "parent",
+  });
+  const nodes = ["a", "b", "c"].map((id, i) => ({
+    p: { id },
+    x: i * 212,
+    y: 0,
+  }));
+  const svg = route(nodes, [{ from: "a", to: "c", kind: "sibling" }], "a");
+  assert.ok(clearDrawing({ nodes, svg }));
+  assert.match(svg, /Fratrie/);
+  assert.match(svg, /stroke-dasharray="5 5"/);
+  assert.doesNotMatch(svg, /data-parents/);
+  assert.ok(nodes.every((n) => !n.p.hiddenIds));
+});
+test("Une filiation bloquée laisse une seule barre vers les enfants accessibles", () => {
+  const route = runInNewContext(src + "\nrouteOverview", {
+    isParent: (e) => e.kind === "parent",
+  });
+  const nodes = [
+    ["p", 0, 0],
+    ["q", 212, 0],
+    ["a", 0, 250],
+    ["b", 212, 250],
+    ["c", 424, 250],
+  ].map(([id, x, y]) => ({ p: { id }, x, y }));
+  const links = [
+    ["q", "b"],
+    ["p", "a"],
+    ["p", "c"],
+  ].map(([from, to]) => ({ from, to, kind: "parent" }));
+  const svg = route(nodes, links, "b");
+  assert.ok(clearDrawing({ nodes, svg }));
+  assert.match(svg, /M0 125 V250/);
+  assert.equal(nodes[0].p.hiddenIds.join(), "c");
+  assert.equal(nodes[4].p.hiddenIds.join(), "p");
+  assert.equal((svg.match(/data-parents/g) || []).length, 2);
+});
+test("Un tassement sur la rangée des enfants conserve l’ordre et la place des cartes voisines", () => {
+  const space = runInNewContext(src + "\nspaceRows");
+  const nodes = [
+    [-500, 250],
+    [676.3125, 250],
+    [819.25, 250],
+    [819.25, 0],
+    [1031.25, 250],
+  ].map(([x, y]) => ({ x, y }));
+  space(nodes);
+  assert.ok(clearDrawing({ nodes, svg: "" }));
+  assert.equal(nodes[0].x, -500);
+  assert.equal(nodes[3].x, 819.25);
+  assert.equal(nodes[2].x - nodes[1].x, 212);
+  assert.equal(nodes[4].x - nodes[2].x, 212);
+});

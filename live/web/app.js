@@ -64,14 +64,27 @@ function euro(value) {
     [day, month, String(n)].filter((v) => v && v !== "00").join("/") + suffix
   );
 }
+function qualifiedDate(value, note) {
+  if (!value) return "";
+  return (note ? note + " " : "") + euro(value);
+}
 const life = (p) =>
   p.birth && p.death
-    ? euro(year(p.birth)) + " – " + euro(year(p.death))
+    ? qualifiedDate(year(p.birth), p.birthNote) +
+      " – " +
+      qualifiedDate(year(p.death), p.deathNote)
     : p.birth
-      ? "° " + euro(year(p.birth))
+      ? "° " + qualifiedDate(year(p.birth), p.birthNote)
       : p.death
-        ? "† " + euro(year(p.death))
-        : "Dates inconnues";
+        ? "† " + qualifiedDate(year(p.death), p.deathNote)
+        : "Années non précisées";
+function cardYears(p) {
+  const compact = life(p).replace(/(?:Vers|Date présumée|Probablement) /g, "≈");
+  return compact.replace(
+    / (av\. J\.-C\.|ap\. J\.-C\.) – (≈?\d+) \1$/,
+    " – $2 $1",
+  );
+}
 let catalog = [],
   freeOnly = false;
 function panel(open) {
@@ -178,12 +191,19 @@ function follow(enabled) {
   $("#spectate").setAttribute("aria-pressed", String(enabled));
 }
 function select(id, automatic = false) {
+  if (String(id).startsWith("lock-")) return;
   if (!id) return;
   if (!automatic) {
     follow(false);
     panel(true);
   }
   zoomToSelection = true;
+  if (tab === "circle" && id === selected) {
+    pos = { x: 0, y: 0, k: Math.max(pos.k, 2.8) };
+    fit = false;
+    draw();
+    return;
+  }
   if (id === selected) {
     if (tab !== "catalog") reset();
     return;
@@ -204,11 +224,12 @@ function select(id, automatic = false) {
   }
   fit = true;
   arc = 0;
-  pos = { x: 0, y: 0, k: 1 };
+  pos = { x: 0, y: 0, k: tab === "circle" ? Math.max(2.8, pos.k) : 1 };
   requestVersion++;
   level = 2;
   selectedRefresh = true;
   if (!automatic) {
+    syncedView = null;
     stage.replaceChildren();
     empty("Chargement de la fiche…");
     detail.replaceChildren();
@@ -229,7 +250,11 @@ function liveRefresh() {
 document.addEventListener(
   "visibilitychange",
   () => {
-    if (!document.hidden && stats && graph?.revision !== stats.revision)
+    if (
+      !document.hidden &&
+      stats &&
+      (graph?.revision !== stats.revision || graph?.epoch !== stats.epoch)
+    )
       liveRefresh();
   },
   { signal: lifecycle.signal },
@@ -237,6 +262,11 @@ document.addEventListener(
 function update(counts) {
   const old = stats;
   stats = counts;
+  if (
+    dialog.open &&
+    (old?.people !== counts.people || old?.links !== counts.links)
+  )
+    $("#metrics")?.refresh?.();
   if (
     dialog.open &&
     (old?.people !== counts.people || old?.links !== counts.links)
@@ -250,7 +280,26 @@ function update(counts) {
     old?.queueRevision !== counts.queueRevision
   )
     queueSeries(0, !!Number(plot.dataset.all));
-  setStatus(counts.status || "En direct", true);
+  const states = {
+    paused: "Collecte en pause",
+    active: "Exploration en cours",
+    running: "Exploration en cours",
+    stopped: "Collecte arrêtée",
+    idle: "En attente",
+    error: "Erreur de collecte",
+    done: "Exploration terminée",
+    pending: "En attente",
+    review: "À vérifier",
+    exhausted: "Pistes épuisées",
+  };
+  setStatus(
+    states[String(counts.status).toLowerCase()] || counts.status || "En direct",
+    true,
+  );
+  $("#totalStats").title = counts.protectedCount
+    ? format.format(counts.protectedCount) +
+      " fiches privées en plus des fiches publiques"
+    : "Statistiques des fiches";
   for (const [selectId, key] of Object.entries({
     total: "people",
     relations: "links",
@@ -274,7 +323,12 @@ function update(counts) {
     empty("En attente de la première fiche publique…");
     return;
   }
-  if (!graph || old?.revision !== counts.revision || counts.changed?.length)
+  if (
+    !graph ||
+    old?.epoch !== counts.epoch ||
+    old?.revision !== counts.revision ||
+    counts.changed?.length
+  )
     liveRefresh();
 }
 $("#spectate").onclick = () => {
@@ -285,9 +339,53 @@ let queueRequest = 0;
 function openQueue() {
   modal(
     "À explorer",
-    '<section id="queuePlot" aria-label="Évolution de la file"><p>Chargement…</p></section>',
+    '<div id="branchPicks"></div><section id="queuePlot" aria-label="Évolution de la file"><p>Chargement…</p></section>',
   );
   queueSeries();
+  const box = $("#branchPicks");
+  async function drawPicks(ranked = true) {
+    const picks = await api("branches", {
+      sort: ranked ? "potential" : "random",
+    }).catch(() => []);
+    if (!box.isConnected) return;
+    if (!picks.length) {
+      if (ranked) return drawPicks(false);
+      return;
+    }
+    box.innerHTML = ranked
+      ? "<strong>Branches à potentiel</strong>"
+      : "<strong>Branches au hasard</strong>";
+    for (const p of picks) {
+      const b = document.createElement("button");
+      b.textContent =
+        p.name +
+        (p.bridges
+          ? " · " +
+            p.bridges +
+            (p.bridges === 1 ? " pont possible" : " ponts possibles")
+          : "") +
+        (p.pending
+          ? " · " + p.pending + (p.pending === 1 ? " piste" : " pistes")
+          : "");
+      b.onclick = () => {
+        dialog.close();
+        $('[data-tab="tree"]').click();
+        select(p.id);
+      };
+      box.append(b);
+    }
+    const shuffle = document.createElement("button");
+    shuffle.textContent = ranked ? "Au hasard" : "Autres branches";
+    shuffle.onclick = () => drawPicks(false);
+    if (!ranked) {
+      const top = document.createElement("button");
+      top.textContent = "Meilleures pistes";
+      top.onclick = () => drawPicks(true);
+      box.append(top);
+    }
+    box.append(shuffle);
+  }
+  drawPicks();
 }
 async function queueSeries(before = 0, all = false) {
   const el = $("#queuePlot");
@@ -414,7 +512,7 @@ async function queueSeries(before = 0, all = false) {
       '">' +
       time(last.at) +
       "</text></svg>" +
-      '<div class="qReadout" aria-live="polite"></div><div class="movements"><div class="qHeader"><span>Date et heure</span><span>Personne explorée</span><span title="Nouvelles références à vérifier">Pistes ajoutées</span><span title="Références sorties de la file après examen">Pistes retirées de la file</span><span title="Ajouts moins retraits">Variation nette</span></div>' +
+      '<div class="qReadout" aria-live="polite"></div><div class="movements"><div class="qHeader"><span>Date et heure</span><span>Origine du mouvement</span><span title="Nouvelles références à vérifier">Pistes ajoutées</span><span title="Références sorties de la file après examen">Pistes retirées de la file</span><span title="Ajouts moins retraits">Variation nette</span></div>' +
       events
         .map(
           (p) =>
@@ -425,7 +523,7 @@ async function queueSeries(before = 0, all = false) {
             "><time>" +
             time(p.at) +
             "</time><span>" +
-            esc(p.name || "Sans fiche publique") +
+            esc(p.name || p.reason || "Référence sans fiche") +
             "</span><b>+" +
             fmt(p.added) +
             "</b><i>−" +
@@ -448,7 +546,7 @@ async function queueSeries(before = 0, all = false) {
         (p.added == null
           ? " · Relevé"
           : " · " +
-            (p.name || "Sans fiche publique") +
+            (p.name || p.reason || "Référence sans fiche") +
             " · " +
             signed(p.added - p.removed));
     };
@@ -649,16 +747,39 @@ function french(value) {
       .join(", "),
   );
 }
+function periodLabel(f) {
+  const prec = f.time?.precision;
+  if (!prec || prec >= 9) return "";
+  const y = Number(year(f.date || f.value)),
+    n = Math.abs(y);
+  if (!n) return "Époque à préciser";
+  const era = y < 0 ? " av. J.-C." : n < 1000 ? " ap. J.-C." : "";
+  if (prec === 8) return "Années " + Math.floor(n / 10) * 10 + era;
+  if (prec === 7 || prec === 6) {
+    const unit = Math.ceil(n / (prec === 7 ? 100 : 1000));
+    return (
+      unit +
+      (unit === 1 ? "er" : "e") +
+      (prec === 7 ? " siècle" : " millénaire") +
+      era
+    );
+  }
+  return "Époque approximative";
+}
 function factText(f) {
-  const value = tidy(f.place?.label || f.value || f.date);
+  if (periodLabel(f)) return periodLabel(f);
+  if (f.kind === "archive" && f.date && f.value === f.date) return euro(f.date);
+  const value = tidy(f.place?.label || f.valueFr || f.value || f.date);
   if (/^Q\d+$/.test(value)) return "Libellé à préciser";
   return ["birth", "death"].includes(f.kind)
-    ? euro(value)
+    ? qualifiedDate(value, f.dateNote)
     : ["given", "family", "birthName", "alias", "commons"].includes(f.kind)
       ? capital(value)
       : french(value);
 }
 function duration(f) {
+  if (f.date && !f.end) return "À partir de " + euro(f.date);
+  if (!f.date && f.end) return "Jusqu’à " + euro(f.end);
   return [f.date ? "Du " + euro(f.date) : "", f.end ? "au " + euro(f.end) : ""]
     .filter(Boolean)
     .join(" ")
@@ -669,7 +790,14 @@ function sourcesOf(items) {
   const links = new Map();
   for (const f of items) {
     if (f.source)
-      links.set(f.source, f.source.includes("lobid.org") ? "GND" : "Wikidata");
+      links.set(
+        f.source,
+        f.source.includes("lobid.org")
+          ? "GND"
+          : f.source.startsWith("https://data.bnf.fr/")
+            ? "BnF"
+            : "Wikidata",
+      );
     if (f.labelSource) links.set(f.labelSource, "Lieu ou libellé");
   }
   return [...links]
@@ -685,7 +813,13 @@ function proof(items) {
         f.target || norm(factText(f)),
         f.date,
         f.end,
-        f.time?.calendarmodel,
+        f.rank === "deprecated",
+        // Les dates modernes sans calendrier explicite peuvent être regroupées
+        // avec une date grégorienne identique. Garder les autres calendriers.
+        Number(f.date?.slice(0, 4)) >= 1583 &&
+        f.time?.calendarmodel?.endsWith("/Q1985727")
+          ? undefined
+          : f.time?.calendarmodel,
         f.place?.address,
         f.place?.lat,
         f.place?.lon,
@@ -698,13 +832,22 @@ function proof(items) {
       const notes = new Set();
       if (
         f.value &&
+        !(f.date && f.date === f.value) &&
         !/^Q\d+$/.test(f.value) &&
         norm(f.value) !== norm(factText(f)) &&
         !f.place
       )
         notes.add("Libellé original · " + f.value);
       for (const v of group) {
-        if (v.rank === "deprecated") notes.add("Contesté");
+        if (
+          v.support &&
+          !(
+            v.support === "Source seule" &&
+            group.some((x) => x.source && x.source !== v.source)
+          )
+        )
+          notes.add(v.support);
+        else if (v.rank === "deprecated") notes.add("Contesté");
         if (v.rank === "preferred") notes.add("Préféré par la source");
         if (v.kind === "archive") notes.add(v.label);
         if (v.time?.calendarmodel?.endsWith("Q1985786"))
@@ -726,7 +869,12 @@ function proof(items) {
             )
           : "";
       const period =
-        f.date && f.kind !== "birth" && f.kind !== "death" ? duration(f) : "";
+        f.date &&
+        f.kind !== "archive" &&
+        f.kind !== "birth" &&
+        f.kind !== "death"
+          ? duration(f)
+          : "";
       return (
         '<div class="evidence"><b>' +
         esc(factText(f)) +
@@ -759,7 +907,7 @@ function fold(key, title, body, count, open = false) {
     "</details>"
   );
 }
-function eventLine(kind, title, items, date) {
+function eventLine(kind, title, items, date, noteDate, gregorian) {
   if (!items.length) return "";
   const place =
     items.find(
@@ -775,9 +923,11 @@ function eventLine(kind, title, items, date) {
   );
   const note = conflict
     ? "Sources à comparer"
-    : place?.multiple
-      ? "Plusieurs lieux cités"
-      : "";
+    : items.some((f) => f.label?.endsWith("calendrier à vérifier"))
+      ? "Calendrier des sources à vérifier"
+      : place?.multiple
+        ? "Plusieurs lieux cités"
+        : "";
   return (
     '<details class="milestone" data-event="' +
     kind +
@@ -786,8 +936,23 @@ function eventLine(kind, title, items, date) {
     '</span><span class="eventInfo"><span class="when"><b>' +
     esc(title) +
     "</b><time>" +
-    esc(euro(date) || "") +
+    esc(
+      qualifiedDate(date, noteDate) ||
+        [
+          ...new Set(
+            items
+              .filter((f) => f.kind === kind && f.rank !== "deprecated")
+              .map(periodLabel)
+              .filter(Boolean),
+          ),
+        ].join(" ou "),
+    ) +
     "</time></span>" +
+    (gregorian
+      ? "<small>Calendrier julien · " +
+        esc(euro(gregorian)) +
+        " en grégorien</small>"
+      : "") +
     (location ? "<span>" + esc(location) + "</span>" : "") +
     (note ? "<small>" + note + "</small>" : "") +
     "</span>" +
@@ -804,7 +969,7 @@ function factList(kind, list) {
   if (!rows.length) return "";
   return (
     '<div class="field"><h4>' +
-    esc(titles[kind] || list[0].label || kind) +
+    esc(titles[kind] || "Autres informations") +
     "</h4>" +
     rows
       .map((group) => {
@@ -1076,7 +1241,14 @@ function profile(p) {
   };
   const lives = ["birth", "death"]
     .map((k) =>
-      eventLine(k, titles[k], [...take(k), ...take(k + "Place")], p[k]),
+      eventLine(
+        k,
+        titles[k],
+        [...take(k), ...take(k + "Place")],
+        p[k],
+        p[k + "Note"],
+        p[k + "Gregorian"],
+      ),
     )
     .join("");
   const graves = [
@@ -1125,6 +1297,7 @@ function profile(p) {
             ),
           ];
           const refs = evidence.get(q.id) || [];
+          const warning = ls.find((l) => l.warning)?.warning;
           const extra = types.filter(
             (t) => !["Parent", "Enfant", "Fratrie"].includes(t),
           );
@@ -1136,9 +1309,26 @@ function profile(p) {
             '">' +
             icon("book", 16) +
             "</summary><div>" +
-            ls.map((l) => source(l.source, relation(l, p.id))).join("") +
+            ls
+              .map((l) => {
+                const urls = l.sources?.length ? l.sources : [l.source];
+                return urls
+                  .map((url, i) =>
+                    source(
+                      url,
+                      relation(l, p.id) +
+                        (urls.length > 1 ? " " + (i + 1) : ""),
+                    ),
+                  )
+                  .join("");
+              })
+              .join("") +
             proof(refs) +
-            "</div></details></div>"
+            "</div></details>" +
+            (warning
+              ? '<small class="kinWarning">' + esc(warning) + "</small>"
+              : "") +
+            "</div>"
           );
         })
         .join("") +
@@ -1149,7 +1339,7 @@ function profile(p) {
     fold(key, title, keys.map(field).join(""));
   const name = capital(p.name);
   const description = tidy(p.description);
-  const subtitle = french(p.descriptionFr || description).replace(
+  const subtitle = french(p.descriptionFr ?? description).replace(
     /\s*\((\d{3,4})\s*[-–—]\s*(\d{3,4})\)$/,
     (s, a, b) => (a === year(p.birth) && b === year(p.death) ? "" : s),
   );
@@ -1232,12 +1422,36 @@ function profile(p) {
     residences +
     context +
     sources +
+    (p.quality
+      ? fold(
+          "quality",
+          "Complétude · " + p.quality.score + " %",
+          '<p class="bio">' +
+            [
+              p.quality.missing.length
+                ? "À compléter · " + p.quality.missing.join(", ")
+                : "Tous les critères sont renseignés",
+              ...p.quality.issues.map((x) => "À vérifier · " + x),
+              "Ce score mesure les rubriques renseignées, indépendamment de leur fiabilité.",
+            ]
+              .map(esc)
+              .join("<br>") +
+            "</p>",
+        )
+      : "") +
     fold("other", "Autres informations", rest) +
-    (norm(subtitle) !== norm(description) && description
+    (((p.noticeSource || norm(subtitle) !== norm(description)) &&
+      description) ||
+    (p.originalName && p.originalName !== p.name)
       ? fold(
           "original",
           "Notice originale",
-          '<p class="bio">' + esc(capital(p.description)) + "</p>",
+          '<p class="bio">' +
+            (p.originalName !== p.name
+              ? esc(p.originalName || "") + "<br>"
+              : "") +
+            esc(p.description || "") +
+            "</p>",
         )
       : "");
   detail.querySelectorAll("details").forEach((el, i) => {
@@ -1248,6 +1462,130 @@ function profile(p) {
   $("#discovery").onclick = () => openWeb(p.id);
   $("#compare").onclick = () => search(true);
   bindPortrait(p);
+}
+let syncedView = null;
+function mergeGraph(old, patch) {
+  const { revision, epoch } = patch;
+  if (!old || patch.reset)
+    return { people: patch.people, links: patch.links, revision, epoch };
+  const touched = new Map(patch.people.map((p) => [p.id, p]));
+  const key = (e) => e.from + "|" + e.to + "|" + e.kind;
+  const incoming = new Map(patch.links.map((e) => [key(e), e]));
+  let dirty = false;
+  const people = [];
+  for (const p of old.people) {
+    if (!touched.has(p.id)) {
+      if (p.masked && !patch.sameLocks) dirty = true;
+      else people.push(p);
+      continue;
+    }
+    const next = touched.get(p.id);
+    touched.delete(p.id);
+    if (JSON.stringify(next) !== JSON.stringify(p)) dirty = true;
+    people.push(next);
+  }
+  if (touched.size) {
+    const locks = people.filter((p) => p.masked);
+    const fresh = [...touched.values()];
+    people.splice(
+      people.length - locks.length,
+      locks.length,
+      ...fresh.filter((p) => !p.masked),
+      ...[...locks, ...fresh.filter((p) => p.masked)].sort((a, b) =>
+        a.id.localeCompare(b.id),
+      ),
+    );
+    dirty = true;
+  }
+  const changed = new Set(patch.people.map((p) => p.id));
+  const links = [];
+  for (const link of old.links) {
+    const locked = link.from.startsWith("lock-") || link.to.startsWith("lock-");
+    if (
+      locked
+        ? patch.sameLocks
+        : !changed.has(link.from) && !changed.has(link.to)
+    ) {
+      links.push(link);
+      continue;
+    }
+    const k = key(link),
+      next = incoming.get(k);
+    if (!next || link.role !== next.role) dirty = true;
+    if (next) links.push(next);
+    incoming.delete(k);
+  }
+  if (!dirty && !incoming.size) return old;
+  for (const e of incoming.values()) links.push(e);
+  return { people, links, revision, epoch };
+}
+function mergeEvents(previous, patch, g) {
+  if (patch.fullEvents) return patch.events;
+  const changed = new Set(
+    patch.people.filter((p) => !p.masked).map((p) => p.id),
+  );
+  const affected = previous.filter((e) => changed.has(e.id));
+  if (!affected.length && !patch.events.length) return previous;
+  const order = new Map(g.people.map((p, i) => [p.id, i]));
+  const direction = patch.view === "map" ? -1 : 1;
+  const compare = (a, b) => direction * (order.get(a.id) - order.get(b.id));
+  const updates = patch.events.sort(compare);
+  if (JSON.stringify(affected) === JSON.stringify(updates)) return previous;
+  const result = [];
+  let i = 0;
+  for (const e of previous) {
+    if (changed.has(e.id)) continue;
+    while (i < updates.length && compare(updates[i], e) < 0)
+      result.push(updates[i++]);
+    result.push(e);
+  }
+  while (i < updates.length) result.push(updates[i++]);
+  return result;
+}
+// The directory only needs fields already in the graph. Retain the sorted
+// rows and insert changed names in order without fetching a second catalogue.
+const frenchOrder = new Intl.Collator("fr", { sensitivity: "base" });
+function directoryRows(g, previous) {
+  const linked = new Set();
+  for (const e of g.links) {
+    linked.add(e.from);
+    linked.add(e.to);
+  }
+  const byId = new Map(g.people.map((p) => [p.id, p]));
+  const compare = (a, b) =>
+    Number(!!a.masked) - Number(!!b.masked) ||
+    frenchOrder.compare(a.name, b.name) ||
+    a.id.localeCompare(b.id);
+  const old = [];
+  for (const p of previous) {
+    const value = byId.get(p.id);
+    if (!value || value.name !== p.name || value.masked !== p.masked) continue;
+    byId.delete(p.id);
+    const isolated = !linked.has(p.id);
+    old.push(
+      p.isolated === isolated &&
+        p.birth === value.birth &&
+        p.death === value.death &&
+        p.birthNote === value.birthNote &&
+        p.deathNote === value.deathNote
+        ? p
+        : { ...value, isolated },
+    );
+  }
+  const fresh = Array.from(byId.values(), (p) => ({
+    ...p,
+    isolated: !linked.has(p.id),
+  })).sort(compare);
+  if (!old.length) return fresh;
+  if (!fresh.length) return old;
+  const rows = [];
+  let i = 0;
+  for (const p of old) {
+    while (i < fresh.length && compare(fresh[i], p) < 0) rows.push(fresh[i++]);
+    rows.push(p);
+  }
+  while (i < fresh.length) rows.push(fresh[i++]);
+  return rows;
 }
 async function refresh() {
   if (lifecycle.signal.aborted) return;
@@ -1261,48 +1599,45 @@ async function refresh() {
     revision = stats?.revision,
     version = requestVersion;
   try {
-    const [g, p, m, list] = await Promise.all([
-      graph && graph.revision === revision
-        ? graph
-        : api("forest").then((g) => {
-            // Label and source changes should not invalidate the layout.
-            if (
-              graph &&
-              graph.people.length === g.people.length &&
-              graph.links.length === g.links.length &&
-              g.people.every((p, i) => {
-                const a = graph.people[i];
-                return (
-                  a.id === p.id &&
-                  a.name === p.name &&
-                  a.birth === p.birth &&
-                  a.death === p.death
-                );
-              }) &&
-              g.links.every((e, i) => {
-                const a = graph.links[i];
-                return (
-                  a.from === e.from &&
-                  a.to === e.to &&
-                  a.kind === e.kind &&
-                  a.role === e.role
-                );
-              })
-            ) {
-              graph.revision = revision;
-              return graph;
-            }
-            return { ...g, revision };
+    const view = showAll
+      ? tab === "map"
+        ? "map"
+        : tab === "time"
+          ? "history"
+          : ""
+      : "";
+    const previous = syncedView?.events === places ? syncedView.view : "";
+    const [patch, p, personal] = await Promise.all([
+      graph &&
+      graph.revision === revision &&
+      graph.epoch === stats?.epoch &&
+      (!view || previous === view)
+        ? null
+        : api("sync", {
+            ...(graph
+              ? {
+                  since: graph.revision,
+                  epoch: graph.epoch,
+                  locks: graph.locks,
+                }
+              : {}),
+            view,
+            previous,
           }),
       api("person", { id }),
-      tab === "time"
-        ? api("history", showAll ? {} : { id })
-        : tab === "map"
-          ? api("map", showAll ? {} : { id })
+      !view && tab === "time"
+        ? api("history", { id })
+        : !view && tab === "map"
+          ? api("map", { id })
           : null,
-      tab === "catalog" ? api("catalog") : null,
     ]);
     if (version !== requestVersion) return;
+    const g = patch ? mergeGraph(graph, patch) : graph;
+    const m = view
+      ? patch
+        ? mergeEvents(places, patch, g)
+        : places
+      : personal;
     if (!p?.id || !g?.people?.length) {
       empty("Aucune fiche disponible pour cette sélection.");
       return;
@@ -1311,10 +1646,21 @@ async function refresh() {
       profile(p);
       person = p;
     }
+    if (patch) {
+      g.revision = patch.revision;
+      g.epoch = patch.epoch;
+      g.locks = patch.locks;
+    }
+    syncedView = view ? { view, events: m } : null;
     const same =
-      graph === g && (!m || JSON.stringify(m) === JSON.stringify(places));
+      graph === g &&
+      (!m ||
+        m === places ||
+        (!view && JSON.stringify(m) === JSON.stringify(places)));
+    const list = tab === "catalog";
+    if (list && (graph !== g || !catalog.length))
+      catalog = directoryRows(g, catalog);
     if (!same || !graph) graph = g;
-    if (list) catalog = list;
     if (m) places = m;
     if (!list && same && !fit && !selectedRefresh) return;
     selectedRefresh = false;
@@ -1429,6 +1775,13 @@ async function compare(to) {
               : " · Degré de filiation inconnu") +
             "</p>" +
             comparisonTree(g, a, to) +
+            (g.common?.length
+              ? '<details open class="route"><summary>Ancêtres communs les plus proches · ' +
+                g.common.length +
+                "</summary>" +
+                g.common.map((p) => row(p)).join("") +
+                "</details>"
+              : "") +
             '<details class="route"><summary>Chemin et références</summary>' +
             g.people
               .map(
@@ -1489,6 +1842,11 @@ $("#find").onclick = () => search();
 document.addEventListener(
   "click",
   (e) => {
+    if (
+      (e.type === "keydown" || !moved) &&
+      (expandCluster(e) || familyDetail(e))
+    )
+      return;
     const badge = e.target.closest("[data-hidden]");
     if (badge && !moved) {
       showHidden(badge);
@@ -1509,6 +1867,7 @@ for (const button of document.querySelectorAll("[data-tab]"))
       b.setAttribute("aria-pressed", String(b === button));
     requestVersion++;
     $("#action").hidden = true;
+    syncedView = null;
     stage.replaceChildren();
     showAll = false;
     if (tab === "map") {
@@ -1516,6 +1875,12 @@ for (const button of document.querySelectorAll("[data-tab]"))
       loadWorld();
     }
     if (tab === "time") places = [];
+    if (tab !== "time") {
+      chronology = null;
+      const list = $("#events");
+      list.onscroll = list.onkeydown = null;
+      list.replaceChildren();
+    }
     if (tab === "catalog") {
       catalog = [];
       freeOnly = false;
@@ -1534,6 +1899,8 @@ function showHidden(badge) {
     "Proches de " + name,
     relatives
       .map((p) => {
+        if (p.masked)
+          return '<div class="row" aria-label="Fiche privée">🔒</div>';
         const edges = graph.links.filter(
           (l) =>
             (l.from === id && l.to === p.id) ||
@@ -1607,7 +1974,9 @@ function draw() {
       $("#percent").textContent =
         tab === "map"
           ? "× " + pos.k.toLocaleString("fr-FR", { maximumFractionDigits: 1 })
-          : Math.round(100 * pos.k) + " %";
+          : Math.round(
+              100 * (tab === "circle" && pos.k === 1 ? pos.ring || 1 : pos.k),
+            ) + " %";
       stage.dataset.focus = selected;
       stage.dataset.zoom = pos.k;
       stage.dataset.x = pos.x;
@@ -1673,6 +2042,14 @@ function zoom(factor, px = width / 2, py = height / 2) {
     ),
     r = next / pos.k;
   if (tab === "circle") {
+    if (next === 1 || pos.k === 1) {
+      pos.x = pos.y = 0;
+      pos.ring = 1;
+    } else if (next >= 2.8 && pos.k >= 2.8) {
+      const ratio = (next - 1.8) / (pos.k - 1.8);
+      pos.x = (px - width / 2) * (1 - ratio) + pos.x * ratio;
+      pos.y = (py - (height - 44) / 2) * (1 - ratio) + pos.y * ratio;
+    }
     pos.k = next;
     fit = false;
     draw();
@@ -1711,11 +2088,51 @@ stage.onwheel = (e) => {
   e.preventDefault();
   follow(false);
   const b = stage.getBoundingClientRect();
-  zoom(e.deltaY < 0 ? 1.14 : 0.88, e.clientX - b.left, e.clientY - b.top);
+  const px = e.clientX - b.left,
+    py = e.clientY - b.top;
+  if (tab === "circle" && pos.k === 1) {
+    const old = pos.ring || 1,
+      next = Math.max(
+        1,
+        old * Math.exp(-Math.max(-160, Math.min(160, e.deltaY)) * 0.002),
+      );
+    if (next > 2.5) {
+      let nearest = null,
+        best = Infinity;
+      for (const el of stage.querySelectorAll("circle[data-id]")) {
+        const d = Math.hypot(
+          px - el.cx.baseVal.value,
+          py - el.cy.baseVal.value,
+        );
+        if (d < best) {
+          best = d;
+          nearest = el.dataset.id;
+        }
+      }
+      if (nearest) {
+        select(nearest);
+        return;
+      }
+    }
+    const ratio = next / old;
+    pos.x = next === 1 ? 0 : (px - width / 2) * (1 - ratio) + pos.x * ratio;
+    pos.y =
+      next === 1 ? 0 : (py - (height - 44) / 2) * (1 - ratio) + pos.y * ratio;
+    pos.ring = next;
+    fit = false;
+    draw();
+    return;
+  }
+  zoom(e.deltaY < 0 ? 1.14 : 0.88, px, py);
 };
 stage.onkeydown = (e) => {
   if (e.key === "Enter" || e.key === " ") {
     e.preventDefault();
+    if (
+      (e.type === "keydown" || !moved) &&
+      (expandCluster(e) || familyDetail(e))
+    )
+      return;
     const badge = e.target.closest("[data-hidden]");
     if (badge) {
       showHidden(badge);
@@ -1800,6 +2217,7 @@ function cardLabel(name) {
   return chars.join("") + "…";
 }
 function node(p, x, y, k) {
+  if (p.masked) return lockedCard(p, x, y, k, 0, 78);
   const active = p.id === selected;
   const fill = active ? "#165849" : p.isolated ? "#ffebd4" : "#fffefa",
     ink = active ? "white" : "#193f36";
@@ -1823,7 +2241,7 @@ function node(p, x, y, k) {
         '<text fill="' +
         (active ? "#d9ece2" : "#546f62") +
         '" font-size="13" y="18">' +
-        esc(life(p)) +
+        esc(cardYears(p)) +
         "</text>";
   return (
     '<g role="button" aria-label="' +
@@ -1837,14 +2255,39 @@ function node(p, x, y, k) {
     ") scale(" +
     (k < 0.25 ? 1 : k) +
     ')"><title>' +
-    esc(p.name) +
+    esc(p.name + " · " + life(p)) +
     "</title>" +
     body +
     "</g>"
   );
 }
+function clusterCard(x, y, w, h, n, active, free) {
+  const fill = active ? "#165849" : free ? "#fbe6cb" : "#dcece5";
+  const color = active ? "white" : free ? "#85420d" : "#18594b";
+  const label = n.toLocaleString("fr-FR");
+  return `<g role="button" tabindex="0" data-cluster="${n}" data-x="${x}" data-y="${y}" aria-label="Zoomer sur ${label} fiches" style="cursor:zoom-in"><rect x="${x - w / 2 + 1}" y="${y - h / 2 + 1}" width="${Math.max(1, w - 2)}" height="${Math.max(1, h - 2)}" rx="5" fill="${fill}"/>${w > label.length * 7 + 6 && h > 17 ? '<text text-anchor="middle" x="' + x + '" y="' + (y + 4) + '" fill="' + color + '" font-size="12">' + label + "</text>" : ""}<title>${label} fiches</title></g>`;
+}
+function expandCluster(e) {
+  const tile = e.target.closest("[data-cluster]");
+  if (!tile) return false;
+  const factor = Math.min(
+    5 / pos.k,
+    Math.max(2, Math.min(width / 105, height / 65)),
+  );
+  pos.x = (width / 2 + pos.x - Number(tile.dataset.x)) * factor;
+  pos.y = (height / 2 + pos.y - Number(tile.dataset.y)) * factor;
+  pos.k *= factor;
+  fit = false;
+  draw();
+  return true;
+}
 function directory() {
-  const list = freeOnly ? catalog.filter((p) => p.isolated) : catalog;
+  if (directory.source !== catalog) {
+    directory.source = catalog;
+    directory.loose = catalog.filter((p) => p.isolated);
+    directory.list = null;
+  }
+  const list = freeOnly ? directory.loose : catalog;
   const cols = Math.max(
     1,
     Math.ceil(
@@ -1862,90 +2305,241 @@ function directory() {
   }
   const k = pos.k;
   let html = "";
-  list.forEach((p, i) => {
-    const x = width / 2 + pos.x + ((i % cols) - (cols - 1) / 2) * 194 * k;
-    const y =
-      (height - 48) / 2 +
-      pos.y +
-      (Math.floor(i / cols) - (rows - 1) / 2) * 96 * k;
-    if (x < -90 * k || x > width + 90 * k || y < -40 * k || y > height + 40 * k)
-      return;
-    if (k < 0.34)
-      html +=
-        '<g data-id="' +
-        esc(p.id) +
-        '" tabindex="0" role="button" aria-label="' +
-        esc(p.name) +
-        '"><title>' +
-        esc(p.name + " · " + life(p)) +
-        '</title><circle cx="' +
-        x +
-        '" cy="' +
-        y +
-        '" r="' +
-        Math.min(7, k * 34) +
-        '" fill="' +
-        (p.id === selected ? "#172d21" : p.isolated ? "#bb6829" : "#328271") +
-        '"/></g>';
-    else html += node(p, x, y, k);
-  });
+  const dx = 194 * k,
+    dy = 96 * k;
+  const left = width / 2 + pos.x - (cols * dx) / 2,
+    top = (height - 48) / 2 + pos.y - (rows * dy) / 2;
+  const x0 = Math.max(0, Math.floor(-left / dx)),
+    x1 = Math.min(cols, Math.ceil((width - left) / dx));
+  const y0 = Math.max(0, Math.floor(-top / dy)),
+    y1 = Math.min(rows, Math.ceil((height - top) / dy));
+  const grouped = (x1 - x0) * (y1 - y0) > 3000 && k < 0.18;
+  const step = grouped ? Math.ceil(44 / dy) : 1;
+  if (grouped && (directory.selected !== selected || directory.list !== list)) {
+    directory.index = list.findIndex((p) => p.id === selected);
+    directory.selected = selected;
+    directory.list = list;
+  }
+  const focus = directory.index;
+  for (let row = Math.floor(y0 / step) * step; row < y1; row += step) {
+    for (let col = Math.floor(x0 / step) * step; col < x1; col += step) {
+      const i = row * cols + col;
+      if (i >= list.length) break;
+      if (grouped) {
+        const w = Math.min(cols - col, step),
+          h = Math.min(rows - row, step);
+        const n =
+          w * h -
+          (row + h === rows
+            ? Math.min(
+                w,
+                Math.max(0, col + w - (list.length - (rows - 1) * cols)),
+              )
+            : 0);
+        if (!n) continue;
+        const active =
+          focus >= 0 &&
+          focus % cols >= col &&
+          focus % cols < col + w &&
+          Math.floor(focus / cols) >= row &&
+          Math.floor(focus / cols) < row + h;
+        const x = left + (col + w / 2) * dx,
+          y = top + (row + h / 2) * dy;
+        html += clusterCard(x, y, w * dx, h * dy, n, active, freeOnly);
+        continue;
+      }
+      const p = list[i],
+        x = left + (col + 0.5) * dx,
+        y = top + (row + 0.5) * dy;
+      if (p.masked) html += lockedCard(p, x, y, k, 0, 78);
+      else if (k < 0.34)
+        html +=
+          '<g data-id="' +
+          esc(p.id) +
+          '" tabindex="0" role="button" aria-label="' +
+          esc(p.name) +
+          '"><title>' +
+          esc(p.name + " · " + life(p)) +
+          '</title><circle cx="' +
+          x +
+          '" cy="' +
+          y +
+          '" r="' +
+          Math.min(7, k * 34) +
+          '" fill="' +
+          (p.id === selected ? "#172d21" : p.isolated ? "#bb6829" : "#328271") +
+          '"/></g>';
+      else html += node(p, x, y, k);
+    }
+  }
   stage.innerHTML = html;
   $("#caption").textContent =
     list.length +
     " / " +
     catalog.length +
     " fiches · " +
-    catalog.filter((p) => p.isolated).length +
-    " libres en orange";
+    directory.loose.length +
+    (grouped ? " libres · Zoomer sur une zone" : " libres en orange");
   action(freeOnly ? "Toutes les fiches" : "Fiches libres", () => {
     freeOnly = !freeOnly;
     reset();
   });
 }
+function eventDate(e) {
+  return e.gregorian
+    ? euro(e.gregorian) + " (grég.)"
+    : qualifiedDate(e.date, e.dateNote);
+}
 function dated(a, b) {
+  const x = a.gregorian || a.date,
+    y = b.gregorian || b.date;
   return (
-    Number(year(a.date) || 99999) - Number(year(b.date) || 99999) ||
-    String(a.date || "z").localeCompare(b.date || "z")
+    Number(year(x) || 99999) - Number(year(y) || 99999) ||
+    String(x || "z").localeCompare(y || "z")
   );
+}
+const eventHeight = 84;
+let chronology;
+function timelineRow(e, i) {
+  const title =
+    (kinds[e.kind] || "Événement") + (e.label ? " · " + e.label : "");
+  const date = eventDate(e) || "Non daté";
+  return (
+    '<button class="row ' +
+    (showAll && e.id === selected ? "selected" : "") +
+    '" data-index="' +
+    i +
+    '" data-id="' +
+    esc(e.id) +
+    '" title="' +
+    esc(
+      [
+        date,
+        ...(e.gregorian ? [euro(e.date) + " (jul.)"] : []),
+        title,
+        e.name,
+      ].join(" · "),
+    ) +
+    '"><time>' +
+    esc(date) +
+    "</time>" +
+    icon(
+      e.kind === "birthPlace"
+        ? "birth"
+        : e.kind === "deathPlace"
+          ? "death"
+          : "pin",
+    ) +
+    '<span class="info"><span>' +
+    esc(title) +
+    "</span><small>" +
+    esc(e.name) +
+    "</small></span>" +
+    icon("next") +
+    "</button>"
+  );
+}
+function paintChronology(list, force = false, focusIndex) {
+  const { entries, virtual } = chronology;
+  const first = virtual
+    ? Math.min(
+        entries.length - 1,
+        Math.max(0, Math.floor(list.scrollTop / eventHeight) - 8),
+      )
+    : 0;
+  const last = virtual
+    ? Math.min(
+        entries.length,
+        first + Math.ceil(list.clientHeight / eventHeight) + 17,
+      )
+    : entries.length;
+  if (!force && first === chronology.first && last === chronology.last) return;
+  chronology.first = first;
+  chronology.last = last;
+  const focus =
+    focusIndex ??
+    (list.contains(document.activeElement)
+      ? document.activeElement.dataset.index
+      : null);
+  const html = entries
+    .slice(first, last)
+    .map((e, i) => timelineRow(e, first + i))
+    .join("");
+  list.innerHTML = virtual
+    ? '<div style="height:' +
+      first * eventHeight +
+      'px"></div>' +
+      html +
+      '<div style="height:' +
+      (entries.length - last) * eventHeight +
+      'px"></div>'
+    : html || '<p class="sub">Aucun événement documenté.</p>';
+  if (focus != null)
+    list
+      .querySelector('[data-index="' + focus + '"]')
+      ?.focus({ preventScroll: true });
 }
 function timeline() {
   fit = false;
   const list = $("#events");
-  const entries = [...(places || [])].sort(dated);
-  const key =
-    selected + "-" + showAll + "-" + stats.revision + "-" + entries.length;
-  if (list.dataset.key !== key) {
-    list.dataset.key = key;
-    list.innerHTML =
-      entries
-        .map(
-          (e) =>
-            '<button class="row ' +
-            (showAll && e.id === selected ? "selected" : "") +
-            '" data-id="' +
-            esc(e.id) +
-            '"><time>' +
-            esc(euro(e.date) || "Non daté") +
-            "</time>" +
-            icon(
-              e.kind === "birthPlace"
-                ? "birth"
-                : e.kind === "deathPlace"
-                  ? "death"
-                  : "pin",
-            ) +
-            '<span class="info">' +
-            esc(kinds[e.kind]) +
-            (e.label ? " · " + esc(e.label) : "") +
-            "<small>" +
-            esc(e.name) +
-            "</small></span>" +
-            icon("next") +
-            "</button>",
-        )
-        .join("") || '<p class="sub">Aucun événement documenté.</p>';
-    list.scrollTop = 0;
+  const scope = showAll ? "all" : selected;
+  if (chronology?.source !== places || chronology.scope !== scope) {
+    const entries = places.slice().sort(dated);
+    const virtual = showAll && entries.length > 100;
+    const keep = chronology?.scope === scope;
+    let top = keep ? list.scrollTop : 0;
+    const findPrevious = (anchor) =>
+      entries.findIndex(
+        (e) =>
+          e.id === anchor.id &&
+          e.kind === anchor.kind &&
+          e.date === anchor.date &&
+          e.label === anchor.label,
+      );
+    const focused =
+      keep &&
+      list.contains(document.activeElement) &&
+      chronology.entries[document.activeElement.dataset.index];
+    const focusIndex = focused ? findPrevious(focused) : undefined;
+    if (virtual && chronology?.virtual && keep && top > 0) {
+      const i = Math.floor(top / eventHeight),
+        anchor = chronology.entries[i];
+      if (anchor) {
+        const n = findPrevious(anchor);
+        if (n >= 0) top += (n - i) * eventHeight;
+      }
+    }
+    chronology = { entries, source: places, scope, virtual };
+    list.classList.toggle("windowed", virtual);
+    list.onscroll = () => {
+      if (tab === "time" && chronology.virtual) paintChronology(list);
+    };
+    list.onkeydown = (e) => {
+      if (!chronology.virtual || !e.target.matches("[data-index]")) return;
+      const i = Number(e.target.dataset.index);
+      const next = {
+        ArrowDown: i + 1,
+        ArrowUp: i - 1,
+        Home: 0,
+        End: entries.length - 1,
+      }[e.key];
+      if (!Number.isInteger(next) || !entries[next]) return;
+      e.preventDefault();
+      const y = next * eventHeight;
+      if (
+        y < list.scrollTop ||
+        y + eventHeight > list.scrollTop + list.clientHeight
+      )
+        list.scrollTop = y;
+      paintChronology(list);
+      list.querySelector('[data-index="' + next + '"]')?.focus();
+    };
+    paintChronology(list, true, focusIndex);
+    list.scrollTop = top;
+    paintChronology(list, false, focusIndex);
   }
+  paintChronology(list);
+  const { entries } = chronology;
   $("#caption").textContent =
     entries.length + " événement" + (entries.length === 1 ? "" : "s");
   action(showAll ? "Fiche seule" : "Toutes les fiches", () => {
@@ -1958,8 +2552,52 @@ const kinds = {
   birthPlace: "Naissance",
   deathPlace: "Décès",
   residence: "Résidence",
+  workPlace: "Lieu de travail",
   burial: "Sépulture",
 };
+// The first marker within 30 px wins, even at a cell boundary.
+function clusterEvents(points, X, Y, s, w, h) {
+  const groups = new Map(),
+    cells = new Map();
+  const stride = Math.floor(w / 30) + 3;
+  for (const p of points) {
+    const x = X + s * p.lon,
+      y = Y - s * p.lat;
+    if (x < 0 || x > w || y < 0 || y > h) continue;
+    const cell = Math.floor(x / 30) + stride * Math.floor(y / 30);
+    let match;
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++) {
+        const bin = cells.get(cell + i * stride + j);
+        if (!bin) continue;
+        for (const group of bin) {
+          if (match && match.index < group.index) continue;
+          if ((x - group.x) ** 2 + (y - group.y) ** 2 < 900) match = group;
+        }
+      }
+    if (!match) {
+      match = { x, y, events: [], index: groups.size };
+      groups.set(String(match.index), match);
+      if (!cells.has(cell)) cells.set(cell, []);
+      cells.get(cell).push(match);
+    }
+    match.events.push(p);
+  }
+  return groups;
+}
+function atlasLayers() {
+  let base = stage.querySelector("[data-geography]");
+  if (!base) {
+    stage.innerHTML =
+      '<g data-geography=""><rect x="-180" y="-90" width="360" height="180" fill="#e1eff0"/><path fill="#bdd5c7" stroke="#719a86" stroke-width=".34" vector-effect="non-scaling-stroke"/></g><g data-markers=""></g>';
+    base = stage.firstElementChild;
+  }
+  if (world && base.dataset.geography !== "ready") {
+    base.lastElementChild.setAttribute("d", world);
+    base.dataset.geography = "ready";
+  }
+  return [base, base.nextElementSibling];
+}
 function atlas() {
   const w = Math.min(width * 0.98, (height - 96) * 2);
   if (fit && places.length) {
@@ -1990,31 +2628,27 @@ function atlas() {
   pos.y = clamp(pos.y, s * 90 - height / 2 + 60);
   const X = width / 2 + pos.x,
     Y = height / 2 + pos.y;
-  let html =
-    '<g transform="translate(' +
-    X +
-    " " +
-    Y +
-    ") scale(" +
-    s +
-    " " +
-    -s +
-    ')"><rect x="-180" y="-90" width="360" height="180" fill="#e1eff0"/>';
-  if (world)
-    html +=
-      '<path fill="#bdd5c7" stroke="#719a86" stroke-width=".34" vector-effect="non-scaling-stroke" d="' +
-      esc(world) +
-      '"/>';
-  html += "</g>";
-  const groups = new Map();
+  const [base, markers] = atlasLayers();
+  base.setAttribute(
+    "transform",
+    "translate(" + X + " " + Y + ") scale(" + s + " " + -s + ")",
+  );
+  let html = "";
+  const groups = clusterEvents(places, X, Y, s, width, height);
   if (!showAll) {
     const datedPoints = places
-      .filter((p) => p.date && p.kind !== "burial")
+      .filter(
+        (p) =>
+          p.date && ["birthPlace", "residence", "deathPlace"].includes(p.kind),
+      )
       .sort(dated);
     for (let i = 1; i < datedPoints.length; i++) {
       const a = datedPoints[i - 1],
         b = datedPoints[i];
-      if (Math.abs(a.lon - b.lon) < 180 && year(a.date) !== year(b.date))
+      if (
+        Math.abs(a.lon - b.lon) < 180 &&
+        year(a.gregorian || a.date) !== year(b.gregorian || b.date)
+      )
         html +=
           '<path stroke="#985425" stroke-width="1.7" fill="none" stroke-dasharray="5 4" d="M' +
           (X + s * a.lon) +
@@ -2026,16 +2660,6 @@ function atlas() {
           (Y - s * b.lat) +
           '"/>';
     }
-  }
-  for (const p of places) {
-    const x = X + s * p.lon,
-      y = Y - s * p.lat;
-    if (x < 0 || x > width || y < 0 || y > height) continue;
-    const key =
-      [...groups].find(([, v]) => Math.hypot(x - v.x, y - v.y) < 30)?.[0] ??
-      String(groups.size);
-    if (!groups.has(key)) groups.set(key, { x, y, events: [] });
-    groups.get(key).events.push(p);
   }
   const boxes = [];
   for (const [key, { x, y, events }] of groups) {
@@ -2049,7 +2673,7 @@ function atlas() {
           " · " +
           (events.length === 1 ? top.name : events.length + " événements")
         : title + " · " + events.length + " événements";
-    const radius = measure.measureText(title).width / 2 + 6;
+    const radius = showAll ? 0 : measure.measureText(title).width / 2 + 6;
     const showLabel =
       !showAll &&
       y > 38 &&
@@ -2087,8 +2711,8 @@ function atlas() {
         : "") +
       "</g>";
   }
-  stage.innerHTML = html;
-  stage.querySelectorAll("[data-group]").forEach((g) => {
+  markers.innerHTML = html;
+  markers.querySelectorAll("[data-group]").forEach((g) => {
     const show = () => {
       const { events, x, y } = groups.get(g.dataset.group);
       if (
@@ -2110,7 +2734,7 @@ function atlas() {
           .events.map((p) =>
             row(
               p,
-              [kinds[p.kind] || p.kind, p.label, euro(p.date)]
+              [kinds[p.kind] || "Événement", p.label, eventDate(p)]
                 .filter(Boolean)
                 .join(" · "),
             ),
@@ -2810,4 +3434,181 @@ async function openWeb(id) {
     },
     { once: true },
   );
+}
+$("#totalStats").onclick = () => openMetrics("people");
+$("#relationsStats").onclick = () => openMetrics("links");
+function openMetrics(kind) {
+  const links = kind === "links";
+  modal(
+    links ? "Relations" : "Fiches individuelles",
+    '<section id="metrics">Chargement…</section>',
+  );
+  const box = $("#metrics");
+  let seq = 0;
+  box.refresh = async () => {
+    const token = ++seq;
+    try {
+      const {
+        total,
+        free,
+        parts,
+        top,
+        timeline,
+        contributors = [],
+      } = await api("metrics", {
+        kind,
+      });
+      if (!box.isConnected || seq !== token) return;
+      const labels = {
+        parent: "Liens parent-enfant",
+        spouse: "Mariages",
+        divorce: "Divorces",
+        sibling: "Fratrie",
+        twin: "Jumeaux",
+        partner: "Partenaires",
+        both: "Naissance et décès datés",
+        birth: "Naissance uniquement",
+        death: "Décès uniquement",
+        unknown: "Années non précisées",
+      };
+      const fmt = (n) => format.format(n);
+      const stamp = (t) =>
+        new Date(t * 1000).toLocaleString("fr-FR", {
+          day: "2-digit",
+          month: "2-digit",
+          hour: "2-digit",
+          second: "2-digit",
+          minute: "2-digit",
+          timeZone: "Europe/Paris",
+        });
+      const first = timeline[0],
+        last = timeline.at(-1);
+      let chart = first
+        ? "<p>Premier relevé le " +
+          stamp(first.at) +
+          ". La courbe apparaîtra au prochain changement.</p>"
+        : "<p>Historique indisponible pour cette édition.</p>";
+      if (last && last.at > first.at) {
+        const lo = Math.min(...timeline.map((p) => p.total)),
+          hi = Math.max(...timeline.map((p) => p.total));
+        const points = timeline
+          .map(({ at, total }) =>
+            [
+              +(8 + (784 * (at - first.at)) / (last.at - first.at)).toFixed(2),
+              +(148 - (136 * (total - lo)) / Math.max(1, hi - lo)).toFixed(2),
+            ].join(","),
+          )
+          .join(" ");
+        const markers = points
+          .split(" ")
+          .map((pt, i) => {
+            const [x, y] = pt.split(",");
+            return (
+              '<circle cx="' +
+              x +
+              '" cy="' +
+              y +
+              '" r="4" fill="transparent"><title>' +
+              stamp(timeline[i].at) +
+              " · " +
+              fmt(timeline[i].total) +
+              "</title></circle>"
+            );
+          })
+          .join("");
+        chart =
+          '<svg role="img" aria-label="Évolution du total" viewBox="0 0 800 160"><polygon points="8,156 ' +
+          points +
+          ' 792,156" fill="#e6f3eb"/><polyline fill="none" stroke="#165849" stroke-width="3" points="' +
+          points +
+          '"/>' +
+          markers +
+          '</svg><div class="split"><small>' +
+          stamp(first.at) +
+          " · " +
+          fmt(first.total) +
+          "</small><small>" +
+          stamp(last.at) +
+          " · " +
+          fmt(last.total) +
+          "</small></div>";
+      }
+      box.innerHTML =
+        '<div class="metricTotal"><strong>' +
+        fmt(total) +
+        "</strong> " +
+        (links
+          ? "relations enregistrées"
+          : "fiches dont " +
+            fmt(free) +
+            " sans lien familial" +
+            (stats?.protectedCount
+              ? " · " +
+                fmt(stats.protectedCount) +
+                " fiches privées en supplément"
+              : "")) +
+        "</div>" +
+        chart +
+        '<div class="metricCols"><section><h3>' +
+        (links ? "Types de relations" : "Dates renseignées") +
+        "</h3>" +
+        parts
+          .map(
+            ({ kind, n }) =>
+              '<div class="metricRow"><span>' +
+              esc(labels[kind] || "Autres liens") +
+              "</span><b>" +
+              fmt(n) +
+              '</b><i style="width:' +
+              (100 * n) / Math.max(1, total) +
+              '%"></i></div>',
+          )
+          .join("") +
+        "</section><section><h3>" +
+        (links ? "Nombre de proches distincts" : "Dernières fiches ajoutées") +
+        "</h3>" +
+        top
+          .map(
+            (p) =>
+              '<button class="metricRow" data-id="' +
+              esc(p.id) +
+              '"><span>' +
+              esc(p.name) +
+              "</span><b>" +
+              (links ? fmt(p.n) : stamp(p.created)) +
+              "</b></button>",
+          )
+          .join("") +
+        "</section></div>" +
+        (contributors.length
+          ? '<section class="contributions"><h3>Contributions depuis le ' +
+            stamp(Math.min(...contributors.map((c) => c.firstAt))) +
+            "</h3>" +
+            contributors
+              .map(
+                (c) =>
+                  '<div class="metricRow"><strong>' +
+                  esc(
+                    c.author
+                      .replace(/^agent:/, "Agent · ")
+                      .replace(/^humain:/, "Humain · "),
+                  ) +
+                  "</strong><span>Fiches " +
+                  fmt(c.cards) +
+                  " · Liens " +
+                  fmt(c.links) +
+                  " · Corrections " +
+                  fmt(c.edits) +
+                  " · Annulations " +
+                  fmt(c.undos) +
+                  "</span></div>",
+              )
+              .join("") +
+            "</section>"
+          : "");
+    } catch {
+      box.textContent = "Statistiques indisponibles.";
+    }
+  };
+  box.refresh();
 }

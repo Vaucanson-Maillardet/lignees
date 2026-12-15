@@ -2,10 +2,30 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { existsSync, readFileSync } from "node:fs";
 export const campaign = "atlas-2026-12-15";
-export function reservation(lot) {
+import { createHash } from "node:crypto";
+export function campaignKey(db) {
+  const hash = createHash("sha256").update("lot,position,wikidata\n");
+  for (const r of db
+    .prepare("SELECT lot,position,id FROM campaign ORDER BY position")
+    .iterate())
+    hash.update([r.lot, r.position, r.id].join(",") + "\n");
+  return "atlas-" + hash.digest("hex").slice(0, 12);
+}
+export function edition(db) {
+  const stored = db
+    .prepare("SELECT value FROM meta WHERE key='campaign'")
+    .get()?.value;
+  if (stored === undefined) return campaign;
+  if (stored !== campaignKey(db))
+    throw Error("La liste des pistes ne correspond pas à la campagne");
+  return stored;
+}
+export function reservation(lot, version = campaign) {
+  if (version !== campaign && !/^atlas-[0-9a-f]{12}$/.test(version))
+    throw Error("Campagne invalide");
   if (!/^[1-9]\d*$/.test(String(lot))) throw Error("Numéro de lot invalide");
   const file = new URL(
-    "../campagnes/" + campaign + "/" + lot + ".txt",
+    "../campagnes/" + version + "/" + lot + ".txt",
     import.meta.url,
   );
   if (!existsSync(file)) return null;
@@ -47,15 +67,18 @@ export function receipt(db, lot) {
     )?.[1];
     return revision ? [[r.position, revision]] : [];
   });
-  return { campaign, lot, processed: rows.length, evidence };
+  return { campaign: edition(db), lot, processed: rows.length, evidence };
 }
 export function report(db) {
+  const campaign = edition(db);
   const lots = db
     .prepare(
       "select c.lot,count(*) total,sum(q.state='pending') pending,sum(q.state='unresolved') unresolved from campaign c join queue q using(id) group by c.lot order by c.lot",
     )
     .all();
-  const available = lots.find((l) => l.pending && !reservation(l.lot));
+  const available = lots.find(
+    (l) => l.pending && !reservation(l.lot, campaign),
+  );
   const remaining = db
     .prepare("select count(*) n from queue where state='pending'")
     .get().n;
@@ -91,7 +114,7 @@ if (
     else if (!lot) console.log(report(db));
     else {
       lotPlan(db, Number(lot));
-      console.log(reservation(lot) || "Lot non réservé");
+      console.log(reservation(lot, edition(db)) || "Lot non réservé");
       for (const r of db
         .prepare(
           "select c.id,q.state from campaign c join queue q using(id) where lot=? order by position",

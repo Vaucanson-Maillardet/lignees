@@ -1,5 +1,7 @@
 # Interroger Lignées depuis un agent
 
+Avant de créer ou compléter une fiche, appliquer le [guide de saisie des personnes et des relations](saisie.md).
+
 Le serveur MCP local communique par [stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). Il fournit les [outils de lecture](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) de l’atlas public. Le client démarre un processus Node à la demande. Le processus ne lance ni navigateur, ni collecteur, ni serveur réseau. Il ne demande aucun chemin de base et ne lit aucun fichier de données directement.
 
 ## Installation
@@ -28,6 +30,9 @@ Pour Linux et macOS, utiliser un chemin absolu comme `/home/utilisateur/lignees/
 
 | Outil | Paramètres | Résultat |
 | --- | --- | --- |
+| `lignees_contributions` | Aucun | Activité des contributeurs depuis le début du journal, sans contenu des révisions |
+| `lignees_branches` | Aucun | Trois branches classées par ponts potentiels puis par pistes familiales |
+| `lignees_campagne` | `offset` facultatif | Campagne, compteurs et état des réservations du clone, 20 lots par page |
 | `lignees_stats` | Aucun | Totaux et état de la collecte |
 | `lignees_rechercher` | `q` | Au plus 30 personnes par nom ou identifiant |
 | `lignees_fiche` | `id`, `offset` facultatif | Identité, relations et 20 faits à la fois avec leurs preuves disponibles |
@@ -35,6 +40,8 @@ Pour Linux et macOS, utiliser un chemin absolu comme `/home/utilisateur/lignees/
 | `lignees_chemin` | `a`, `b` | Chemin documenté le plus court |
 | `lignees_arbres` | `offset` facultatif | États et réservations des arbres par source, 20 racines par page |
 | `lignees_chronologie` | `id` | Événements et lieux de la fiche |
+
+Le connecteur lit les fichiers de réservation du clone sans exposer les comptes. Une réservation absente du clone ne garantit pas la disponibilité du lot. Vérifier la branche principale. Une campagne nulle désigne une base sans lots distribués.
 
 Utiliser `nextOffset` pour poursuivre une lecture paginée. Si `initialized` vaut faux, le lecteur dispose d’une base antérieure au suivi par arbre. Seul un lancement autorisé du collecteur initialise ce suivi. Un arbre épuisé sur une source peut encore avoir des pistes sur une autre.
 

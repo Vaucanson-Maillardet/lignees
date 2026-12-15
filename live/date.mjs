@@ -1,5 +1,202 @@
-export function consistentDate(values){
- const dates=values.filter(Boolean).sort((a,b)=>b.length-a.length)
- if (!dates.length) return null
- return dates.every(d=>dates[0]===d||dates[0].startsWith(d+'-'))?dates[0]:null
+export function consistentDate(values) {
+  const dates = values.filter(Boolean).sort((a, b) => b.length - a.length);
+  if (!dates.length) return null;
+  return dates.every((d) => dates[0] === d || dates[0].startsWith(d + "-"))
+    ? dates[0]
+    : null;
+}
+const qualifiers = new Map([
+  ["Q5727902", "Vers"],
+  ["Q18122778", "Date présumée"],
+  ["Q56644435", "Probablement"],
+]);
+export function dateNote(f) {
+  return f.qualifiers?.P1480?.map((v) => qualifiers.get(v.id)).find(Boolean);
+}
+// Compare modern day-precision Julian dates without rewriting source values.
+// A century changes the offset in March. Date.UTC also carries Julian 29 Feb
+// through non-leap Gregorian centuries and handles the December rollover.
+export function julianToGregorian(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match || value < "1582-10-05") return;
+  const [y, m, d] = match.slice(1).map(Number);
+  if (
+    m < 1 ||
+    m > 12 ||
+    d < 1 ||
+    d >
+      [31, y % 4 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]
+  )
+    return;
+  const century = Math.floor((m < 3 ? y - 1 : y) / 100);
+  const delta = century - Math.floor(century / 4) - 2;
+  const converted = new Date(Date.UTC(y, m - 1, d + delta)).toISOString();
+  if (!converted.startsWith("+")) return converted.slice(0, 10);
+}
+export function dateNotes(facts, person) {
+  const result = {};
+  for (const k of ["birth", "death"]) {
+    if (!person[k]) continue;
+    const matches = facts.filter(
+      (f) =>
+        f.kind === k &&
+        f.date === person[k] &&
+        f.rank !== "deprecated" &&
+        f.time?.precision >= 9,
+    );
+    if (
+      matches.length &&
+      matches.every(
+        (f) =>
+          f.time.precision === 11 &&
+          f.time.calendarmodel?.endsWith("/Q1985786") &&
+          !f.time.before &&
+          !f.time.after &&
+          !f.qualifiers?.P1480?.length,
+      )
+    ) {
+      const converted = julianToGregorian(person[k]);
+      if (converted) result[k + "Gregorian"] = converted;
+    }
+    if (matches.length && matches.every(dateNote))
+      result[k + "Note"] = dateNote(matches[0]);
+  }
+  return result;
+}
+// Only rows with uncertain or Julian dates need to stay resident. Use published changes
+// to refresh individual entries rather than reading all statements per frame.
+export function dateIndex(db) {
+  const notes = new Map();
+  let version;
+  const filter =
+    "(instr(facts,'Q5727902') or instr(facts,'Q18122778') or instr(facts,'Q56644435') or instr(facts,'Q1985786'))";
+  const first = db.prepare(
+    "select id,birth,death,facts from people where " + filter,
+  );
+  const updates = db.prepare("select distinct id from changes where seq>?");
+  const one = db.prepare(
+    "select id,birth,death,facts from people where id=? and " + filter,
+  );
+  function add(p) {
+    const flags = dateNotes(JSON.parse(p.facts), p);
+    if (Object.keys(flags).length)
+      notes.set(p.id, { flags, birth: p.birth, death: p.death });
+  }
+  return {
+    refresh(rev) {
+      if (version === rev) return;
+      if (version === undefined || rev < version) {
+        notes.clear();
+        for (const p of first.iterate()) add(p);
+      } else
+        for (const { id } of updates.iterate(version)) {
+          notes.delete(id);
+          const p = one.get(id);
+          if (p) add(p);
+        }
+      version = rev;
+    },
+    apply(row) {
+      const saved = notes.get(row?.id);
+      if (!saved) return row;
+      const { flags } = saved;
+      if (row.kind === "birthPlace" || row.kind === "deathPlace") {
+        const note =
+          row.kind === "birthPlace" ? flags.birthNote : flags.deathNote;
+        if (
+          note &&
+          row.date === saved[row.kind === "birthPlace" ? "birth" : "death"]
+        )
+          row.dateNote = note;
+        const key = row.kind === "birthPlace" ? "birth" : "death";
+        if (row.date === saved[key] && flags[key + "Gregorian"])
+          row.gregorian = flags[key + "Gregorian"];
+      } else if ("birth" in row || "death" in row) Object.assign(row, flags);
+      return row;
+    },
+  };
+}
+export function comparisonLabel(field, ref, date, archive = "GND") {
+  const status = !ref
+    ? "à comparer"
+    : ref === date
+      ? "concordance"
+      : ref.startsWith(date + "-") || date.startsWith(ref + "-")
+        ? "compatible"
+        : "divergence";
+  return (
+    archive +
+    " · " +
+    (field === "birth" ? "naissance" : "décès") +
+    " · " +
+    status
+  );
+}
+const isAuthority = (s) =>
+  s?.startsWith("https://lobid.org/gnd/") ||
+  s?.startsWith("https://data.bnf.fr/ark:/12148/cb");
+export function normalizeComparisons(facts, row) {
+  let changed = 0;
+  for (const f of facts) {
+    if (
+      f.kind !== "archive" ||
+      !f.date ||
+      f.value !== f.date ||
+      !isAuthority(f.source)
+    )
+      continue;
+    const match =
+      /^(?:GND|BnF) · (naissance|décès) · (?:à comparer|compatible|concordance|divergence)$/.exec(
+        f.label,
+      );
+    if (!match) continue;
+    const key = match[1] === "naissance" ? "birth" : "death";
+    const label = comparisonLabel(
+      key,
+      row[key],
+      f.date,
+      f.source.includes("data.bnf.fr") ? "BnF" : "GND",
+    );
+    if (label !== f.label) {
+      f.label = label;
+      changed++;
+    }
+  }
+  // Keep independent sources, capture dates, and contradictory statements.
+  const seen = new Set();
+  for (let i = 0; i < facts.length; i++) {
+    const f = facts[i];
+    if (f.kind !== "archive" || !isAuthority(f.source)) continue;
+    const key = JSON.stringify(f);
+    if (seen.has(key)) {
+      facts.splice(i--, 1);
+      changed++;
+    } else seen.add(key);
+  }
+  return changed;
+}
+
+// Derived presentation only. GND and BnF do not guarantee a calendar here.
+export function calendarReview(facts, person) {
+  for (const f of facts) {
+    if (
+      f.kind !== "archive" ||
+      !isAuthority(f.source) ||
+      f.rank === "deprecated" ||
+      !f.date ||
+      f.time?.calendarmodel
+    )
+      continue;
+    for (const [key, label] of [
+      ["birth", "naissance"],
+      ["death", "décès"],
+    ]) {
+      if (
+        f.date === person[key + "Gregorian"] &&
+        f.label?.endsWith(" · " + label + " · divergence")
+      ) {
+        f.label = f.label.replace(/divergence$/, "calendrier à vérifier");
+      }
+    }
+  }
 }

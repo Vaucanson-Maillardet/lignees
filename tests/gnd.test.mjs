@@ -83,3 +83,46 @@ test("GND rejette les identifiants partagés et les renvois incompatibles", (t) 
   save("90000000002", record("Q90000000004"));
   assert.equal(reconcile(db), 0);
 });
+import { normalizeComparisons } from "../live/date.mjs";
+test("Recouper des notices sans réécrire leurs dates ou leurs sources", () => {
+  const archive = {
+    kind: "archive",
+    label: "GND · naissance · à comparer",
+    value: "1800-03",
+    date: "1800-03",
+    source: "https://lobid.org/gnd/123.json",
+  };
+  const facts = [{ ...archive }];
+  assert.equal(normalizeComparisons(facts, { birth: "1800" }), 1);
+  assert.deepEqual(facts[0], {
+    ...archive,
+    label: "GND · naissance · compatible",
+  });
+  assert.equal(normalizeComparisons(facts, { birth: "1800" }), 0);
+  normalizeComparisons(facts, { birth: "1800-03" });
+  assert.match(facts[0].label, /concordance$/);
+  normalizeComparisons(facts, { birth: "1801" });
+  assert.match(facts[0].label, /divergence$/);
+  normalizeComparisons(facts, { birth: null });
+  assert.deepEqual(facts[0], archive);
+});
+test("Seuls les doublons GND identiques disparaissent", () => {
+  const f = {
+    kind: "archive",
+    source: "https://lobid.org/gnd/123.json",
+    label: "GND · décès · concordance",
+    value: "1800",
+    date: "1800",
+  };
+  const facts = [
+    f,
+    { ...f },
+    { ...f, captured: "2020-01-01" },
+    { ...f, source: "https://lobid.org/gnd/124.json" },
+    { ...f, value: "1801", date: "1801" },
+  ];
+  normalizeComparisons(facts, { death: "1800" });
+  assert.equal(facts.length, 4);
+  assert.match(facts[3].label, /divergence$/);
+  assert.equal(normalizeComparisons(facts, { death: "1800" }), 0);
+});

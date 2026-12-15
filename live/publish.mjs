@@ -1,3 +1,6 @@
+import { campaignKey } from "./campaign.mjs";
+import { branchScores } from "./branches.mjs";
+import { contributors } from "./metrics.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { init } from "./collect.mjs";
 import { pathToFileURL } from "node:url";
@@ -9,6 +12,8 @@ const qid = /^Q[1-9][0-9]*$/;
 const revision = /^https:\/\/www\.wikidata\.org\/w\/index\.php\?oldid=\d+$/;
 const statement =
   /^https:\/\/www\.wikidata\.org\/w\/index\.php\?oldid=\d+#[qQ]\d+\$[\w-]+$/;
+const bnf =
+  /^https:\/\/data\.bnf\.fr\/ark:\/12148\/cb[0-9]{8}[0-9bcdfghjkmnpqrstvwxz]$/;
 const gnd = /^https:\/\/lobid\.org\/gnd\/[0-9X-]+\.json$/;
 function requireSafe(ok) {
   if (!ok) throw Error("Contrôle de publication refusé");
@@ -81,12 +86,17 @@ export function snapshot(src, out) {
         source,
         property,
         date,
+        end,
+        time,
         captured,
         refs,
         qualifiers,
       } = raw;
       requireSafe(
-        statement.test(source) || (kind === "archive" && gnd.test(source)),
+        statement.test(source) ||
+          (kind === "archive" &&
+            (gnd.test(source) ||
+              (bnf.test(source) && /^\d{4}-\d{2}-\d{2}$/.test(captured)))),
       );
       if (target && !safe(target)) continue;
       if (target) {
@@ -103,6 +113,8 @@ export function snapshot(src, out) {
         source,
         property,
         date,
+        end,
+        time,
         captured,
         refs,
         qualifiers: publicQualifiers(qualifiers),
@@ -112,6 +124,15 @@ export function snapshot(src, out) {
     ids.add(p.id);
   }
   requireSafe(ids.size > 0);
+  out.exec(
+    "create table contribution_totals(author text primary key,cards integer,links integer,edits integer,undos integer,firstAt integer,lastAt integer)",
+  );
+  const addSummary = insert(
+    out,
+    "contribution_totals",
+    "author,cards,links,edits,undos,firstAt,lastAt",
+  );
+  for (const summary of contributors(src, true)) addSummary(summary);
   for (const l of rows("select a,b,kind,role,source,evidence from links")) {
     if (!ids.has(l.a) || !ids.has(l.b)) continue;
     requireSafe(
@@ -149,6 +170,7 @@ export function snapshot(src, out) {
     if (ids.has(r.id)) done.run(r.id, ids.has(r.origin) ? r.origin : null);
   const add = out.prepare("insert into campaign values(?,?,?)");
   const pending = out.prepare("insert into queue(id,priority) values(?,?)");
+  const queued = new Set();
   let pos = 0;
   for (const r of rows(`select q.id,q.priority from queue q left join
  (select id,max(seq) seq from frontier where source='wikidata' group by id) f on f.id=q.id
@@ -157,13 +179,24 @@ export function snapshot(src, out) {
     if (!safe(r.id) || ids.has(r.id)) continue;
     requireSafe([0, 1, 2, 9].includes(r.priority));
     pending.run(r.id, r.priority);
+    queued.add(r.id);
     add.run(++pos, r.id, Math.ceil(pos / 100));
   }
   out.exec(
-    "delete from queue_events; delete from queue_samples;insert into queue_samples select unixepoch(),count(*) from campaign;insert into meta values('status','Instantané public'),('seeds','1');insert into changes select rowid,id from people;",
+    "create table branch_totals(id text primary key,pending integer,bridges integer)",
   );
+  const summarize = insert(out, "branch_totals", "id,pending,bridges");
+  for (const row of branchScores(src, ids, queued)) summarize(row);
+  out.exec(
+    "delete from link_counts;insert into link_counts(at,total) select unixepoch(),count(*) from links;delete from queue_events; delete from queue_samples;insert into queue_samples select unixepoch(),count(*) from campaign;insert into meta values('status','Instantané public'),('seeds','1');insert into changes select rowid,id from people;",
+  );
+  const campaign = campaignKey(out);
+  out
+    .prepare("INSERT INTO meta(key,value) VALUES ('campaign',?)")
+    .run(campaign);
   requireSafe(!out.prepare("pragma foreign_key_check").get());
   return {
+    campaign,
     people: ids.size,
     links: out.prepare("select count(*) n from links").get().n,
     labels: out.prepare("select count(*) n from labels").get().n,
@@ -197,6 +230,10 @@ if (
           .map((r) => [r.lot, r.position, r.id].join(",")),
       ].join("\n") + "\n";
     writeFileSync(join(dir, "pistes.csv"), csv);
+    writeFileSync(
+      join(dir, "SOURCES.md"),
+      "# Sources de Lignées\n\nWikidata et GND (CC0).\n\nLes métadonnées de la Bibliothèque nationale de France (BnF) sont réutilisées sous [Licence Ouverte](https://data.bnf.fr/licence). Conserver le lien vers chaque notice (source) et la date de récupération (captured) lors de toute réutilisation.\n",
+    );
     console.log(counts);
   } finally {
     src.close();
@@ -204,7 +241,7 @@ if (
   }
   writeFileSync(
     join(dir, "SHA256SUMS"),
-    ["atlas.sqlite", "pistes.csv"]
+    ["atlas.sqlite", "pistes.csv", "SOURCES.md"]
       .map(
         (f) =>
           createHash("sha256")

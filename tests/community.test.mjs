@@ -1,8 +1,12 @@
+import { track } from "../live/journal.mjs";
+import { contributors } from "../live/metrics.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { init } from "../live/collect.mjs";
 import { snapshot } from "../live/publish.mjs";
 import {
+  campaignKey,
+  edition,
   lotPlan,
   report,
   parseReservation,
@@ -14,20 +18,33 @@ test("Lots versionnés et réservations strictes", () => {
   assert.throws(() => parseReservation("@test active extra"));
   assert.equal(parseReservation("@test active").owner, "@test");
   assert.throws(() => reservation("../1"));
-  for (const f of readdirSync(
-    new URL("../campagnes/atlas-2026-12-15/", import.meta.url),
-  )) {
-    if (f === "README.md") continue;
-    assert.match(f, /^[1-9]\d*\.txt$/);
-    const lot = Number(f.split(".")[0]);
-    assert.ok(lot <= 367);
-    assert.ok(reservation(lot));
+  const active = new Set();
+  for (const [version, total] of [
+    ["atlas-2026-12-15", 367],
+    ["atlas-2e618eeb079b", 382],
+  ]) {
+    for (const f of readdirSync(
+      new URL("../campagnes/" + version + "/", import.meta.url),
+    )) {
+      if (f === "README.md") continue;
+      assert.match(f, /^[1-9]\d*\.txt$/);
+      const lot = Number(f.split(".")[0]);
+      assert.ok(lot <= total);
+      const claim = reservation(lot, version);
+      assert.ok(claim);
+      if (claim.state === "active") {
+        const owner = claim.owner.toLowerCase();
+        assert.ok(!active.has(owner), "Un seul lot actif par compte");
+        active.add(owner);
+      }
+    }
   }
 });
 test("Projection publique, ordre familial et reprise bornée sans réseau", () => {
   const src = init(":memory:"),
     out = init(":memory:");
   try {
+    track(src, "agent:confidentiel");
     src.exec(
       "create table frontier(source,id,seq);delete from queue;insert into protected_people values('Q8','secret');insert into review values('Q9','identity','secret');insert into queue values('Q1','done',0,null),('Q8','pending',1,'Q1'),('Q9','pending',1,'Q1'),('Q2','pending',1,'Q1');insert into frontier values('wikidata','Q2',42)",
     );
@@ -52,7 +69,17 @@ test("Projection publique, ordre familial et reprise bornée sans réseau", () =
       out.prepare("select facts from people").get().facts,
       /secret|Q8/,
     );
+    assert.equal(contributors(out)[0].author, "Agents");
+    assert.equal(contributors(out)[0].cards, 1);
+    assert.equal(
+      out
+        .prepare("select count(*) n from sqlite_master where name='edit_log'")
+        .get().n,
+      0,
+    );
     assert.equal(report(out).remaining, 101);
+    assert.equal(report(out).campaign, campaignKey(out));
+    assert.throws(() => reservation(1, "../escape"), /Campagne/);
     const work = lotPlan(out, 1);
     assert.equal(work.next().id, "Q2");
     assert.throws(() => receipt(out, 1));
@@ -61,10 +88,37 @@ test("Projection publique, ordre familial et reprise bornée sans réseau", () =
     );
     assert.equal(work.next(), null);
     assert.deepEqual(receipt(out, 1).evidence, []);
+    assert.equal(receipt(out, 1).campaign, edition(out));
+    out.exec("UPDATE campaign SET lot=22 WHERE position=1");
+    assert.throws(() => edition(out), /pistes/);
+    out.exec("UPDATE campaign SET lot=1 WHERE position=1");
     assert.equal(lotPlan(out, 2).next().id, "Q109");
     assert.throws(() => lotPlan(out, 3));
   } finally {
     src.close();
     out.close();
   }
+});
+import { branchPicks } from "../live/branches.mjs";
+test("Un pont entre îlots passe avant la quantité, sans rapprochement automatique", (t) => {
+  const db = init(":memory:");
+  t.after(() => db.close());
+  db.exec(`insert into people(id,name,normalized,source,facts) values('A','A','a','test','[]'),('B','B','b','test','[]'),('C','C','c','test','[]');
+ insert into links values('A','B','parent',null,'test','[]');
+ insert into queue(id) values('X'),('Y'),('Z'),('K');
+ insert into edges(a,b,source) values('X','A','1'),('X','B','2'),('A','X','3'),('Y','B','4'),('Z','A','5'),('Z','C','6'),('K','B','7'),('K','C','8');
+ insert into protected_people values('K','test');`);
+  const picks = branchPicks(db, true);
+  assert.deepEqual(
+    picks.map((r) => [r.id, r.bridges, r.pending]),
+    [
+      ["A", 1, 2],
+      ["C", 1, 1],
+      ["B", 0, 2],
+    ],
+  );
+  assert.equal(db.prepare("select count(*) n from links").get().n, 1);
+  assert.ok(!JSON.stringify(picks).includes("K"));
+  db.exec("insert into links values('B','C','spouse',null,'test','[]')");
+  assert.ok(branchPicks(db, true).every((p) => !p.bridges));
 });

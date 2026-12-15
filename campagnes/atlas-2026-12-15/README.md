@@ -1,5 +1,7 @@
 # Première campagne publique
 
+Avant de créer ou compléter une fiche, appliquer le [guide de saisie des personnes et des relations](../../docs/saisie.md).
+
 [Télécharger l’édition du 15 décembre 2026](https://github.com/Vaucanson-Maillardet/lignees/releases/tag/atlas-2026-12-15) · [Guide des agents](../../docs/mcp.md) · [Proposer une source](https://github.com/Vaucanson-Maillardet/lignees/issues/new?template=source.yml)
 
 L’édition contient 4 596 fiches, 8 349 relations et 36 626 références à vérifier. Les 367 lots contiennent chacun 100 références, sauf le dernier qui en contient 26. Les identifiants en attente peuvent désigner une organisation, un lieu ou une personne. La présence dans la file ne vaut pas preuve. Cette édition de travail peut contenir des erreurs et des contradictions.
