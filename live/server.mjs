@@ -272,6 +272,13 @@ function reader(db, wasm, addresses) {
     const bounded = (key, max, n) =>
       Math.max(1, Math.min(max, Number.parseInt(q.get(key), 10) || n));
     switch (route) {
+      case "/api/network":
+        return {
+          people: sql("select id,name from people order by rowid").all(),
+          links: sql(
+            "select a,b,kind from links union all select q.origin,q.id,'mention' from queue q join people p on p.id=q.origin join people t on t.id=q.id where q.origin<>q.id",
+          ).all(),
+        };
       case "/api/web":
         return discovery(db, id);
       case "/api/stats":

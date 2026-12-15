@@ -5,6 +5,7 @@ const stage = $("#stage"),
   detail = $("#detail"),
   dialog = $("dialog");
 const strokes = {
+  network: "M5 18L12 5 19 18ZM12 5V18",
   locate:
     "M12 2v3M12 19v3M2 12h3M19 12h3M12 4a8 8 0 1 1 0 16 8 8 0 1 1 0-16M12 8a2 2 0 1 1 0 4 2 2 0 0 1 0-4M8 16q4-6 8 0",
   book: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
@@ -236,6 +237,11 @@ document.addEventListener(
 function update(counts) {
   const old = stats;
   stats = counts;
+  if (
+    dialog.open &&
+    (old?.people !== counts.people || old?.links !== counts.links)
+  )
+    $("#wikinet")?.refreshNetwork?.();
   const plot = $("#queuePlot");
   if (
     dialog.open &&
@@ -2209,60 +2215,350 @@ async function checkUI() {
 const watchUI = setInterval(checkUI, 3500);
 checkUI();
 
+$("#network").onclick = () => openWeb();
 async function openWeb(id) {
-  modal("Réseau Wikidata", '<section id="wikinet">Chargement…</section>');
-  const el = $("#wikinet");
+  modal(
+    "Réseau",
+    '<section id="wikinet"><div><select aria-label="Liens affichés"><option value="all">Tous les liens</option><option value="mention">Mentions Wikidata</option><option value="family">Famille</option></select><button id="bridges">Ponts</button><button id="resetNet">Vue globale</button><span></span></div><canvas></canvas><footer>Chargement…</footer></section>',
+  );
+  const el = $("#wikinet"),
+    canvas = el.querySelector("canvas"),
+    ctx = canvas.getContext("2d"),
+    filter = el.querySelector("select"),
+    info = el.querySelector("footer");
+  let data;
   try {
-    const data = await api("web", { id });
-    if (!el.isConnected) return;
-    const labels = {
-      P22: "Père",
-      P25: "Mère",
-      P40: "Enfant",
-      P26: "Conjoint",
-      P3373: "Fratrie",
-    };
-    const side = (title, rows) =>
-      "<section><h3>" +
-      title +
-      "</h3>" +
-      (rows
-        .map(
-          (r) =>
-            '<article><button data-web="' +
-            esc(r.id) +
-            '">' +
-            esc(r.name) +
-            "</button><small>" +
-            [
-              r.first ? "Première piste" : "",
-              ...r.properties.map((p) => labels[p] || p),
-            ]
-              .filter(Boolean)
-              .map((x) => esc(x))
-              .join(" · ") +
-            "</small>" +
-            source(r.source, "Source") +
-            "</article>",
-        )
-        .join("") || "<small>Aucune fiche publique reliée</small>") +
-      "</section>";
-    el.innerHTML =
-      side("Fiches qui la citent", data.incoming) +
-      "<div><strong>" +
-      esc(data.center.name) +
-      "</strong>" +
-      source("https://www.wikidata.org/wiki/" + id, "Wikidata") +
-      '<button id="showWebPerson">Voir la fiche</button></div>' +
-      side("Fiches citées", data.outgoing);
-    el.querySelectorAll("[data-web]").forEach(
-      (b) => (b.onclick = () => openWeb(b.dataset.web)),
-    );
-    $("#showWebPerson").onclick = () => {
-      dialog.close();
-      select(id);
-    };
+    data = await api("network");
   } catch {
-    el.textContent = "Réseau indisponible";
+    info.textContent = "Réseau indisponible";
+    return;
   }
+  if (!el.isConnected || !dialog.open) return;
+  let nodes,
+    edges,
+    zoom = 1,
+    dx = 0,
+    dy = 0,
+    hover,
+    drag,
+    frame,
+    highlight = false,
+    selected = id;
+  let pending;
+  el.refreshNetwork = () => {
+    if (pending) return;
+    pending = setTimeout(async () => {
+      try {
+        if (!dialog.open || !el.isConnected || document.hidden) return;
+        const fresh = await api("network");
+        if (el.isConnected && dialog.open) {
+          data = fresh;
+          layout(true);
+        }
+      } catch {
+      } finally {
+        pending = null;
+      }
+    }, 8000);
+  };
+  function layout(preserve = false) {
+    nodes = new Map(data.people.map((p) => [p.id, { ...p, adj: new Map() }]));
+    edges = [];
+    for (const { a, b, kind } of data.links) {
+      const mention = kind === "mention";
+      if (
+        a === b ||
+        (filter.value !== "all" && mention !== (filter.value === "mention"))
+      )
+        continue;
+      const u = nodes.get(a),
+        v = nodes.get(b);
+      if (!u || !v) continue;
+      let e = u.adj.get(v);
+      if (!e) {
+        e = { u, v };
+        edges.push(e);
+        u.adj.set(v, e);
+        v.adj.set(u, e);
+      }
+      if (mention) e.mention = true;
+      else e.family = true;
+    }
+    let t = 0,
+      groups = [],
+      free = [];
+    for (const root of nodes.values()) {
+      if (root.num) continue;
+      if (!root.adj.size) {
+        free.push(root);
+        continue;
+      }
+      const group = [],
+        stack = [];
+      function enter(n, parent) {
+        n.num = n.low = ++t;
+        n.size = 1;
+        group.push(n);
+        stack.push({ n, parent, it: n.adj.keys() });
+      }
+      enter(root);
+      while (stack.length) {
+        const { n, parent, it } = stack.at(-1),
+          v = it.next().value;
+        if (!v) {
+          stack.pop();
+          if (parent) {
+            parent.low = Math.min(parent.low, n.low);
+            parent.size += n.size;
+            if (n.low > parent.num) {
+              const e = n.adj.get(parent);
+              e.bridge = true;
+              e.cut = n.size >= 16 && group.length >= 16;
+            }
+          }
+        } else if (!v.num) enter(v, n);
+        else if (v !== parent) n.low = Math.min(n.low, v.num);
+      }
+      groups.push(group);
+    }
+    groups.sort((a, b) => b.length - a.length);
+    el.querySelector("span").textContent =
+      groups.length +
+      " îlots · " +
+      free.length +
+      " isolés · " +
+      edges.filter((e) => e.bridge).length +
+      " ponts";
+    const clusters = [];
+    for (const group of groups) {
+      for (const root of group) {
+        if (root.seen) continue;
+        const queue = [root];
+        root.seen = true;
+        for (const n of queue)
+          for (const [v, e] of n.adj) {
+            if (v.seen || e.cut) continue;
+            v.seen = true;
+            queue.push(v);
+          }
+        clusters.push(queue);
+      }
+    }
+    clusters.sort((a, b) => b.length - a.length);
+    const placed = [];
+    let extent = 1;
+    for (const queue of clusters) {
+      const r = Math.sqrt(queue.length) * 4 + 5;
+      let x = 0,
+        y = 0;
+      for (
+        let i = 1;
+        placed.some((p) => Math.hypot(p.x - x, p.y - y) < r + p.r + 7);
+        i++
+      ) {
+        const d = 6 * Math.sqrt(i);
+        x = d * Math.cos(i * 2.4);
+        y = d * Math.sin(i * 2.4);
+      }
+      placed.push({ x, y, r });
+      extent = Math.max(extent, Math.hypot(x, y) + r);
+      queue.forEach((n, i) => {
+        const a = i * 2.39996323,
+          d = Math.sqrt(i) * 4;
+        n.x = x + d * Math.cos(a) + Math.sin(n.num * 413) * 1.3;
+        n.y = y + d * Math.sin(a) + Math.cos(n.num * 79) * 1.3;
+      });
+    }
+    free.forEach((n, i) => {
+      const a = i * 2.39996323,
+        d = Math.sqrt((extent + 9) ** 2 + i * 16);
+      n.x = d * Math.cos(a);
+      n.y = d * Math.sin(a);
+      n.free = true;
+    });
+    extent = Math.sqrt((extent + 9) ** 2 + free.length * 16);
+    for (const n of nodes.values()) {
+      n.x /= extent;
+      n.y /= extent;
+    }
+    if (preserve === true) {
+      hover = null;
+      schedule();
+    } else reset();
+  }
+  function reset() {
+    zoom = 1;
+    dx = dy = 0;
+    hover = null;
+    schedule();
+  }
+  function schedule() {
+    if (!frame) frame = requestAnimationFrame(draw);
+  }
+  function draw() {
+    frame = 0;
+    const w = canvas.clientWidth,
+      h = canvas.clientHeight,
+      k = Math.min(w, h) * 0.47 * zoom;
+    const ratio = Math.min(devicePixelRatio, 2);
+    if (
+      canvas.width !== Math.round(w * ratio) ||
+      canvas.height !== Math.round(h * ratio)
+    ) {
+      canvas.width = Math.round(w * ratio);
+      canvas.height = Math.round(h * ratio);
+    }
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const focus = hover || nodes.get(selected);
+    for (const n of nodes.values()) {
+      n.sx = w / 2 + dx + n.x * k;
+      n.sy = h / 2 + dy + n.y * k;
+    }
+    for (const e of edges) {
+      const hot = e.u === focus || e.v === focus;
+      ctx.strokeStyle = hot
+        ? "#ffda88"
+        : highlight && e.bridge
+          ? "#ff926b"
+          : highlight
+            ? "#ffffff06"
+            : e.cut
+              ? e.family
+                ? "#aad6ff88"
+                : "#f5d39988"
+              : e.family
+                ? "#aad6ff0b"
+                : "#f5d39912";
+      ctx.lineWidth = hot ? 1.6 : 0.7;
+      ctx.beginPath();
+      ctx.moveTo(e.u.sx, e.u.sy);
+      ctx.lineTo(e.v.sx, e.v.sy);
+      ctx.stroke();
+    }
+    for (const n of nodes.values()) {
+      const x = n.sx,
+        y = n.sy;
+      if (x < 0 || x > w || y < 0 || y > h) continue;
+      const hot = n === focus || focus?.adj.has(n),
+        r = hot
+          ? 3.5
+          : n.free
+            ? 1
+            : Math.min(
+                4,
+                0.45 + Math.sqrt(n.adj.size) * 0.17 + Math.log(zoom) * 0.4,
+              );
+      ctx.fillStyle = hot ? "#ffcf76" : n.free ? "#86929e" : "#ede7d7";
+      ctx.globalAlpha = 0.12;
+      ctx.beginPath();
+      ctx.arc(x, y, r * 2.2, 0, 7);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, 7);
+      ctx.fill();
+    }
+    if (focus) {
+      ctx.font = "bold 13px system-ui";
+      ctx.fillStyle = "#fff";
+      ctx.fillText(
+        focus.name,
+        Math.max(
+          4,
+          Math.min(w - ctx.measureText(focus.name).width - 5, focus.sx + 8),
+        ),
+        Math.max(16, focus.sy - 9),
+      );
+    }
+  }
+  function pick(e) {
+    let best = 9,
+      result;
+    for (const n of nodes.values()) {
+      const d = Math.hypot(e.offsetX - n.sx, e.offsetY - n.sy);
+      if (d < best) {
+        best = d;
+        result = n;
+      }
+    }
+    return result;
+  }
+  canvas.onwheel = (e) => {
+    e.preventDefault();
+    const prev = zoom;
+    zoom = Math.max(1, Math.min(100, zoom * Math.exp(-e.deltaY * 0.002)));
+    dx += (e.offsetX - canvas.clientWidth / 2 - dx) * (1 - zoom / prev);
+    dy += (e.offsetY - canvas.clientHeight / 2 - dy) * (1 - zoom / prev);
+    schedule();
+  };
+  canvas.onpointerdown = (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    drag = { x: e.clientX, y: e.clientY, dx, dy };
+  };
+  canvas.onpointermove = (e) => {
+    if (drag) {
+      dx = drag.dx + e.clientX - drag.x;
+      dy = drag.dy + e.clientY - drag.y;
+      hover = null;
+      schedule();
+    } else {
+      const n = pick(e);
+      if (n !== hover) {
+        hover = n;
+        schedule();
+      }
+    }
+  };
+  canvas.onpointerleave = () => {
+    hover = null;
+    schedule();
+  };
+  canvas.onpointercancel = () => (drag = null);
+  canvas.onpointerup = (e) => {
+    if (drag && Math.hypot(dx - drag.dx, dy - drag.dy) < 4) {
+      const n = pick(e);
+      if (n) inspect(n.id);
+    }
+    drag = null;
+  };
+  async function inspect(key) {
+    selected = key;
+    schedule();
+    const n = nodes.get(key);
+    info.innerHTML =
+      '<button id="netPerson">' +
+      esc(n.name) +
+      "</button> · " +
+      n.adj.size +
+      " voisins · " +
+      source("https://www.wikidata.org/wiki/" + key, "Wikidata");
+    $("#netPerson").onclick = () => {
+      dialog.close();
+      select(key);
+    };
+    const d = await api("web", { id: key }).catch(() => null);
+    if (!d || key !== selected || !el.isConnected) return;
+    const origin = d.incoming.find((r) => r.first);
+    if (origin) {
+      const b = document.createElement("button");
+      b.textContent = "Découvert via " + origin.name;
+      b.onclick = () => inspect(origin.id);
+      info.append(b);
+    }
+  }
+  filter.onchange = layout;
+  $("#resetNet").onclick = reset;
+  $("#bridges").onclick = (e) => {
+    highlight = !highlight;
+    e.currentTarget.setAttribute("aria-pressed", highlight);
+    schedule();
+  };
+  layout();
+  info.textContent =
+    "Bleu · famille     Or · première mention Wikidata     Molette pour zoomer";
+  if (id && nodes.has(id)) inspect(id);
+  const observer = new ResizeObserver(schedule);
+  observer.observe(canvas);
+  dialog.addEventListener("close", () => observer.disconnect(), { once: true });
 }
