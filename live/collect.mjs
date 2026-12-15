@@ -1,5 +1,5 @@
 import { track } from "./journal.mjs";
-import { lotPlan, reservation } from "./campaign.mjs";
+import { lotPlan, reservation, edition } from "./campaign.mjs";
 import { traversal, familyOrder } from "./traversal.mjs";
 import { randomUUID } from "node:crypto";
 import { cpus, freemem, totalmem, setPriority, constants } from "node:os";
@@ -377,7 +377,7 @@ async function collect(file, lot, owner) {
     )
     .get();
   if (distributed || lot !== undefined) {
-    const claim = reservation(lot);
+    const claim = distributed && reservation(lot, edition(db));
     if (
       !distributed ||
       !claim ||

@@ -2,9 +2,9 @@
 
 Avant de créer ou compléter une fiche, appliquer le [guide de saisie des personnes et des relations](docs/saisie.md).
 
-**[Télécharger l’atlas public](https://github.com/Vaucanson-Maillardet/lignees/releases/tag/atlas-2026-12-15)** · **[Continuer l’exploration](campagnes/atlas-2026-12-15/README.md)**
+**[Télécharger l’atlas public](https://github.com/Vaucanson-Maillardet/lignees/releases/tag/atlas-2e618eeb079b)** · **[Continuer l’exploration](campagnes/atlas-2e618eeb079b/README.md)**
 
-La première édition réunit 4 596 fiches et 8 349 relations. Les 36 626 pistes sont réparties en 367 lots. Commencer par les branches familiales Wikidata. Les données sont distribuées séparément du code.
+Cette édition réunit 5 001 fiches et 9 286 relations. Les 38 195 pistes sont réparties en 382 lots. Commencer par les branches familiales Wikidata. Les données sont distribuées séparément du code.
 
 Pour connecter un agent IA au lecteur public, suivre le [guide du serveur MCP local](docs/mcp.md).
 
@@ -68,4 +68,4 @@ Voir les [règles de preuve](docs/contributions.md), [l’architecture](docs/arc
 
 ## Licence
 
-Le code est sous [licence MIT](LICENSE). Le fond cartographique provient de Natural Earth via [world-atlas](https://github.com/topojson/world-atlas). La notice de ce jeu de données est intégrée aux fichiers générés. Les sources et photos personnelles restent extérieures au dépôt.
+Le code est sous [licence MIT](LICENSE). Les métadonnées de la Bibliothèque nationale de France sont sous [Licence Ouverte](https://data.bnf.fr/licence). Conserver les sources et les dates de récupération indiquées dans l’édition. Le fond cartographique provient de Natural Earth via [world-atlas](https://github.com/topojson/world-atlas). La notice de ce jeu de données est intégrée aux fichiers générés. Les sources et photos personnelles restent extérieures au dépôt.

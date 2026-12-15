@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { init } from "../live/collect.mjs";
 import { snapshot } from "../live/publish.mjs";
 import {
+  campaignKey,
+  edition,
   lotPlan,
   report,
   parseReservation,
@@ -64,6 +66,8 @@ test("Projection publique, ordre familial et reprise bornée sans réseau", () =
       0,
     );
     assert.equal(report(out).remaining, 101);
+    assert.equal(report(out).campaign, campaignKey(out));
+    assert.throws(() => reservation(1, "../escape"), /Campagne/);
     const work = lotPlan(out, 1);
     assert.equal(work.next().id, "Q2");
     assert.throws(() => receipt(out, 1));
@@ -72,6 +76,10 @@ test("Projection publique, ordre familial et reprise bornée sans réseau", () =
     );
     assert.equal(work.next(), null);
     assert.deepEqual(receipt(out, 1).evidence, []);
+    assert.equal(receipt(out, 1).campaign, edition(out));
+    out.exec("UPDATE campaign SET lot=22 WHERE position=1");
+    assert.throws(() => edition(out), /pistes/);
+    out.exec("UPDATE campaign SET lot=1 WHERE position=1");
     assert.equal(lotPlan(out, 2).next().id, "Q109");
     assert.throws(() => lotPlan(out, 3));
   } finally {

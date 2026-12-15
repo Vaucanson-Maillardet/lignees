@@ -83,7 +83,7 @@ Un registre fictif indique « Jeanne Marie Lorme, née à Val-des-Pins en mars 1
 - [ ] Noms, libellés, dates, lieux et liens relus en français. Les originaux sont conservés.
 - [ ] Confidentialité, licences, doublons, chronologie et sens des filiations contrôlés.
 - [ ] Les pistes nouvelles restent dans la file. Les incertitudes sont indiquées à la personne chargée de la révision.
-- [ ] Dans GitHub, transmettre uniquement le numéro de lot, son état et les totaux autorisés par le [guide de campagne](../campagnes/atlas-2026-12-15/README.md). Ne joindre aucune donnée familiale ou pièce nominative.
+- [ ] Dans GitHub, transmettre uniquement le numéro de lot, son état et les totaux autorisés par le [guide de campagne](../campagnes/atlas-2e618eeb079b/README.md). Ne joindre aucune donnée familiale ou pièce nominative.
 
 ## Dates et comparaison des notices
 

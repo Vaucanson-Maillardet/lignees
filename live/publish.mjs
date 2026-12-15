@@ -1,3 +1,4 @@
+import { campaignKey } from "./campaign.mjs";
 import { branchScores } from "./branches.mjs";
 import { contributors } from "./metrics.mjs";
 import { DatabaseSync } from "node:sqlite";
@@ -189,8 +190,13 @@ export function snapshot(src, out) {
   out.exec(
     "delete from link_counts;insert into link_counts(at,total) select unixepoch(),count(*) from links;delete from queue_events; delete from queue_samples;insert into queue_samples select unixepoch(),count(*) from campaign;insert into meta values('status','Instantané public'),('seeds','1');insert into changes select rowid,id from people;",
   );
+  const campaign = campaignKey(out);
+  out
+    .prepare("INSERT INTO meta(key,value) VALUES ('campaign',?)")
+    .run(campaign);
   requireSafe(!out.prepare("pragma foreign_key_check").get());
   return {
+    campaign,
     people: ids.size,
     links: out.prepare("select count(*) n from links").get().n,
     labels: out.prepare("select count(*) n from labels").get().n,
