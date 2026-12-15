@@ -11,7 +11,7 @@ import { once } from "node:events";
 import { liveServer } from "../live/server.mjs";
 import { benchmark } from "../live/benchmark.mjs";
 
-async function fixture(t) {
+async function fixture(t, options) {
   const dir = await mkdtemp(join(tmpdir(), "lignees-test-"));
   const filename = join(dir, "public.db");
   const db = new DatabaseSync(filename);
@@ -30,7 +30,7 @@ async function fixture(t) {
  INSERT INTO queue(id) VALUES('secret');
  INSERT INTO changes(id) SELECT id FROM people;
  `);
-  const server = await liveServer(filename, 40);
+  const server = await liveServer(filename, 40, options);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(async () => {
@@ -533,4 +533,74 @@ test("Campagne · pagination bornée des lots, sans identifiant des pistes", asy
   ]);
   assert.equal(last.nextOffset, null);
   assert.doesNotMatch(JSON.stringify([first, last]), /hidden/);
+});
+
+test("Édition figée · la compression conserve les vues et isole les mises à jour", async (t) => {
+  const { request, get } = await fixture(t, { edition: true });
+  for (const path of [
+    "sync?view=&previous=",
+    "sync?view=map",
+    "sync?view=history",
+    "network",
+    "forest?masked=1",
+    "history",
+    "map",
+  ]) {
+    const read = async (encoding, expected) => {
+      const response = await request("/api/" + path, {
+        headers: { "Accept-Encoding": encoding },
+      });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-encoding"), expected);
+      assert.equal(response.headers.get("vary"), "Accept-Encoding");
+      return response.json();
+    };
+    const data = await read("br, gzip;q=0.8", "gzip");
+    assert.deepEqual(await read("gzip;q=0, identity", null), data);
+    if (path.startsWith("sync")) {
+      assert.equal(
+        data.view,
+        new URLSearchParams(path.split("?")[1]).get("view"),
+      );
+      assert.equal(data.reset, true);
+      assert.equal(data.people.length, 4);
+      const delta = await get(
+        "sync?since=" + data.revision + "&epoch=" + data.epoch,
+      );
+      assert.equal(delta.reset, false);
+      assert.deepEqual(delta.people, []);
+      const next =
+        "sync?view=map&since=" +
+        data.revision +
+        "&locks=" +
+        data.locks +
+        "&epoch=";
+      const map = await get(next + data.epoch);
+      assert.equal(map.reset, false);
+      assert.equal(map.fullEvents, true);
+      assert.deepEqual(map.events, await get("map"));
+      assert.deepEqual(
+        (await get(next + data.epoch + "&previous=map")).events,
+        [],
+      );
+      assert.equal((await get(next + "expired")).reset, true);
+      assert.equal(
+        (await get(next.replace(data.locks, "obsolete") + data.epoch))
+          .sameLocks,
+        false,
+      );
+    }
+  }
+  assert.deepEqual(await get("map?id=s4"), []);
+  assert.deepEqual(await get("history?id=s4"), []);
+  assert.ok((await get("map")).length);
+  assert.ok((await get("history")).length);
+});
+test("Collecte · une nouvelle fiche apparaît dès la lecture suivante", async (t) => {
+  const { get, db } = await fixture(t);
+  assert.equal((await get("sync")).people.length, 4);
+  db.exec(
+    "insert into people(id,name,normalized,source,facts) values('s5','E','e','sourceE','[]');insert into changes(id) values('s5')",
+  );
+  assert.equal((await get("sync")).people.length, 5);
 });
