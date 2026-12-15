@@ -9,6 +9,7 @@ import {
   qualify,
   annotateFamily,
   gndRelative,
+  matchesGndRole,
   compareGndFamily,
 } from "./quality.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -226,6 +227,62 @@ function reader(db, wasm, addresses) {
     const row = sql("select id,name from people where id=?").get(id);
     return { id, name: frenchName(row.name) };
   }
+  // Only inspect the two cards on each visible row. Never send raw facts.
+  function reviewMentions(link) {
+    const { from, to } = link;
+    const rows = sql(
+      "select id,facts from people where id in (?,?)" +
+        (supportsLocks
+          ? " and not exists(select 1 from protected_people where id=people.id) and not exists(select 1 from review where id=people.id and reason='identity')"
+          : ""),
+    ).all(from, to);
+    if (rows.length !== 2) return [];
+    const facts = new Map(rows.map((r) => [r.id, JSON.parse(r.facts)]));
+    function code(id) {
+      const ids = new Set(
+        facts
+          .get(id)
+          .filter((f) => f.kind === "gnd" && f.rank !== "deprecated")
+          .map((f) => f.value),
+      );
+      return ids.size === 1 ? [...ids][0] : null;
+    }
+    const result = [];
+    for (const [id, other] of [
+      [from, to],
+      [to, from],
+    ]) {
+      const own = code(id),
+        target = code(other);
+      if (
+        !own ||
+        !target ||
+        own === target ||
+        ![own, target].every((n) => /^[0-9]{3,14}-?[0-9X]$/.test(n))
+      )
+        continue;
+      for (const f of facts.get(id)) {
+        if (
+          f.rank === "deprecated" ||
+          gndRelative(f) !== other ||
+          f.value !== other + " (GND " + target + ")" ||
+          f.source !== "https://lobid.org/gnd/" + own + ".json" ||
+          !matchesGndRole(link, id, f.property)
+        )
+          continue;
+        result.push({
+          id,
+          source: f.source,
+          property: f.property,
+          captured: /^\d{4}-\d{2}-\d{2}$/.test(f.captured)
+            ? f.captured
+            : undefined,
+        });
+        break;
+      }
+    }
+    return result;
+  }
   function reviewPage(q) {
     const partition = q.has("partition") ? Number(q.get("partition")) : null;
     const start = Number(q.get("offset") ?? 0);
@@ -254,6 +311,7 @@ function reader(db, wasm, addresses) {
         ...r,
         from: reviewCard(r.from),
         to: reviewCard(r.to),
+        mentions: reviewMentions(r),
         statements: urls.map((source, i) => ({
           source,
           note: notes?.[i] || undefined,
@@ -880,14 +938,7 @@ function reader(db, wasm, addresses) {
           result.review = {
             offset,
             size,
-            rows: summary.reviews
-              .slice(offset, offset + size)
-              .map(({ kind, reason, from, to }) => ({
-                kind,
-                reason,
-                from: reviewCard(from),
-                to: reviewCard(to),
-              })),
+            rows: reviewPage(new URLSearchParams({ offset })).rows,
           };
         }
         return result;

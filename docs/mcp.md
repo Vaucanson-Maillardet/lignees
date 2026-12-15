@@ -33,7 +33,7 @@ Pour Linux et macOS, utiliser un chemin absolu comme `/home/utilisateur/lignees/
 | `lignees_contributions` | Aucun | Activité des contributeurs depuis le début du journal, sans contenu des révisions |
 | `lignees_branches` | Aucun | Trois branches classées par ponts potentiels puis par pistes familiales |
 | `lignees_campagne` | `offset` facultatif | Campagne, compteurs et état des réservations du clone, 20 lots par page |
-| `lignees_relations_a_verifier` | `offset` et `partition` facultatifs | Dix relations écartées de l’arbre, motifs et déclarations Wikidata |
+| `lignees_relations_a_verifier` | `offset` et `partition` facultatifs | Dix relations écartées de l’arbre, motifs, déclarations Wikidata et mentions GND |
 | `lignees_dates_a_verifier` | `after` et `partition` facultatifs | Jusqu’à dix fiches avec les dates divergentes, les calendriers à vérifier et les sources reconnues |
 | `lignees_stats` | Aucun | Totaux et état de la collecte |
 | `lignees_rechercher` | `q` | Au plus 30 personnes par nom ou identifiant |
@@ -48,6 +48,8 @@ Le connecteur lit les fichiers de réservation du clone sans exposer les comptes
 Utiliser `nextOffset` pour poursuivre une lecture paginée. Si `initialized` vaut faux, le lecteur dispose d’une base antérieure au suivi par arbre. Seul un lancement autorisé du collecteur initialise ce suivi. Un arbre épuisé sur une source peut encore avoir des pistes sur une autre.
 
 ## Répartir les vérifications
+
+Le champ `mentions` indique les notices GND qui citent directement cette paire avec le rôle attendu. Chaque entrée précise la fiche à l’origine de la mention (`id`), la propriété, la source et la date de collecte si disponible. Une mention de conjoint ne prouve ni mariage ni divorce. Une mention ne lève jamais une réserve.
 
 Appeler `lignees_relations_a_verifier` sans paramètre pour commencer. Pour chaque paire, comparer les déclarations de `statements` avec les preuves de `lignees_fiche` aux deux extrémités. Chaque note porte uniquement sur sa déclaration. Une liste vide signifie qu’aucune URL de déclaration Wikidata reconnue n’est disponible. Elle ne permet aucune conclusion sur le lien. Les motifs couvrent les boucles de filiation et les déclarations contestées ou hypothétiques, sans recenser tous les problèmes possibles.
 
