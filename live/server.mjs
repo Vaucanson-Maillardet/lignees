@@ -1,3 +1,4 @@
+import { quality, support } from "./quality.mjs";
 import { randomUUID } from "node:crypto";
 import { frenchName, frenchText, needsFrench } from "./french.mjs";
 import { metrics } from "./metrics.mjs";
@@ -258,11 +259,13 @@ function reader(db, wasm, addresses) {
         f.multiple = new Set(options.map((o) => o.target || o.value)).size > 1;
       });
     }
-    return {
+    const profile = {
       ...resolveDates(row),
       facts,
       links: near(id).map((e) => ({ ...e, other: person(opposite(e, id)) })),
     };
+    for (const f of facts) f.support = support(f);
+    return { ...profile, quality: quality(profile) };
   }
   let index, version;
   function path(a, b) {
@@ -278,12 +281,16 @@ function reader(db, wasm, addresses) {
       version = rev;
     }
     const ids = index.path(a, b);
+    const kinship = index.kinship(a, b);
     return {
       people: ids.map(person),
       links: ids
         .slice(1)
         .map((id, i) => near(id).find((e) => opposite(e, id) === ids[i])),
-      kinship: index.kinship(a, b),
+      kinship,
+      common: (kinship?.ancestors ?? [])
+        .filter((id) => id !== a && id !== b)
+        .map(person),
     };
   }
   let latestMap, mapVersion;

@@ -796,7 +796,8 @@ function proof(items) {
       )
         notes.add("Libellé original · " + f.value);
       for (const v of group) {
-        if (v.rank === "deprecated") notes.add("Contesté");
+        if (v.support) notes.add(v.support);
+        else if (v.rank === "deprecated") notes.add("Contesté");
         if (v.rank === "preferred") notes.add("Préféré par la source");
         if (v.kind === "archive") notes.add(v.label);
         if (v.time?.calendarmodel?.endsWith("Q1985786"))
@@ -1334,6 +1335,23 @@ function profile(p) {
     residences +
     context +
     sources +
+    (p.quality
+      ? fold(
+          "quality",
+          "Complétude · " + p.quality.score + " %",
+          '<p class="bio">' +
+            [
+              p.quality.missing.length
+                ? "À compléter · " + p.quality.missing.join(", ")
+                : "Tous les critères sont renseignés",
+              ...p.quality.issues.map((x) => "À vérifier · " + x),
+              "Ce score mesure les rubriques renseignées, indépendamment de leur fiabilité.",
+            ]
+              .map(esc)
+              .join("<br>") +
+            "</p>",
+        )
+      : "") +
     fold("other", "Autres informations", rest) +
     (((p.noticeSource || norm(subtitle) !== norm(description)) &&
       description) ||
@@ -1538,6 +1556,13 @@ async function compare(to) {
               : " · Degré de filiation inconnu") +
             "</p>" +
             comparisonTree(g, a, to) +
+            (g.common?.length
+              ? '<details open class="route"><summary>Ancêtres communs les plus proches · ' +
+                g.common.length +
+                "</summary>" +
+                g.common.map((p) => row(p)).join("") +
+                "</details>"
+              : "") +
             '<details class="route"><summary>Chemin et références</summary>' +
             g.people
               .map(
