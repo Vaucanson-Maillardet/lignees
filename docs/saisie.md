@@ -110,3 +110,9 @@ Conserver chaque date exploitable avec sa précision, le lien ARK et la date de 
 Une personne ne peut pas être son propre ancêtre. Le lecteur écarte du tracé et des calculs de parenté chaque filiation qui appartient à une boucle. Les fiches, les références et le réseau conservent les déclarations originales. La levée du conflit rétablit les liens au prochain calcul. Pour examiner les alertes sur une copie de travail, utiliser `node live/check-quality.mjs BASE`. Le nombre indiqué correspond aux fiches concernées, plusieurs fiches peuvent signaler une même relation.
 
 Plusieurs pères, plusieurs mères, plus de deux parents ou une fratrie également décrite comme une filiation demandent une lecture des références et des qualificatifs. Vérifier notamment les adoptions et les hypothèses concurrentes. Conserver les liens et ne déduire aucun statut biologique de leur ordre. Une correction doit être justifiée par une source et rester réversible.
+
+### Nature du lien et incertitude
+
+Lire les qualificatifs de chaque déclaration avant de déduire une parenté. Dans Wikidata, consulter [la nature de la relation](https://www.wikidata.org/wiki/Property:P1039) et [la nature de la déclaration](https://www.wikidata.org/wiki/Property:P5102). Distinguer une adoption, une filiation légale, une famille d’accueil et une fratrie non biologique. Un lien sans précision ne suffit jamais à établir une filiation biologique.
+
+Lorsqu’une déclaration porte une mention reconnue de contestation ou d’hypothèse, le lecteur conserve la relation et ses références dans la fiche et le réseau. Il suspend son utilisation dans le tracé familial et le calcul des chemins, même si une déclaration réciproque ne mentionne pas cette réserve. Examiner les références individuellement avant toute correction. Un qualificatif inconnu reste à interpréter. Le vocabulaire pris en charge figure dans `live/quality.mjs`.

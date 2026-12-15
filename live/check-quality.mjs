@@ -1,6 +1,6 @@
 import { dateIndex, calendarReview, normalizeComparisons } from "./date.mjs";
 import { DatabaseSync } from "node:sqlite";
-import { quality, lineageChecks, annotateFamily } from "./quality.mjs";
+import { quality, familyIndex, annotateFamily } from "./quality.mjs";
 const db = new DatabaseSync(process.argv[2], { readOnly: true });
 const kin = db.prepare(
   "select l.a as 'from',l.b as 'to',l.role,l.kind,p.id,p.birth,p.death from links l join people p on p.id=case when l.a=? then l.b else l.a end where l.a=? or l.b=?",
@@ -9,9 +9,7 @@ const counts = {};
 let total = 0,
   sum = 0;
 db.exec("begin");
-const checks = lineageChecks(
-  db.prepare("select a,b,role from links where kind='parent'").iterate(),
-);
+const checks = familyIndex(db);
 const notes = dateIndex(db);
 notes.refresh(0);
 for (const row of db

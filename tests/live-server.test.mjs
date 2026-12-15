@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { liveServer } from "../live/server.mjs";
+import { relationVocabulary as vocab } from "../live/quality.mjs";
 import { benchmark } from "../live/benchmark.mjs";
 
 async function fixture(t, options) {
@@ -661,4 +662,71 @@ test("Les rôles multiples restent documentés sur les deux fiches", async (t) =
       x.includes("deux parents"),
     ),
   );
+});
+
+test("Les qualificatifs de parenté suivent leurs preuves et la révision du graphe", async (t) => {
+  const { db, get } = await fixture(t);
+  const proof = (key, code) => ({
+    source: "sourceA",
+    qualifiers: { [key]: [{ id: code }, { id: "opaque-private" }] },
+  });
+  const update = (...items) => {
+    db.prepare("update links set evidence=? where a='s1' and b='s3'").run(
+      JSON.stringify(items),
+    );
+    db.exec("insert into changes(id) values('s1')");
+  };
+  const adoption = proof("P1039", vocab.adoption[0]);
+  update(adoption);
+  const initial = await get("sync");
+  assert.deepEqual(initial.links.find((l) => l.from === "s1").tags, [
+    "adoption",
+  ]);
+  const path = await get("path?a=s1&b=s3");
+  assert.equal(path.kinship.degree, 1);
+  assert.deepEqual(path.links[0].tags, ["adoption"]);
+  const extra = "https://www.wikidata.org/w/index.php?oldid=123#Q1$abc";
+  update(adoption, { ...proof("P5102", vocab.disputed[0]), source: extra });
+  const delta = await get(
+    "sync?epoch=" + initial.epoch + "&since=" + initial.revision,
+  );
+  assert(!delta.reset);
+  assert.deepEqual(delta.links, []);
+  const child = await get("person?id=s3");
+  const l = child.links.find((e) => e.from === "s1");
+  assert.deepEqual(l.sourceNotes, ["adoption", "Lien contesté"]);
+  assert(!JSON.stringify(child).includes("opaque-private"));
+  assert.match(l.warning, /Filiation contestée/);
+  assert.equal((await get("path?a=s1&b=s3")).people.length, 0);
+  assert.equal((await get("network")).links.length, 2);
+  update(proof("P1039", vocab.possibleFather[0]));
+  assert.equal((await get("forest")).links.length, 1);
+  update(proof("P5102", vocab.hypothesis[0]));
+  assert.match((await get("person?id=s1")).links[0].warning, /hypothétique/);
+  update(adoption);
+  assert.equal((await get("forest")).links.length, 2);
+  assert.equal((await get("path?a=s1&b=s3")).kinship.degree, 1);
+});
+test("Une fratrie sociale documentée reste explicite et une union contestée ne raccourcit pas le chemin", async (t) => {
+  const { db, get } = await fixture(t);
+  const put = db.prepare("insert into links values(?,?,?,null,'sourceA',?)");
+  put.run(
+    "s1",
+    "s2",
+    "sibling",
+    JSON.stringify([
+      { qualifiers: { P1039: [{ id: vocab.socialSibling[0] }] } },
+    ]),
+  );
+  put.run(
+    "s1",
+    "s4",
+    "spouse",
+    JSON.stringify([{ qualifiers: { P5102: [{ id: vocab.disputed[0] }] } }]),
+  );
+  assert.deepEqual((await get("path?a=s1&b=s2")).links[0].tags, [
+    "fratrie non biologique",
+  ]);
+  assert.equal((await get("path?a=s1&b=s4")).people.length, 0);
+  assert.match((await get("person?id=s4")).links[0].warning, /Union contestée/);
 });
