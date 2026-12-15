@@ -68,20 +68,25 @@ function qualifiedDate(value, note) {
   if (!value) return "";
   return (note ? note + " " : "") + euro(value);
 }
-const life = (p) =>
-  p.birth && p.death
-    ? qualifiedDate(year(p.birth), p.birthNote) +
-      " – " +
-      qualifiedDate(year(p.death), p.deathNote)
-    : p.birth
-      ? "° " + qualifiedDate(year(p.birth), p.birthNote)
-      : p.death
-        ? "† " + qualifiedDate(year(p.death), p.deathNote)
-        : "Années non précisées";
+function life(p) {
+  const birth = qualifiedDate(year(p.birth), p.birthNote) || p.birthPeriod;
+  const death = qualifiedDate(year(p.death), p.deathNote) || p.deathPeriod;
+  if (birth && death) {
+    if (p.birthPeriod && p.deathPeriod && birth === death) return birth;
+    return birth + " – " + death;
+  }
+  if (birth) return "° " + birth;
+  if (death) return "† " + death;
+  return "Années non précisées";
+}
 function cardYears(p) {
-  const compact = life(p).replace(/(?:Vers|Date présumée|Probablement) /g, "≈");
+  const compact = life(p)
+    .replace(/(?:Vers|Date présumée|Probablement) /g, "≈")
+    .replaceAll(" siècle", " s.")
+    .replaceAll(" millénaire", " mill.")
+    .replaceAll("Années ", "Ann. ");
   return compact.replace(
-    / (av\. J\.-C\.|ap\. J\.-C\.) – (≈?\d+) \1$/,
+    / (av\. J\.-C\.|ap\. J\.-C\.) – ((?:≈|Ann\. )?\d+(?:(?:er|e) (?:s|mill)\.)?) \1$/,
     " – $2 $1",
   );
 }
@@ -1572,6 +1577,8 @@ function directoryRows(g, previous) {
         p.birth === value.birth &&
         p.death === value.death &&
         p.birthNote === value.birthNote &&
+        p.birthPeriod === value.birthPeriod &&
+        p.deathPeriod === value.deathPeriod &&
         p.deathNote === value.deathNote
         ? p
         : { ...value, isolated },

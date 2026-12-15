@@ -68,11 +68,44 @@ function matchingDays(facts, kind) {
   if (julian && gregorian && julianToGregorian(julian) === gregorian)
     return { [kind]: gregorian, [kind + "Julian"]: julian };
 }
+// A period is a display hint only. Never feed an arbitrary representative
+// year to chronological checks, the map or the sibling sort.
+function sharedPeriod(facts, kind) {
+  let period;
+  for (const f of facts) {
+    if (f.kind !== kind || f.rank === "deprecated") continue;
+    const precision = f.time?.precision;
+    if (
+      ![6, 7, 8].includes(precision) ||
+      f.time.before ||
+      f.time.after ||
+      uncertainDay(f) ||
+      !/^-?\d{1,7}$/.test(f.date)
+    )
+      return;
+    const y = Number(f.date);
+    if (!y) return;
+    const n = Math.abs(y);
+    const era = y < 0 ? " av. J.-C." : n < 1000 ? " ap. J.-C." : "";
+    const unit = Math.ceil(n / (precision === 7 ? 100 : 1000));
+    const label =
+      (precision === 8
+        ? "Années " + Math.floor(n / 10) * 10
+        : unit +
+          (unit === 1 ? "er" : "e") +
+          (precision === 7 ? " siècle" : " millénaire")) + era;
+    if (period && period !== label) return;
+    period = label;
+  }
+  return period;
+}
 export function dateNotes(facts, person) {
   const result = {};
   for (const k of ["birth", "death"]) {
     if (!person[k]) {
       Object.assign(result, matchingDays(facts, k));
+      const period = sharedPeriod(facts, k);
+      if (period) result[k + "Period"] = period;
       continue;
     }
     const matches = facts.filter(
@@ -101,13 +134,13 @@ export function dateNotes(facts, person) {
   }
   return result;
 }
-// Only rows with uncertain or Julian dates need to stay resident. Use published changes
+// Only rows with periods, uncertain or Julian dates need to stay resident. Use published changes
 // to refresh individual entries rather than reading all statements per frame.
 export function dateIndex(db) {
   const notes = new Map();
   let version;
   const filter =
-    "(instr(facts,'Q5727902') or instr(facts,'Q18122778') or instr(facts,'Q56644435') or instr(facts,'Q1985786'))";
+    "(birth is null or death is null or instr(facts,'Q5727902') or instr(facts,'Q18122778') or instr(facts,'Q56644435') or instr(facts,'Q1985786'))";
   const first = db.prepare(
     "select id,birth,death,facts from people where " + filter,
   );
