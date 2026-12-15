@@ -1161,3 +1161,62 @@ test("Un lieu principal commun même sans coordonnées, avec variantes et sépul
     false,
   );
 });
+test("Réseau · une mise à jour remplace les liens incidents et garde les mentions dans les deux sens", async (t) => {
+  const { db, get } = await fixture(t);
+  const initial = await get("network");
+  assert.equal(initial.reset, true);
+  const since = (state) =>
+    "network?since=" + state.revision + "&epoch=" + state.epoch;
+  db.exec(
+    "insert into queue(id,origin) values('s4','s1'),('s2','s4'),('private','s4');insert into links values('s4','s2','spouse',null,'test','[]');insert into changes(id) values('s4')",
+  );
+  const patch = await get(since(initial));
+  assert.equal(patch.reset, false);
+  assert.deepEqual(
+    patch.people.map((p) => p.id),
+    ["s4"],
+  );
+  assert.deepEqual(
+    patch.links.map((l) => [l.a, l.b, l.kind].join("-")).sort(),
+    ["s1-s4-mention", "s4-s2-mention", "s4-s2-spouse"],
+  );
+  assert.ok(!JSON.stringify(patch).includes("private"));
+  const empty = await get(since(patch));
+  assert.equal(empty.reset, false);
+  assert.deepEqual(empty.people, []);
+  assert.deepEqual(empty.links, []);
+  db.prepare("update links set evidence=? where kind='spouse'").run(
+    JSON.stringify([{ qualifiers: { P5102: [{ id: vocab.disputed[0] }] } }]),
+  );
+  db.exec("insert into changes(id) values('s4')");
+  const amended = await get(since(patch));
+  assert.equal(
+    amended.links.find((l) => l.kind === "spouse").review,
+    "Lien contesté",
+  );
+  db.exec(
+    "delete from links where kind='spouse';delete from queue where id='s2';insert into changes(id) values('s4')",
+  );
+  const remaining = await get(since(amended));
+  assert.deepEqual(remaining.links, [{ a: "s1", b: "s4", kind: "mention" }]);
+  db.exec("insert into changes(id) values('private')");
+  const full = await get(since(remaining));
+  assert.equal(full.reset, true);
+  assert.equal(full.people.length, 4);
+  assert.ok(!JSON.stringify(full).includes("private"));
+  assert.equal((await get("network?since=0&epoch=expired")).reset, true);
+  db.exec(
+    "insert into links values('s3','s1','parent',null,'test','[]');insert into changes(id) values('s3')",
+  );
+  assert.equal((await get(since(full))).reset, true);
+});
+test("Réseau · une réponse partielle ne pollue pas le cache public", async (t) => {
+  const { get } = await fixture(t, { edition: true });
+  const first = await get("network");
+  const delta = await get(
+    "network?since=" + first.revision + "&epoch=" + first.epoch,
+  );
+  assert.equal(delta.reset, false);
+  assert.equal(delta.links.length, 0);
+  assert.deepEqual(await get("network"), first);
+});

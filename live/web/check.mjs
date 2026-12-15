@@ -439,9 +439,61 @@ try {
       await $("#plus").click();
       await page.waitForFunction(() => !gestureBase && !renderFrame);
       await expect($("#stage")).toHaveAttribute("data-focus", last.id);
-      await page.route("**/api/network*", (route) =>
-        route.fulfill({
+      const mergedNetwork = await page.evaluate(() => {
+        const initial = {
+          epoch: "x",
+          revision: 1,
+          people: [{ id: "a" }, { id: "b" }, { id: "c" }],
+          links: [
+            { a: "a", b: "b", kind: "parent" },
+            { a: "b", b: "a", kind: "mention" },
+            { a: "b", b: "c", kind: "sibling" },
+          ],
+        };
+        const delta = {
+          epoch: "x",
+          revision: 2,
+          reset: false,
+          people: [{ id: "a" }],
+          links: [{ a: "a", b: "b", kind: "parent", review: "Lien contesté" }],
+        };
+        const revised = mergeNetwork(initial, delta);
+        const identical = mergeNetwork(revised, { ...delta, revision: 3 });
+        return {
+          links: revised.links,
+          unchanged: revised === identical,
+          revision: identical.revision,
+        };
+      });
+      expect(mergedNetwork).toEqual({
+        links: [
+          { a: "a", b: "b", kind: "parent", review: "Lien contesté" },
+          { a: "b", b: "c", kind: "sibling" },
+        ],
+        unchanged: true,
+        revision: 3,
+      });
+      const initialNetwork = await page.evaluate(() => ({
+        epoch: stats.epoch,
+        revision: stats.revision,
+      }));
+      await page.route("**/api/network*", (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        if (params.has("since")) {
+          return route.fulfill({
+            json: {
+              reset: false,
+              epoch: initialNetwork.epoch,
+              revision: initialNetwork.revision + 1,
+              people: [{ id: "300", name: "Nouveau" }],
+              links: [{ a: "0", b: "300", kind: "parent" }],
+            },
+          });
+        }
+        return route.fulfill({
           json: {
+            ...initialNetwork,
+            reset: true,
             people: Array.from({ length: 300 }, (_, i) => ({
               id: String(i),
               name: "Exemple " + i,
@@ -456,8 +508,8 @@ try {
               { a: "250", b: "0", kind: "mention" },
             ],
           },
-        }),
-      );
+        });
+      });
       await page.evaluate(() => {
         const proto = CanvasRenderingContext2D.prototype,
           arc = proto.arc,
@@ -552,6 +604,25 @@ try {
       expect(zoomed.count).toBeGreaterThan(0);
       await graph.click({ position: { x: zoomed.point.x, y: zoomed.point.y } });
       await expect($("#netPerson")).toHaveText("Exemple 0");
+      const request = page.waitForRequest(
+        (r) => r.url().includes("/api/network?") && r.url().includes("since="),
+      );
+      await page.evaluate(() =>
+        document.querySelector("#wikinet").refreshNetwork(),
+      );
+      const query = new URL((await request).url()).searchParams;
+      expect(query.get("since")).toBe(String(initialNetwork.revision));
+      expect(query.get("epoch")).toBe(initialNetwork.epoch);
+      await expect($("#wikinet footer")).toContainText("41 voisins");
+      await page.waitForFunction(() => window.networkDots[0]?.r > 0);
+      const after = await page.evaluate(async () => {
+        await new Promise(requestAnimationFrame);
+        return window.networkDots[0];
+      });
+      expect(after.x).toBeCloseTo(zoomed.point.x, 4);
+      expect(after.y).toBeCloseTo(zoomed.point.y, 4);
+      expect(after.r / zoomed.point.r).toBeCloseTo(41 / 40, 4);
+      await expect($("#netPerson")).toHaveText("Exemple 0");
       await mode.selectOption("review");
       await page.waitForFunction(
         () => window.netLines.length === 1 && window.networkDots.length === 2,
@@ -564,7 +635,7 @@ try {
       await expect($("#bridges")).toBeHidden();
       await mode.selectOption("mention");
       await page.waitForFunction(
-        () => window.netLines.length === 1 && window.networkDots.length === 300,
+        () => window.netLines.length === 1 && window.networkDots.length === 301,
       );
       await expect($("#wikinet footer")).not.toContainText("Lien contesté");
       await expect($("#netWatch")).toBeVisible();

@@ -685,13 +685,8 @@ function reader(db, wasm, addresses) {
   }
   // Serve a consistent graph and its events from the same SQLite snapshot.
   // Never send a removed or protected identifier, even as a deletion marker.
-  function sync(q) {
-    const rev = revision(),
-      since = Number(q.get("since"));
-    notes.refresh(rev);
-    const view = ["map", "history"].includes(q.get("view"))
-      ? q.get("view")
-      : "";
+  function changesSince(q, rev) {
+    const since = Number(q.get("since"));
     lineage();
     const valid =
       since >= cycleChange &&
@@ -709,6 +704,15 @@ function reader(db, wasm, addresses) {
           .map((r) => r.id)
       : [];
     const json = JSON.stringify(ids);
+    return { valid, ids, json };
+  }
+  function sync(q) {
+    const rev = revision();
+    notes.refresh(rev);
+    const view = ["map", "history"].includes(q.get("view"))
+      ? q.get("view")
+      : "";
+    const { valid, ids, json } = changesSince(q, rev);
     const people =
       valid && ids.length <= 128
         ? sql(
@@ -811,20 +815,36 @@ function reader(db, wasm, addresses) {
       Math.max(1, Math.min(max, Number.parseInt(q.get(key), 10) || n));
     switch (route) {
       case "/api/network": {
+        const rev = revision();
+        const { valid, ids, json } = changesSince(q, rev);
         const current = lineage();
-        const links = sql(
-          "select a,b,kind from links union all select q.origin,q.id,'mention' from queue q join people p on p.id=q.origin join people t on t.id=q.id where q.origin<>q.id",
-        ).all();
+        let people =
+          valid && ids.length <= 128
+            ? sql(
+                "select id,name from people where id in (select value from json_each(?)) order by rowid",
+              ).all(json)
+            : [];
+        const reset = !valid || people.length !== ids.length;
+        if (reset)
+          people = sql("select id,name from people order by rowid").all();
+        const mentions =
+          "select q.origin,q.id,'mention' from queue q join people p on p.id=q.origin join people t on t.id=q.id where q.origin<>q.id";
+        const links = reset
+          ? sql("select a,b,kind from links union all " + mentions).all()
+          : !ids.length
+            ? []
+            : sql(
+                "with touched as (select value from json_each(?)) select a,b,kind from links where a in touched or b in touched union all " +
+                  mentions +
+                  " and (q.origin in touched or q.id in touched)",
+              ).all(json);
         for (const row of links) {
           if (row.kind === "mention") continue;
           const link = { from: row.a, to: row.b, kind: row.kind };
           if (!qualify(current, link))
             row.review = link.doubt || "Boucle de filiation";
         }
-        return {
-          people: sql("select id,name from people order by rowid").all(),
-          links,
-        };
+        return { people, links, revision: rev, epoch, reset };
       }
       case "/api/web":
         return discovery(db, id);
@@ -1076,7 +1096,8 @@ function editionKey(route, q, stamp) {
   }
   if (route === "/api/forest")
     return route + (q.get("masked") === "1" ? "/masked" : "");
-  if (route === "/api/network" || route === "/world.json") return route;
+  if ((route === "/api/network" && !q.has("since")) || route === "/world.json")
+    return route;
   if ((route === "/api/map" || route === "/api/history") && !q.has("id"))
     return route;
   return null;
