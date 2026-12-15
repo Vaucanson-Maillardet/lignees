@@ -184,6 +184,12 @@ function select(id, automatic = false) {
     panel(true);
   }
   zoomToSelection = true;
+  if (tab === "circle" && id === selected) {
+    pos = { x: 0, y: 0, k: Math.max(pos.k, 2.8) };
+    fit = false;
+    draw();
+    return;
+  }
   if (id === selected) {
     if (tab !== "catalog") reset();
     return;
@@ -204,7 +210,7 @@ function select(id, automatic = false) {
   }
   fit = true;
   arc = 0;
-  pos = { x: 0, y: 0, k: 1 };
+  pos = { x: 0, y: 0, k: tab === "circle" ? Math.max(2.8, pos.k) : 1 };
   requestVersion++;
   level = 2;
   selectedRefresh = true;
@@ -289,10 +295,18 @@ function openQueue() {
   );
   queueSeries();
   const box = $("#branchPicks");
-  async function drawPicks() {
-    const picks = await api("branches").catch(() => []);
-    if (!box.isConnected || !picks.length) return;
-    box.innerHTML = "<strong>Branches au hasard</strong>";
+  async function drawPicks(ranked = true) {
+    const picks = await api("branches", {
+      sort: ranked ? "potential" : "random",
+    }).catch(() => []);
+    if (!box.isConnected) return;
+    if (!picks.length) {
+      if (ranked) return drawPicks(false);
+      return;
+    }
+    box.innerHTML = ranked
+      ? "<strong>Le plus de proches à explorer</strong>"
+      : "<strong>Branches au hasard</strong>";
     for (const p of picks) {
       const b = document.createElement("button");
       b.textContent =
@@ -308,8 +322,14 @@ function openQueue() {
       box.append(b);
     }
     const shuffle = document.createElement("button");
-    shuffle.textContent = "Autres branches";
-    shuffle.onclick = drawPicks;
+    shuffle.textContent = ranked ? "Au hasard" : "Autres branches";
+    shuffle.onclick = () => drawPicks(false);
+    if (!ranked) {
+      const top = document.createElement("button");
+      top.textContent = "Top potentiel";
+      top.onclick = () => drawPicks(true);
+      box.append(top);
+    }
     box.append(shuffle);
   }
   drawPicks();
@@ -1632,7 +1652,9 @@ function draw() {
       $("#percent").textContent =
         tab === "map"
           ? "× " + pos.k.toLocaleString("fr-FR", { maximumFractionDigits: 1 })
-          : Math.round(100 * pos.k) + " %";
+          : Math.round(
+              100 * (tab === "circle" && pos.k === 1 ? pos.ring || 1 : pos.k),
+            ) + " %";
       stage.dataset.focus = selected;
       stage.dataset.zoom = pos.k;
       stage.dataset.x = pos.x;
@@ -1698,6 +1720,14 @@ function zoom(factor, px = width / 2, py = height / 2) {
     ),
     r = next / pos.k;
   if (tab === "circle") {
+    if (next === 1 || pos.k === 1) {
+      pos.x = pos.y = 0;
+      pos.ring = 1;
+    } else if (next >= 2.8 && pos.k >= 2.8) {
+      const ratio = (next - 1.8) / (pos.k - 1.8);
+      pos.x = (px - width / 2) * (1 - ratio) + pos.x * ratio;
+      pos.y = (py - (height - 44) / 2) * (1 - ratio) + pos.y * ratio;
+    }
     pos.k = next;
     fit = false;
     draw();
@@ -1736,7 +1766,42 @@ stage.onwheel = (e) => {
   e.preventDefault();
   follow(false);
   const b = stage.getBoundingClientRect();
-  zoom(e.deltaY < 0 ? 1.14 : 0.88, e.clientX - b.left, e.clientY - b.top);
+  const px = e.clientX - b.left,
+    py = e.clientY - b.top;
+  if (tab === "circle" && pos.k === 1) {
+    const old = pos.ring || 1,
+      next = Math.max(
+        1,
+        old * Math.exp(-Math.max(-160, Math.min(160, e.deltaY)) * 0.002),
+      );
+    if (next > 2.5) {
+      let nearest = null,
+        best = Infinity;
+      for (const el of stage.querySelectorAll("circle[data-id]")) {
+        const d = Math.hypot(
+          px - el.cx.baseVal.value,
+          py - el.cy.baseVal.value,
+        );
+        if (d < best) {
+          best = d;
+          nearest = el.dataset.id;
+        }
+      }
+      if (nearest) {
+        select(nearest);
+        return;
+      }
+    }
+    const ratio = next / old;
+    pos.x = next === 1 ? 0 : (px - width / 2) * (1 - ratio) + pos.x * ratio;
+    pos.y =
+      next === 1 ? 0 : (py - (height - 44) / 2) * (1 - ratio) + pos.y * ratio;
+    pos.ring = next;
+    fit = false;
+    draw();
+    return;
+  }
+  zoom(e.deltaY < 0 ? 1.14 : 0.88, px, py);
 };
 stage.onkeydown = (e) => {
   if (e.key === "Enter" || e.key === " ") {

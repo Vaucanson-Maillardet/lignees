@@ -284,12 +284,13 @@ function reader(db, wasm, addresses) {
       case "/api/stats":
         return stats();
       case "/api/branches": {
+        const ranked = q.get("sort") === "potential";
         const picks = sql(`WITH candidates AS (
  SELECT a id,b target FROM edges UNION SELECT b,a FROM edges)
  SELECT p.id,p.name,count(*) pending FROM candidates c JOIN people p ON p.id=c.id
  JOIN queue q ON q.id=c.target WHERE q.state='pending'
- GROUP BY p.id ORDER BY random() LIMIT 3`).all();
-        return picks.length
+ GROUP BY p.id ORDER BY ${ranked ? "pending DESC,p.name,p.id" : "random()"} LIMIT 3`).all();
+        return picks.length || ranked
           ? picks
           : sql(
               "select id,name,0 pending from people where exists(select 1 from links where a=people.id or b=people.id) order by random() limit 3",

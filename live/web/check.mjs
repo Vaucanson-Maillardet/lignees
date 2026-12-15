@@ -188,6 +188,10 @@ try {
       await $("[data-tab=circle]").click();
       await expect($("#stage circle[data-id=iris]")).toBeVisible();
       await expect($("#stage [data-kind=sibling]")).toHaveCount(0);
+      await $("#stage circle[data-id=iris]").press("Enter");
+      await expect($("#stage")).toHaveAttribute("data-shape", "flat");
+      await $("#reset").click();
+      await expect($("#stage")).toHaveAttribute("data-shape", "circle");
       for (let i = 0; i < 5; i++) await $("#plus").click();
       await expect($("#stage rect").first()).toBeVisible();
       await $("[data-tab=time]").click();

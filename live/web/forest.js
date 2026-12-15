@@ -8,7 +8,7 @@ function radial({ components, loose }) {
   const step = R / (N + 4),
     tau = Math.PI * 2;
   const span = components.reduce((s, c) => s + c.w, 0) || 212;
-  const scale = 1 + Math.max(0, pos.k - 2.8);
+  const scale = t === 0 ? pos.ring || 1 : 1 + Math.max(0, pos.k - 2.8);
   const spacing = step * bend + 250 * t;
   let offset = -span / 2;
   const items = [];
@@ -133,7 +133,9 @@ function radial({ components, loose }) {
     )
       continue;
     const size =
-      t < 0.02 ? Math.min(0.045, Math.max(0.018, step * 0.0016)) : t * scale;
+      t < 0.02
+        ? scale * Math.min(0.045, Math.max(0.026, step * 0.0016))
+        : t * scale;
     html += forestCard(
       p,
       u,
@@ -147,8 +149,9 @@ function radial({ components, loose }) {
   stage.dataset.shape = t === 1 ? "flat" : t ? "arc" : "circle";
   $("#caption").textContent = t
     ? "Branche sélectionnée · " + (t === 1 ? "dépliée" : "en arc")
-    : N + " générations · fiches libres en périphérie";
+    : N + " générations · Cliquez sur un point pour ouvrir sa branche";
   action(t > 0.5 ? "Replier" : "Déplier", () => {
+    pos.ring = 1;
     pos.k = t > 0.5 ? 1 : 2.8;
     pos.x = pos.y = 0;
     draw();
