@@ -193,3 +193,19 @@ test("Une filiation bloquée laisse une seule barre vers les enfants accessibles
   assert.equal(nodes[4].p.hiddenIds.join(), "p");
   assert.equal((svg.match(/data-parents/g) || []).length, 2);
 });
+test("Un tassement sur la rangée des enfants conserve l’ordre et la place des cartes voisines", () => {
+  const space = runInNewContext(src + "\nspaceRows");
+  const nodes = [
+    [-500, 250],
+    [676.3125, 250],
+    [819.25, 250],
+    [819.25, 0],
+    [1031.25, 250],
+  ].map(([x, y]) => ({ x, y }));
+  space(nodes);
+  assert.ok(clearDrawing({ nodes, svg: "" }));
+  assert.equal(nodes[0].x, -500);
+  assert.equal(nodes[3].x, 819.25);
+  assert.equal(nodes[2].x - nodes[1].x, 212);
+  assert.equal(nodes[4].x - nodes[2].x, 212);
+});

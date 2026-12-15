@@ -565,16 +565,16 @@ function forestLayout(model, anchorFamily = false, overview = false) {
       x,
       y,
     }));
+    if (overview) spaceRows(nodes);
     if (anchorFamily && overview) alignPedigree(nodes, edges, start);
     components.push({
       nodes,
       svg: overview
         ? routeOverview(nodes, [...edges], anchorFamily ? start : null)
         : geo.lines.join(""),
-      w:
-        anchorFamily && overview
-          ? Math.max(...nodes.map((n) => Math.abs(n.x))) * 2 + 340
-          : geo.right - geo.left + 340,
+      w: overview
+        ? nodes.reduce((w, n) => Math.max(w, Math.abs(n.x)), 0) * 2 + 340
+        : geo.right - geo.left + 340,
       h: (geo.rows.length - 1) * 250 + 245,
       levels: geo.rows.length,
     });
@@ -1410,6 +1410,38 @@ function tree() {
     fit = true;
     draw();
   });
+}
+
+// Project the original positions onto a row with a minimum card pitch.
+// Pool only colliding neighbours. Existing gaps between families stay available.
+function spaceRows(nodes) {
+  const rows = new Map();
+  for (const n of nodes) {
+    if (!rows.has(n.y)) rows.set(n.y, []);
+    rows.get(n.y).push(n);
+  }
+  for (const row of rows.values()) {
+    row.sort((a, b) => a.x - b.x);
+    if (!row.some((n, i) => i && n.x - row[i - 1].x < 211.99)) continue;
+    const blocks = [];
+    for (const [i, n] of row.entries()) {
+      const block = { sum: n.x - 212 * i, count: 1 };
+      while (
+        blocks.length &&
+        blocks.at(-1).sum / blocks.at(-1).count > block.sum / block.count
+      ) {
+        const prev = blocks.pop();
+        block.sum += prev.sum;
+        block.count += prev.count;
+      }
+      blocks.push(block);
+    }
+    let i = 0;
+    for (const b of blocks) {
+      for (let j = 0; j < b.count; j++, i++)
+        row[i].x = 212 * i + b.sum / b.count;
+    }
+  }
 }
 
 function alignPedigree(nodes, edges, focus) {
