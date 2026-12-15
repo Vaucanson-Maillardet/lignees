@@ -82,3 +82,43 @@ test("Débit prudent par défaut et une lecture par seconde au maximum", async (
   for (const value of [undefined, 0, "61", "abc"])
     assert.equal(intervalMs(value), 12000);
 });
+test("Identité sans décès, visibilité et dates inconnues", async () => {
+  const { ingest } = await import("../live/collect.mjs");
+  const db = init(":memory:");
+  const claim = (value, id) => ({
+    id,
+    rank: "normal",
+    mainsnak: { datavalue: { value } },
+  });
+  const entry = (id, claims) => ({
+    id,
+    lastrevid: 15,
+    labels: { fr: { value: "Exemple " + id } },
+    claims: { P31: [claim({ id: "Q5" }, "type")], ...claims },
+  });
+  ingest(
+    db,
+    entry("Q11", {
+      P569: [claim({ time: "+1750-00-00T00:00:00Z", precision: 9 }, "old")],
+    }),
+  );
+  ingest(db, entry("Q12", {}));
+  ingest(
+    db,
+    entry("Q13", {
+      P570: [
+        { id: "death", rank: "normal", mainsnak: { snaktype: "somevalue" } },
+      ],
+    }),
+  );
+  assert.equal(
+    db.prepare("select count(*) n from people where death is null").get().n,
+    2,
+  );
+  assert.equal(db.prepare("select id from protected_people").get().id, "Q12");
+  assert.equal(
+    db.prepare("select birth from people where id='Q13'").get().birth,
+    null,
+  );
+  db.close();
+});

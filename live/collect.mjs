@@ -129,7 +129,6 @@ export function ingest(db, e) {
   if (
     !name(e) ||
     !e.lastrevid ||
-    !deaths.length ||
     db.prepare("select 1 from people where id=?").get(id)
   )
     return;
@@ -143,6 +142,34 @@ export function ingest(db, e) {
     run("insert or ignore into review values(?,'identity',?)", id, source);
     return;
   }
+  // Identity and public visibility are separate. No calculated year becomes a fact.
+  const historic = ["P569", "P1317", "P2031"].some((prop) =>
+    values(prop).some((v) => {
+      const y = Number(iso(v)?.split("-").filter(Boolean)[0]);
+      return (
+        v.precision >= 9 &&
+        y > 0 &&
+        (v.time.startsWith("-") || y < new Date().getUTCFullYear() - 130)
+      );
+    }),
+  );
+  const knownDead =
+    deaths.length > 0 ||
+    (cs.P570 || []).some(
+      (c) =>
+        active(c) &&
+        c.mainsnak?.snaktype === "somevalue" &&
+        !c.qualifiers?.P1480,
+    );
+  if (!historic && !knownDead) {
+    run(
+      "insert or replace into protected_people(id,source) values(?,?)",
+      id,
+      source,
+    );
+    return;
+  }
+  run("delete from protected_people where id=?", id);
   const facts = [];
   for (const [p, arr] of Object.entries(cs)) {
     if (!fields[p] && !family[p]) continue;

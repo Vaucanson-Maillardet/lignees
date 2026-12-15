@@ -46,3 +46,4 @@ END;
 CREATE TRIGGER IF NOT EXISTS queue_leave AFTER DELETE ON queue WHEN OLD.state='pending' BEGIN
  INSERT INTO queue_events(at,actor,delta,total) VALUES(unixepoch(),OLD.id,-1,coalesce((SELECT total FROM queue_events ORDER BY seq DESC LIMIT 1),(SELECT total FROM queue_samples ORDER BY at DESC LIMIT 1))-1);
 END;
+CREATE TABLE IF NOT EXISTS protected_people(id TEXT PRIMARY KEY,source TEXT NOT NULL);
