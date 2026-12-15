@@ -4,6 +4,22 @@ import { liveServer } from "./server.mjs";
 import { once } from "node:events";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
+import { cpu, overloaded } from "./collect.mjs";
+import { freemem, totalmem, setPriority, constants } from "node:os";
+try {
+  setPriority(0, constants.priority.PRIORITY_BELOW_NORMAL);
+} catch {}
+let last = cpu();
+async function lowImpact() {
+  for (;;) {
+    await wait(2500);
+    const now = cpu();
+    const busy = 1 - (now[0] - last[0]) / Math.max(1, now[1] - last[1]);
+    last = now;
+    if (!overloaded(busy, freemem(), totalmem())) return;
+    await wait(5000);
+  }
+}
 const [file, folder] = process.argv.slice(2);
 const server = await liveServer(file);
 server.listen(0, "127.0.0.1");
@@ -48,10 +64,11 @@ try {
     const all = await (await fetch(base + "/api/catalog")).json();
     const pending = all.filter((p) => !seen.has(p.id));
     await page.evaluate(async () => {
-      graph = await api("forest");
+      graph = await api("forest", { masked: 1 });
+      catalog = directoryRows(graph, []);
     });
     for (const item of pending) {
-      await wait(2500);
+      await lowImpact();
       const thorough = checked >= next;
       const issues = await page.evaluate(
         async ({ id, thorough }) => {
@@ -107,7 +124,7 @@ try {
                 loadWorld();
                 places = await api("map", { id });
               }
-              if (view === "catalog") catalog = await api("catalog");
+
               reset();
               await new Promise(requestAnimationFrame);
               while (busyLayout || renderFrame)
@@ -121,7 +138,12 @@ try {
               verify(!stage.innerHTML.includes("NaN"), "geometry " + view);
               if (view === "catalog")
                 verify(
-                  stage.querySelectorAll("[data-id]").length === catalog.length,
+                  stage.querySelectorAll("[data-id],[data-locked]").length +
+                    [...stage.querySelectorAll("[data-cluster]")].reduce(
+                      (n, c) => n + Number(c.dataset.cluster),
+                      0,
+                    ) ===
+                    catalog.length,
                   "catalog",
                 );
             }
@@ -157,7 +179,7 @@ try {
             checked,
           }) + "\n",
         );
-      if (checked % 100 === 0)
+      if (issues.length || checked % 100 === 0)
         console.log({ checked, step, errors: errors.length, first: errors[0] });
     }
     console.log(
