@@ -2,7 +2,70 @@ import { DatabaseSync, backup } from "node:sqlite";
 import { setTimeout as wait } from "node:timers/promises";
 import { rename, copyFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-export async function saveSnapshot(db, file) {
+import { plan } from "./collect.mjs";
+import { lotPlan } from "./campaign.mjs";
+
+function probe(file) {
+  const copy = new DatabaseSync(file);
+  try {
+    copy.exec("BEGIN IMMEDIATE");
+    const has = (table) =>
+      !!copy
+        .prepare("select 1 from sqlite_master where type='table' and name=?")
+        .get(table);
+    if (has("leases") && copy.prepare("select 1 from leases limit 1").get())
+      throw Error("Réservation temporaire dans la sauvegarde");
+    if (has("campaign")) {
+      const tasks = [];
+      for (const { lot } of copy
+        .prepare("select distinct lot from campaign order by lot")
+        .iterate()) {
+        const next = lotPlan(copy, lot).next();
+        if (next) tasks.push([lot, next.id]);
+      }
+      return { mode: "campaign", tasks };
+    }
+    const work = plan(copy);
+    if (
+      copy
+        .prepare(
+          "select 1 from frontier f left join walks w using(source,root) where f.source='wikidata' and w.state is not 'active' limit 1",
+        )
+        .get()
+    )
+      throw Error("Branche de reprise incohérente");
+    // Skip already completed entries exactly as the collector does, without
+    // contacting any source. All changes, including the lease, are rolled back.
+    let task;
+    do {
+      task = work.next();
+    } while (task === false);
+    if (
+      !task &&
+      copy.prepare("select 1 from queue where state='pending' limit 1").get()
+    )
+      throw Error("Pistes en attente inaccessibles");
+    return {
+      mode: "tree",
+      task: task && [task.root, task.id, task.depth, task.seq],
+    };
+  } finally {
+    try {
+      if (copy.isTransaction) copy.exec("ROLLBACK");
+    } finally {
+      copy.close();
+    }
+  }
+}
+function checkResume(file) {
+  const first = probe(file);
+  if (JSON.stringify(first) !== JSON.stringify(probe(file)))
+    throw Error("Reprise non reproductible");
+  return first.mode === "campaign"
+    ? { mode: first.mode, lots: first.tasks.length }
+    : { mode: first.mode, pending: !!first.task, depth: first.task?.[2] };
+}
+export async function saveSnapshot(db, file, report = () => {}) {
   await backup(db, file + ".partial", { rate: 512 });
   const copy = new DatabaseSync(file + ".partial");
   let last;
@@ -27,7 +90,9 @@ export async function saveSnapshot(db, file) {
   } finally {
     copy.close();
   }
+  const result = checkResume(file + ".partial");
   await rename(file + ".partial", file);
+  report(result);
 
   return last;
 }
@@ -49,7 +114,9 @@ if (
         Math.floor(count / 500) > Math.floor(last / 500)
       ) {
         const file = path + ".snapshot-" + Date.now();
-        last = await saveSnapshot(db, file);
+        last = await saveSnapshot(db, file, (result) =>
+          console.log("Reprise vérifiée", result),
+        );
         console.log(last, db.prepare("select count(*) n from queue").get().n);
         try {
           await copyFile(path + ".addresses.json", file + ".addresses.json");
