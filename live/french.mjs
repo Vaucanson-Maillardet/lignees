@@ -1,4 +1,4 @@
-import { consistentDate } from "./date.mjs";
+import { consistentDate, normalizeComparisons } from "./date.mjs";
 const titles = new Map(
   Object.entries({
     "half-brother": "Demi-frère",
@@ -445,20 +445,32 @@ export function datesOf(facts, kind, old) {
   );
 }
 export function cleanDates(db) {
-  const rows = db.prepare("select id,birth,death,facts from people").all();
+  const saveFacts = db.prepare("update people set facts=? where id=?");
   const update = db.prepare("update people set birth=?,death=? where id=?");
   const signal = db.prepare("insert into changes(id) values(?)");
   let changed = 0,
     conflicts = 0;
-  for (const row of rows) {
-    const facts = JSON.parse(row.facts);
-    const birth = datesOf(facts, "birth", row.birth),
-      death = datesOf(facts, "death", row.death);
-    if (birth && death && parseInt(birth) > parseInt(death)) conflicts++;
-    if (birth === row.birth && death === row.death) continue;
-    update.run(birth, death, row.id);
-    signal.run(row.id);
-    changed++;
+  const scan = db.prepare(
+    "select rowid as cursor,id,birth,death,facts from people where rowid>? order by rowid limit 100",
+  );
+  let cursor = -1;
+  for (;;) {
+    const batch = scan.all(cursor);
+    if (!batch.length) break;
+    for (const row of batch) {
+      cursor = row.cursor;
+      const facts = JSON.parse(row.facts);
+      const birth = datesOf(facts, "birth", row.birth),
+        death = datesOf(facts, "death", row.death);
+      if (birth && death && parseInt(birth) > parseInt(death)) conflicts++;
+      const adjusted = normalizeComparisons(facts, { birth, death });
+      if (birth === row.birth && death === row.death && !adjusted) continue;
+      if (adjusted) saveFacts.run(JSON.stringify(facts), row.id);
+      if (birth !== row.birth || death !== row.death)
+        update.run(birth, death, row.id);
+      signal.run(row.id);
+      changed++;
+    }
   }
   return { changed, conflicts };
 }

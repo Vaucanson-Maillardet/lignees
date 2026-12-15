@@ -619,7 +619,7 @@ function forestCard(p, x, y, k, active, angle = 0) {
     '<text fill="' +
     (active ? "#d9ece2" : "#546f62") +
     '" font-size="13" y="32">' +
-    esc(life(p)) +
+    esc(cardYears(p)) +
     "</text>";
   return (
     '<g role="button" aria-label="' +

@@ -84,3 +84,9 @@ Un registre fictif indique « Jeanne Marie Lorme, née à Val-des-Pins en mars 1
 - [ ] Confidentialité, licences, doublons, chronologie et sens des filiations contrôlés.
 - [ ] Les pistes nouvelles restent dans la file. Les incertitudes sont indiquées à la personne chargée de la révision.
 - [ ] Dans GitHub, transmettre uniquement le numéro de lot, son état et les totaux autorisés par le [guide de campagne](../campagnes/atlas-2026-12-15/README.md). Ne joindre aucune donnée familiale ou pièce nominative.
+
+## Dates et comparaison des notices
+
+Conserver la précision, le calendrier et les qualificatifs de chaque déclaration. Pour une date principale, si toutes les déclarations actives de même précision et valeur la qualifient d’incertaine, afficher la réserve sur la fiche et dans la chronologie. La carte compacte utilise le signe ≈. Le qualificatif [vers](https://www.wikidata.org/wiki/Q5727902) ne fixe aucun intervalle numérique. Ne pas en inventer. Une mention de calendrier seule ne rend pas la date approximative.
+
+Pour le GND, deux dates identiques concordent. Une année et une date plus détaillée dans cette même année sont compatibles. Une différence appelle une vérification des sources et des calendriers. La notice ne remplace jamais automatiquement la déclaration initiale. La normalisation élimine les répétitions identiques d’une même notice, en conservant les dates de consultation distinctes et les divergences.

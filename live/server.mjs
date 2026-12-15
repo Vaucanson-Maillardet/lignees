@@ -3,7 +3,12 @@ import { quality, support } from "./quality.mjs";
 import { randomUUID } from "node:crypto";
 import { frenchName, frenchText, needsFrench } from "./french.mjs";
 import { metrics, contributors } from "./metrics.mjs";
-import { consistentDate } from "./date.mjs";
+import {
+  consistentDate,
+  dateIndex,
+  dateNote,
+  normalizeComparisons,
+} from "./date.mjs";
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
@@ -113,7 +118,9 @@ function reader(db, wasm, addresses) {
     if (!cache.has(query)) cache.set(query, db.prepare(query));
     return cache.get(query);
   }
+  const notes = dateIndex(db);
   function resolveDates(row) {
+    notes.apply(row);
     if (!row || (row.birth && row.death)) return row;
     const facts = JSON.parse(
       row.facts ?? sql("SELECT facts FROM people WHERE id=?").get(row.id).facts,
@@ -265,7 +272,11 @@ function reader(db, wasm, addresses) {
       facts,
       links: near(id).map((e) => ({ ...e, other: person(opposite(e, id)) })),
     };
-    for (const f of facts) f.support = support(f);
+    normalizeComparisons(facts, profile);
+    for (const f of facts) {
+      f.support = support(f);
+      f.dateNote = dateNote(f);
+    }
     return { ...profile, quality: quality(profile) };
   }
   let index, version;
@@ -372,6 +383,7 @@ function reader(db, wasm, addresses) {
   }
   const displayNames = new Map();
   function local(row) {
+    notes.apply(row);
     if (!row?.name) return row;
     if (!displayNames.has(row.name)) {
       if (displayNames.size > 20000) displayNames.clear();
@@ -381,6 +393,19 @@ function reader(db, wasm, addresses) {
     return row;
   }
   function api(route, q) {
+    if (
+      [
+        "/api/forest",
+        "/api/catalog",
+        "/api/graph",
+        "/api/person",
+        "/api/path",
+        "/api/map",
+        "/api/search",
+        "/api/history",
+      ].includes(route)
+    )
+      notes.refresh(revision());
     const data = rawApi(route, q);
     if (
       q.get("masked") === "1" &&

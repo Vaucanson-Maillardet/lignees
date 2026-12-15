@@ -64,14 +64,27 @@ function euro(value) {
     [day, month, String(n)].filter((v) => v && v !== "00").join("/") + suffix
   );
 }
+function qualifiedDate(value, note) {
+  if (!value) return "";
+  return (note ? note + " " : "") + euro(value);
+}
 const life = (p) =>
   p.birth && p.death
-    ? euro(year(p.birth)) + " – " + euro(year(p.death))
+    ? qualifiedDate(year(p.birth), p.birthNote) +
+      " – " +
+      qualifiedDate(year(p.death), p.deathNote)
     : p.birth
-      ? "° " + euro(year(p.birth))
+      ? "° " + qualifiedDate(year(p.birth), p.birthNote)
       : p.death
-        ? "† " + euro(year(p.death))
+        ? "† " + qualifiedDate(year(p.death), p.deathNote)
         : "Années non précisées";
+function cardYears(p) {
+  const compact = life(p).replace(/(?:Vers|Date présumée|Probablement) /g, "≈");
+  return compact.replace(
+    / (av\. J\.-C\.|ap\. J\.-C\.) – (≈?\d+) \1$/,
+    " – $2 $1",
+  );
+}
 let catalog = [],
   freeOnly = false;
 function panel(open) {
@@ -745,10 +758,11 @@ function periodLabel(f) {
 }
 function factText(f) {
   if (periodLabel(f)) return periodLabel(f);
+  if (f.kind === "archive" && f.date && f.value === f.date) return euro(f.date);
   const value = tidy(f.place?.label || f.valueFr || f.value || f.date);
   if (/^Q\d+$/.test(value)) return "Libellé à préciser";
   return ["birth", "death"].includes(f.kind)
-    ? euro(value)
+    ? qualifiedDate(value, f.dateNote)
     : ["given", "family", "birthName", "alias", "commons"].includes(f.kind)
       ? capital(value)
       : french(value);
@@ -795,6 +809,7 @@ function proof(items) {
       const notes = new Set();
       if (
         f.value &&
+        !(f.date && f.date === f.value) &&
         !/^Q\d+$/.test(f.value) &&
         norm(f.value) !== norm(factText(f)) &&
         !f.place
@@ -824,7 +839,12 @@ function proof(items) {
             )
           : "";
       const period =
-        f.date && f.kind !== "birth" && f.kind !== "death" ? duration(f) : "";
+        f.date &&
+        f.kind !== "archive" &&
+        f.kind !== "birth" &&
+        f.kind !== "death"
+          ? duration(f)
+          : "";
       return (
         '<div class="evidence"><b>' +
         esc(factText(f)) +
@@ -857,7 +877,7 @@ function fold(key, title, body, count, open = false) {
     "</details>"
   );
 }
-function eventLine(kind, title, items, date) {
+function eventLine(kind, title, items, date, noteDate) {
   if (!items.length) return "";
   const place =
     items.find(
@@ -885,7 +905,7 @@ function eventLine(kind, title, items, date) {
     esc(title) +
     "</b><time>" +
     esc(
-      euro(date) ||
+      qualifiedDate(date, noteDate) ||
         [
           ...new Set(
             items
@@ -1184,7 +1204,13 @@ function profile(p) {
   };
   const lives = ["birth", "death"]
     .map((k) =>
-      eventLine(k, titles[k], [...take(k), ...take(k + "Place")], p[k]),
+      eventLine(
+        k,
+        titles[k],
+        [...take(k), ...take(k + "Place")],
+        p[k],
+        p[k + "Note"],
+      ),
     )
     .join("");
   const graves = [
@@ -2012,7 +2038,7 @@ function node(p, x, y, k) {
         '<text fill="' +
         (active ? "#d9ece2" : "#546f62") +
         '" font-size="13" y="18">' +
-        esc(life(p)) +
+        esc(cardYears(p)) +
         "</text>";
   return (
     '<g role="button" aria-label="' +
@@ -2026,7 +2052,7 @@ function node(p, x, y, k) {
     ") scale(" +
     (k < 0.25 ? 1 : k) +
     ')"><title>' +
-    esc(p.name) +
+    esc(p.name + " · " + life(p)) +
     "</title>" +
     body +
     "</g>"
@@ -2179,7 +2205,7 @@ function timeline() {
             '" data-id="' +
             esc(e.id) +
             '"><time>' +
-            esc(euro(e.date) || "Non daté") +
+            esc(qualifiedDate(e.date, e.dateNote) || "Non daté") +
             "</time>" +
             icon(
               e.kind === "birthPlace"
@@ -2364,7 +2390,11 @@ function atlas() {
           .events.map((p) =>
             row(
               p,
-              [kinds[p.kind] || "Événement", p.label, euro(p.date)]
+              [
+                kinds[p.kind] || "Événement",
+                p.label,
+                qualifiedDate(p.date, p.dateNote),
+              ]
                 .filter(Boolean)
                 .join(" · "),
             ),

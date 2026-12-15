@@ -1,5 +1,129 @@
-export function consistentDate(values){
- const dates=values.filter(Boolean).sort((a,b)=>b.length-a.length)
- if (!dates.length) return null
- return dates.every(d=>dates[0]===d||dates[0].startsWith(d+'-'))?dates[0]:null
+export function consistentDate(values) {
+  const dates = values.filter(Boolean).sort((a, b) => b.length - a.length);
+  if (!dates.length) return null;
+  return dates.every((d) => dates[0] === d || dates[0].startsWith(d + "-"))
+    ? dates[0]
+    : null;
+}
+const qualifiers = new Map([
+  ["Q5727902", "Vers"],
+  ["Q18122778", "Date présumée"],
+  ["Q56644435", "Probablement"],
+]);
+export function dateNote(f) {
+  return f.qualifiers?.P1480?.map((v) => qualifiers.get(v.id)).find(Boolean);
+}
+export function dateNotes(facts, person) {
+  const result = {};
+  for (const k of ["birth", "death"]) {
+    if (!person[k]) continue;
+    const matches = facts.filter(
+      (f) =>
+        f.kind === k &&
+        f.date === person[k] &&
+        f.rank !== "deprecated" &&
+        f.time?.precision >= 9,
+    );
+    if (matches.length && matches.every(dateNote))
+      result[k + "Note"] = dateNote(matches[0]);
+  }
+  return result;
+}
+// Only rows with uncertain dates need to stay resident. Use published changes
+// to refresh individual entries rather than reading all statements per frame.
+export function dateIndex(db) {
+  const notes = new Map();
+  let version;
+  const filter =
+    "(instr(facts,'Q5727902') or instr(facts,'Q18122778') or instr(facts,'Q56644435'))";
+  const first = db.prepare(
+    "select id,birth,death,facts from people where " + filter,
+  );
+  const updates = db.prepare("select distinct id from changes where seq>?");
+  const one = db.prepare(
+    "select id,birth,death,facts from people where id=? and " + filter,
+  );
+  function add(p) {
+    const flags = dateNotes(JSON.parse(p.facts), p);
+    if (flags.birthNote || flags.deathNote)
+      notes.set(p.id, { flags, birth: p.birth, death: p.death });
+  }
+  return {
+    refresh(rev) {
+      if (version === rev) return;
+      if (version === undefined || rev < version) {
+        notes.clear();
+        for (const p of first.iterate()) add(p);
+      } else
+        for (const { id } of updates.iterate(version)) {
+          notes.delete(id);
+          const p = one.get(id);
+          if (p) add(p);
+        }
+      version = rev;
+    },
+    apply(row) {
+      const saved = notes.get(row?.id);
+      if (!saved) return row;
+      const { flags } = saved;
+      if (row.kind === "birthPlace" || row.kind === "deathPlace") {
+        const note =
+          row.kind === "birthPlace" ? flags.birthNote : flags.deathNote;
+        if (
+          note &&
+          row.date === saved[row.kind === "birthPlace" ? "birth" : "death"]
+        )
+          row.dateNote = note;
+      } else if ("birth" in row || "death" in row) Object.assign(row, flags);
+      return row;
+    },
+  };
+}
+export function comparisonLabel(field, ref, date) {
+  const status = !ref
+    ? "à comparer"
+    : ref === date
+      ? "concordance"
+      : ref.startsWith(date + "-") || date.startsWith(ref + "-")
+        ? "compatible"
+        : "divergence";
+  return (
+    "GND · " + (field === "birth" ? "naissance" : "décès") + " · " + status
+  );
+}
+export function normalizeComparisons(facts, row) {
+  let changed = 0;
+  for (const f of facts) {
+    if (
+      f.kind !== "archive" ||
+      !f.date ||
+      f.value !== f.date ||
+      !f.source?.startsWith("https://lobid.org/gnd/")
+    )
+      continue;
+    const match =
+      /^GND · (naissance|décès) · (?:à comparer|compatible|concordance|divergence)$/.exec(
+        f.label,
+      );
+    if (!match) continue;
+    const key = match[1] === "naissance" ? "birth" : "death";
+    const label = comparisonLabel(key, row[key], f.date);
+    if (label !== f.label) {
+      f.label = label;
+      changed++;
+    }
+  }
+  // Keep independent sources, capture dates, and contradictory statements.
+  const seen = new Set();
+  for (let i = 0; i < facts.length; i++) {
+    const f = facts[i];
+    if (f.kind !== "archive" || !f.source?.startsWith("https://lobid.org/gnd/"))
+      continue;
+    const key = JSON.stringify(f);
+    if (seen.has(key)) {
+      facts.splice(i--, 1);
+      changed++;
+    } else seen.add(key);
+  }
+  return changed;
 }

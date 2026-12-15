@@ -49,9 +49,19 @@ export function quality(p) {
   for (const l of p.links) {
     if (l.kind !== "parent" || !l.other) continue;
     const [parent, child] = l.from === p.id ? [p, l.other] : [l.other, p];
-    if (year(parent.birth) > year(child.birth))
+    if (
+      (parent.birthNote || child.birthNote) &&
+      year(parent.birth) > year(child.birth)
+    )
+      issues.add("Chronologie parent-enfant à vérifier · naissance estimée");
+    else if (year(parent.birth) > year(child.birth))
       issues.add("Parent né après son enfant");
-    if (year(parent.death) + 1 < year(child.birth))
+    if (
+      (parent.deathNote || child.birthNote) &&
+      year(parent.death) + 1 < year(child.birth)
+    )
+      issues.add("Chronologie parent-enfant à vérifier · date estimée");
+    else if (year(parent.death) + 1 < year(child.birth))
       issues.add("Enfant né plus d’un an après le décès du parent");
   }
   const missing = checks.filter((c) => !c[1]).map((c) => c[0]);

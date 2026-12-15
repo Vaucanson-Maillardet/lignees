@@ -25,3 +25,21 @@ test("Dates partielles, calendriers et filiation avant notre ère", () => {
   );
   assert.equal(support({ source: "x", refs: ["a"] }), "Références citées");
 });
+import { dateNotes } from "../live/date.mjs";
+test("Une date estimée reste distincte d’une date exacte ou d’une indication de calendrier", () => {
+  const p = { birth: "0755", death: "0822" };
+  const fact = (kind, date, id) => ({
+    kind,
+    date,
+    time: { precision: 9 },
+    qualifiers: { P1480: [{ id }] },
+  });
+  const approx = fact("birth", p.birth, "Q5727902");
+  assert.deepEqual(
+    dateNotes([approx, fact("death", p.death, "Q26877143")], p),
+    { birthNote: "Vers" },
+  );
+  assert.deepEqual(dateNotes([approx, { ...approx, qualifiers: {} }], p), {});
+  assert.deepEqual(dateNotes([{ ...approx, rank: "deprecated" }], p), {});
+  assert.deepEqual(dateNotes([fact("birth", "0754", "Q5727902")], p), {});
+});

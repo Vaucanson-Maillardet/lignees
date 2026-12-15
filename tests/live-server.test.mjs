@@ -320,3 +320,34 @@ test("Le graphique distingue les reclassements, les identités à revoir et les 
   assert.ok(events.every((e) => e.id === null));
   assert.doesNotMatch(JSON.stringify(events), /secret|prive|system:legacy/);
 });
+test("Dates approximatives sur les vues et retrait après correction", async (t) => {
+  const { db, get } = await fixture(t);
+  const f = {
+    kind: "birth",
+    date: "1810-06",
+    time: { precision: 10 },
+    qualifiers: { P1480: [{ id: "Q5727902" }] },
+  };
+  db.prepare(
+    "update people set facts=json_insert(facts,'$[#]',json(?)) where id='s1'",
+  ).run(JSON.stringify(f));
+  db.exec("insert into changes(id) values('s1')");
+  for (const route of [
+    "forest",
+    "catalog",
+    "search?q=etoile",
+    "person?id=s1",
+    "history?id=s1",
+    "map?id=s1",
+  ]) {
+    const data = await get(route);
+    const p = (data.people || (Array.isArray(data) ? data : [data])).find(
+      (r) => r.id === "s1",
+    );
+    assert.equal(p?.birthNote || p?.dateNote, "Vers", route);
+  }
+  db.exec(
+    "update people set facts='[]' where id='s1'; insert into changes(id) values('s1')",
+  );
+  assert.equal((await get("person?id=s1")).birthNote, undefined);
+});
