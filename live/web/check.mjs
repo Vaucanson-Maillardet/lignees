@@ -766,7 +766,14 @@ try {
       const individual = await $("#stage [data-id]").count();
       expect(individual).toBeGreaterThan(0);
       expect(individual).toBeLessThanOrEqual(3000);
-      await page.evaluate(() => {
+      // Keep local runs light. Run the larger connected tree once on the CI runner.
+      const size =
+        width === 1280 &&
+        (process.env.GITHUB_ACTIONS === "true" ||
+          process.env.LIGNEES_TEST_MILLION === "1")
+          ? 1000000
+          : 100000;
+      await page.evaluate((size) => {
         function family(n) {
           const people = Array.from({ length: n }, (_, i) => ({
             id: "s" + i,
@@ -787,18 +794,20 @@ try {
           return { people, links };
         }
         follow(false);
-        graph = family(100000);
+        graph = family(size);
         selected = "s0";
         tab = "tree";
         zoomToSelection = false;
         window.layoutStart = performance.now();
         reset();
-      });
+      }, size);
       await page.waitForFunction(
         () =>
           !busyLayout &&
           landscape?.components[0]?.descent &&
           stage.querySelector("[data-cluster]"),
+        null,
+        { timeout: 90000 },
       );
       const overview = await page.evaluate(() => ({
         ms: Math.round(performance.now() - window.layoutStart),
@@ -810,7 +819,7 @@ try {
         failedWorker,
       }));
       console.log("Descendance synthétique", overview);
-      expect(overview.count).toBe(100000);
+      expect(overview.count).toBe(size);
       expect(overview.failedWorker).toBe(false);
       await $("#stage [data-cluster]").first().press("Enter");
       await page.waitForFunction(
@@ -837,12 +846,37 @@ try {
           await page.evaluate(() => /NaN|Infinity/.test(stage.innerHTML)),
         ).toBe(false);
       }
+      const leaf = await page.evaluate(async () => {
+        const start = performance.now();
+        selected = "s" + (graph.people.length - 2);
+        tab = "tree";
+        zoomToSelection = true;
+        reset();
+        await new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+        return {
+          ms: Math.round(performance.now() - start),
+          selected: !!stage.querySelector('[data-id="' + selected + '"]'),
+          visible: stage.querySelectorAll("[data-id]").length,
+          parents: stage.querySelectorAll("[data-parents]").length,
+          strong: !!stage.querySelector('path[stroke-width="4.4"]'),
+          failedWorker,
+        };
+      });
+      console.log("Zoom sur le dernier enfant", leaf);
+      expect(leaf.selected && leaf.strong && !leaf.failedWorker).toBe(true);
+      expect(leaf.visible).toBeLessThan(500);
+      expect(leaf.parents).toBeGreaterThan(0);
       // Exercise the general solver in an actual worker. A stack overflow
       // here used to trigger a silent retry on the browser's main thread.
       if (width === 1280) {
         await page.evaluate(() => {
-          const links = graph.links.slice();
-          for (let i = 8; i < graph.people.length - 4; i += 94) {
+          // Retain the first 50 000 couples, one marriage per pair and
+          // two parent links per non-root pair.
+          const people = graph.people.slice(0, 100000);
+          const links = graph.links.slice(0, (3 * people.length) / 2 - 2);
+          for (let i = 8; i < people.length - 4; i += 94) {
             links.push(
               { from: "s" + i, to: "s" + (i + 3), kind: "divorce" },
               {
@@ -852,7 +886,7 @@ try {
               },
             );
           }
-          graph = { people: graph.people, links };
+          graph = { people, links };
           selected = "s99998";
           tab = "tree";
           zoomToSelection = false;
