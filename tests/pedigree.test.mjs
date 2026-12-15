@@ -345,6 +345,47 @@ test("Deux foyers intercalés retrouvent leurs liens en conservant les rangs de 
   );
 });
 
+test("Une génération large conserve l’ordre et les mêmes traits avec ou sans index", () => {
+  const load = (code) =>
+    runInNewContext(code + "\n({forestLayout,routeOverview})", {
+      isParent: (e) => e.kind === "parent",
+    });
+  const fast = load(src);
+  const linear = load(src.replaceAll("nodes.length >= 64", "false"));
+  const people = [{ id: "root", name: "R", birth: "1700" }],
+    links = [];
+  const add = (parent, id, birth) => {
+    people.push({ id, name: id, birth: String(birth) });
+    links.push({ kind: "parent", from: parent, to: id });
+  };
+  for (let i = 11; i >= 0; i--) {
+    add("root", "p" + i, 1720 + i);
+    for (let j = 5; j >= 0; j--) add("p" + i, "c" + i + "_" + j, 1760 + j);
+  }
+  const { nodes } = fast.forestLayout({ people, links }, true, true)
+    .components[0];
+  assert.equal(nodes.length, 85);
+  const at = new Map(nodes.map((n) => [n.p.id, n]));
+  for (let i = 0; i < 12; i++) {
+    if (i) assert(at.get("p" + (i - 1)).x < at.get("p" + i).x);
+    for (let j = 1; j < 6; j++)
+      assert(at.get("c" + i + "_" + (j - 1)).x < at.get("c" + i + "_" + j).x);
+  }
+  const render = (engine) => {
+    const trial = Array.from(nodes, (n) => ({
+      x: n.x,
+      y: n.y,
+      p: { id: n.p.id },
+    }));
+    const svg = engine.routeOverview(trial, links, "root");
+    assert(clearDrawing({ nodes: trial, svg }));
+    return { svg, trial };
+  };
+  const fastResult = render(fast);
+  assert.match(fastResult.svg, /data-children="12"/);
+  assert.equal(JSON.stringify(fastResult), JSON.stringify(render(linear)));
+});
+
 test("Les contrôles spatiaux couvrent les frontières de cases et les longues branches", () => {
   const nodes = Array.from({ length: 64 }, (_, i) => ({ x: i * 210, y: 1000 }));
   const path = (d) =>
