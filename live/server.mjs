@@ -10,7 +10,7 @@ import {
 } from "./quality.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { frenchName, frenchText, needsFrench } from "./french.mjs";
-import { metrics, contributors } from "./metrics.mjs";
+import { metrics, contributors, treeSummary } from "./metrics.mjs";
 import {
   consistentDate,
   dateIndex,
@@ -167,6 +167,15 @@ function reader(db, wasm, addresses) {
       checkedRevision = rev;
     }
     return checks;
+  }
+  let summaryFor, summary;
+  function treeStats() {
+    const current = lineage();
+    if (current !== summaryFor) {
+      summary = treeSummary(db, current);
+      summaryFor = current;
+    }
+    return summary;
   }
   function drawable(links) {
     const current = lineage();
@@ -438,6 +447,7 @@ function reader(db, wasm, addresses) {
       linked.add(to);
       if (!catalog) data.links.push({ from, to, kind });
     }
+    if (catalog) for (const p of people) if (linked.has(p.id)) p.isolated = 0;
     const cards = Array.from(hidden.values(), (id) => ({
       id,
       masked: true,
@@ -598,8 +608,41 @@ function reader(db, wasm, addresses) {
         return stats();
       case "/api/contributors":
         return contributors(db);
-      case "/api/metrics":
-        return metrics(db, q.get("kind") === "links");
+      case "/api/metrics": {
+        const summary = treeStats(),
+          relations = q.get("kind") === "links";
+        const result = metrics(
+          db,
+          relations,
+          summary,
+          q.get("masked") === "1"
+            ? withLocks({ people: [], links: [] }, false, true)
+            : undefined,
+        );
+        if (relations && q.has("reviewOffset")) {
+          const size = 10;
+          const page = Math.min(
+            Math.max(
+              0,
+              Math.floor((Number(q.get("reviewOffset")) || 0) / size),
+            ),
+            Math.max(0, Math.ceil(summary.excluded / size) - 1),
+          );
+          const offset = page * size;
+          const card = (id) => {
+            const row = sql("select id,name from people where id=?").get(id);
+            return { id, name: frenchName(row.name) };
+          };
+          result.review = {
+            offset,
+            size,
+            rows: summary.reviews
+              .slice(offset, offset + size)
+              .map((r) => ({ ...r, from: card(r.from), to: card(r.to) })),
+          };
+        }
+        return result;
+      }
       case "/api/campaign": {
         if (
           !sql(
@@ -742,14 +785,15 @@ function reader(db, wasm, addresses) {
             sql('SELECT a as "from",b as "to",kind,role FROM links').all(),
           ),
         };
-      case "/api/catalog":
-        return sql(
-          "SELECT " +
-            fields +
-            ", NOT EXISTS(SELECT 1 FROM links WHERE a=people.id OR b=people.id) AS isolated FROM people ORDER BY normalized,id",
-        )
+      case "/api/catalog": {
+        const { linked } = treeStats();
+        return sql("SELECT " + fields + " FROM people ORDER BY normalized,id")
           .all()
-          .map(resolveDates);
+          .map((row) => {
+            row.isolated = Number(!linked.has(row.id));
+            return resolveDates(row);
+          });
+      }
       case "/api/person":
         return detail(id);
       case "/api/graph":

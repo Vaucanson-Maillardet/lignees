@@ -3483,19 +3483,27 @@ function openMetrics(kind) {
     '<section id="metrics">Chargement…</section>',
   );
   const box = $("#metrics");
-  let seq = 0;
+  let seq = 0,
+    reviewOffset = null;
   box.refresh = async () => {
     const token = ++seq;
     try {
       const {
         total,
         free,
+        retained,
+        review,
+        excluded,
+        anonymous,
+        anonymousLinks,
         parts,
         top,
         timeline,
         contributors = [],
       } = await api("metrics", {
         kind,
+        masked: 1,
+        ...(reviewOffset === null ? {} : { reviewOffset }),
       });
       if (!box.isConnected || seq !== token) return;
       const labels = {
@@ -3572,21 +3580,68 @@ function openMetrics(kind) {
           fmt(last.total) +
           "</small></div>";
       }
+      const reviewName = (p) =>
+        '<button data-id="' + esc(p.id) + '">' + esc(p.name) + "</button>";
+      const reviewList =
+        review && excluded
+          ? '<section id="reviewLinks">' +
+            review.rows
+              .map(
+                (r) =>
+                  '<div class="reviewPair"><div>' +
+                  reviewName(r.from) +
+                  (r.kind === "parent" ? " → " : " · ") +
+                  reviewName(r.to) +
+                  "</div><small>" +
+                  esc(labels[r.kind] || "Relation") +
+                  " · " +
+                  esc(r.reason) +
+                  "</small></div>",
+              )
+              .join("") +
+            (excluded > review.size
+              ? '<div class="reviewNav"><button id="reviewPrev" ' +
+                (review.offset ? "" : "disabled") +
+                ">Précédent</button><span>" +
+                (review.offset + 1) +
+                "–" +
+                (review.offset + review.rows.length) +
+                " / " +
+                fmt(excluded) +
+                '</span><button id="reviewNext" ' +
+                (review.offset + review.size >= excluded ? "disabled" : "") +
+                ">Suivant</button></div>"
+              : "") +
+            "</section>"
+          : "";
       box.innerHTML =
         '<div class="metricTotal"><strong>' +
         fmt(total) +
         "</strong> " +
         (links
-          ? "relations enregistrées"
-          : "fiches dont " +
-            fmt(free) +
-            " sans lien familial" +
-            (stats?.protectedCount
+          ? "relations enregistrées" +
+            (excluded
               ? " · " +
-                fmt(stats.protectedCount) +
-                " fiches privées en supplément"
-              : "")) +
+                fmt(retained) +
+                " retenues dans l’arbre · " +
+                '<button id="reviewToggle" aria-expanded="' +
+                !!review +
+                '">' +
+                fmt(excluded) +
+                " à vérifier " +
+                (review ? "▴" : "▾") +
+                "</button>"
+              : "") +
+            (anonymousLinks
+              ? " · " + fmt(anonymousLinks) + " liens privés en plus"
+              : "")
+          : "fiches publiques" +
+            (anonymous ? " · " + fmt(anonymous) + " privées" : "") +
+            " · " +
+            fmt(free) +
+            " fiches libres dans l’arbre") +
         "</div>" +
+        reviewList +
         chart +
         '<div class="metricCols"><section><h3>' +
         (links ? "Types de relations" : "Dates renseignées") +
@@ -3645,6 +3700,18 @@ function openMetrics(kind) {
               .join("") +
             "</section>"
           : "");
+      const changePage = (n) => {
+        reviewOffset = n;
+        box.refresh();
+      };
+      if ($("#reviewToggle"))
+        $("#reviewToggle").onclick = () => changePage(review ? null : 0);
+      if ($("#reviewPrev"))
+        $("#reviewPrev").onclick = () =>
+          changePage(review.offset - review.size);
+      if ($("#reviewNext"))
+        $("#reviewNext").onclick = () =>
+          changePage(review.offset + review.size);
     } catch {
       box.textContent = "Statistiques indisponibles.";
     }
