@@ -780,7 +780,40 @@ function drawingIndex(indexed) {
   }
   return visit;
 }
-function clearDrawing({ nodes, svg }, fixed = false) {
+// Twin forks are diagonal. A bounding box alone misses some crossings
+// and rejects empty corners. Keep the fast axis-aligned checks elsewhere.
+function forkConflict(a, b) {
+  const side = (s, x, y) => (s.u - s.x) * (y - s.y) - (s.v - s.y) * (x - s.x);
+  const p = side(a, b.x, b.y),
+    q = side(a, b.u, b.v),
+    r = side(b, a.x, a.y),
+    s = side(b, a.u, a.v);
+  if (p * q < 0 && r * s < 0) return true;
+  const common = (x, y) => (x === b.x && y === b.y) || (x === b.u && y === b.v);
+  const joint = common(a.x, a.y) || common(a.u, a.v);
+  if (p === 0 && q === 0 && Math.min(a.r, b.r) > Math.max(a.l, b.l))
+    return true;
+  if (a.family === b.family && joint) return false;
+  function near(line, x, y) {
+    const dx = line.u - line.x,
+      dy = line.v - line.y;
+    const t = Math.max(
+      0,
+      Math.min(
+        1,
+        ((x - line.x) * dx + (y - line.y) * dy) / (dx * dx + dy * dy),
+      ),
+    );
+    return (x - line.x - t * dx) ** 2 + (y - line.y - t * dy) ** 2 <= 36;
+  }
+  return (
+    near(a, b.x, b.y) ||
+    near(a, b.u, b.v) ||
+    near(b, a.x, a.y) ||
+    near(b, a.u, a.v)
+  );
+}
+function clearDrawing({ nodes, svg }, fixed = false, attached = null) {
   const cards = drawingIndex(nodes.length >= 64),
     segments = drawingIndex(nodes.length >= 64);
   for (const n of nodes) {
@@ -791,14 +824,26 @@ function clearDrawing({ nodes, svg }, fixed = false) {
       }
     cards(n.x, n.x, n.y, n.y, n);
   }
-  let family = 0;
+  let family = 0,
+    depth = 0,
+    parentDepth = 0;
   for (const m of svg.matchAll(
-    /<g data-parents=|<path fill="none" [^>]+?d="([^"]+)"\/>/g,
+    /<g\b[^>]*>|<\/g>|<path fill="none" [^>]+?d="([^"]+)"\/>/g,
   )) {
     if (!m[1]) {
-      family++;
+      if (m[0] === "</g>") {
+        if (depth === parentDepth) parentDepth = 0;
+        depth--;
+      } else {
+        depth++;
+        if (m[0].startsWith("<g data-parents=")) {
+          parentDepth = depth;
+          family++;
+        }
+      }
       continue;
     }
+    if (!parentDepth) family++;
     let x = 0,
       y = 0;
     for (const [, cmd, a, b] of m[1].matchAll(
@@ -811,58 +856,80 @@ function clearDrawing({ nodes, svg }, fixed = false) {
           r = Math.max(x, u),
           t = Math.min(y, v),
           d = Math.max(y, v);
+        const diagonal = x !== u && y !== v;
+        const current = { l, r, t, d, family, x, y, u, v, diagonal };
         const nearby = cards(l - 85, r + 85, t - 48, d + 48);
         for (const n of nearby) {
-          if ((x === n.x && y === n.y) || (u === n.x && v === n.y)) continue;
+          if ((x === n.x && y === n.y) || (u === n.x && v === n.y)) {
+            attached?.add(n);
+            continue;
+          }
+          if (
+            attached &&
+            diagonal &&
+            d === n.y - 48 &&
+            ((x === n.x && y === d) || (u === n.x && v === d))
+          )
+            attached.add(n);
+          // Separating axis normal to the diagonal, in addition to X and Y.
+          if (
+            diagonal &&
+            Math.abs((u - x) * (n.y - y) - (v - y) * (n.x - x)) >=
+              85 * (d - t) + 48 * (r - l)
+          )
+            continue;
           if (l < n.x + 85 && r > n.x - 85 && t < n.y + 48 && d > n.y - 48)
             return false;
         }
-        if (cmd !== "L")
-          for (const s of segments(l - 6, r + 6, t - 6, d + 6)) {
-            if (
-              family !== s.family &&
-              l <= s.r + 6 &&
-              r >= s.l - 6 &&
-              t <= s.d + 6 &&
-              d >= s.t - 6 &&
-              !nearby.some(
-                (n) =>
-                  n.x >= l &&
-                  n.x <= r &&
-                  n.y >= t &&
-                  n.y <= d &&
-                  n.x >= s.l &&
-                  n.x <= s.r &&
-                  n.y >= s.t &&
-                  n.y <= s.d,
-              )
-            )
-              return false;
-            if (l > s.r || r < s.l || t > s.d || d < s.t) continue;
-            if (l === r && s.l === s.r && Math.min(d, s.d) > Math.max(t, s.t))
-              return false;
-            if (t === d && s.t === s.d && Math.min(r, s.r) > Math.max(l, s.l))
-              return false;
-            if (
-              l === r &&
-              s.t === s.d &&
-              l > s.l &&
-              l < s.r &&
-              t < s.t &&
-              d > s.t
-            )
-              return false;
-            if (
-              t === d &&
-              s.l === s.r &&
-              t > s.t &&
-              t < s.d &&
-              l < s.l &&
-              r > s.l
-            )
-              return false;
+        for (const s of segments(l - 6, r + 6, t - 6, d + 6)) {
+          if (diagonal || s.diagonal) {
+            if (forkConflict(current, s)) return false;
+            continue;
           }
-        segments(l, r, t, d, { l, r, t, d, family });
+          if (
+            family !== s.family &&
+            l <= s.r + 6 &&
+            r >= s.l - 6 &&
+            t <= s.d + 6 &&
+            d >= s.t - 6 &&
+            !nearby.some(
+              (n) =>
+                n.x >= l &&
+                n.x <= r &&
+                n.y >= t &&
+                n.y <= d &&
+                n.x >= s.l &&
+                n.x <= s.r &&
+                n.y >= s.t &&
+                n.y <= s.d,
+            )
+          )
+            return false;
+          if (l > s.r || r < s.l || t > s.d || d < s.t) continue;
+          if (l === r && s.l === s.r && Math.min(d, s.d) > Math.max(t, s.t))
+            return false;
+          if (t === d && s.t === s.d && Math.min(r, s.r) > Math.max(l, s.l))
+            return false;
+          if (
+            l === r &&
+            s.t === s.d &&
+            l > s.l &&
+            l < s.r &&
+            t < s.t &&
+            d > s.t
+          )
+            return false;
+          if (
+            t === d &&
+            s.l === s.r &&
+            t > s.t &&
+            t < s.d &&
+            l < s.l &&
+            r > s.l
+          )
+            return false;
+        }
+        segments(l, r, t, d, current);
       }
       x = u;
       y = v;
@@ -1159,21 +1226,36 @@ function highlightLineage(layout, model, id) {
         .map((n) => [n.x + "," + n.y, n.p.id]),
     );
     c.lit = c.svg.replace(
-      /<g data-parents="(\d+)"[^>]*>.*?<\/g>/g,
+      /<g data-parents="(\d+)"[^>]*>(?:<g [^>]*>.*?<\/g>|<path [^>]*>)*<\/g>/g,
       (group, count) => {
         const paths = [
           ...group.matchAll(/ d="M([-\d.]+) ([-\d.]+) V([-\d.]+)([^"]*)"/g),
         ];
-        if (!paths.length) return group;
-        const [, cx, y, bar] = paths.shift();
+        const trunk = paths.find((p) => p[4].includes(" M"));
+        if (!trunk) return group;
+        const [, cx, y, bar] = trunk;
         const parentXs =
           count === "1"
             ? [cx]
             : group.match(/ d="M([-\d.]+) [-\d.]+ H([-\d.]+)"/)?.slice(1) || [];
         if (!parentXs.some((x) => at.has(x + "," + y))) return group;
         const xs = paths
-          .filter(([, x, , v]) => at.has(x + "," + v))
+          .filter(([, x, a, v]) => a === bar && at.has(x + "," + v))
           .map((p) => Number(p[1]));
+        const strong = (path) =>
+          path
+            .replace('stroke-width="1.8"', 'stroke-width="4.4"')
+            .replace("#709585", "#155746");
+        if (group.includes("Gémellité")) {
+          group = group.replace(
+            /<path fill="none" [^>]+?d="M([-\d.]+) [-\d.]+ L([-\d.]+) ([-\d.]+)"\/>/g,
+            (path, fork, x, v) => {
+              if (!at.has(x + "," + (+v + 48))) return path;
+              xs.push(+fork);
+              return strong(path);
+            },
+          );
+        }
         if (!xs.length) return group;
         const d =
           "M" +
@@ -1191,13 +1273,10 @@ function highlightLineage(layout, model, id) {
         return group.replace(
           /<path fill="none" [^>]+?d="M([-\d.]+) ([-\d.]+) V([-\d.]+)([^"]*)"\/>/g,
           (path, x, a, b, rest) => {
-            const strong = path
-              .replace('stroke-width="1.8"', 'stroke-width="4.4"')
-              .replace("#709585", "#155746");
-            return rest
-              ? path + strong.replace(/ d="[^"]+"/, ' d="' + d + '"')
-              : xs.includes(+x)
-                ? strong
+            return rest.includes(" M")
+              ? path + strong(path).replace(/ d="[^"]+"/, ' d="' + d + '"')
+              : a === bar && xs.includes(+x)
+                ? strong(path)
                 : path;
           },
         );

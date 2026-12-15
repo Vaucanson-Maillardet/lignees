@@ -210,6 +210,87 @@ test("Un tassement sur la rangée des enfants conserve l’ordre et la place des
   assert.equal(nodes[4].x - nodes[2].x, 212);
 });
 
+test("Les diagonales des jumeaux ne coupent ni carte ni branche, quel que soit l’ordre SVG", () => {
+  const path = (d) => '<path fill="none" stroke="green" d="' + d + '"/>';
+  const group = (d) => '<g data-parents="2">' + path(d) + "</g>";
+  const arm = group("M0 0 L200 100");
+  for (const n of [0, 64]) {
+    const nodes = Array.from({ length: n }, (_, i) => ({
+      x: i * 212,
+      y: 1000,
+    }));
+    for (const d of [
+      "M100 -10 V120",
+      "M0 100 L200 0",
+      "M40 20 L120 60",
+      "M100 54 V80",
+    ]) {
+      assert.equal(clearDrawing({ nodes, svg: group(d) + arm }), false, d);
+      assert.equal(clearDrawing({ nodes, svg: arm + group(d) }), false, d);
+    }
+    const free = group("M10 80 H100");
+    assert(clearDrawing({ nodes, svg: free + arm }));
+    assert(clearDrawing({ nodes, svg: arm + free }));
+    assert(clearDrawing({ nodes: nodes.concat({ x: 0, y: 100 }), svg: arm }));
+    assert(!clearDrawing({ nodes: nodes.concat({ x: 100, y: 50 }), svg: arm }));
+    assert(
+      clearDrawing({
+        nodes,
+        svg: group("M0 0 V10 M0 10 L100 70 M0 10 L-100 70"),
+      }),
+    );
+    assert(!clearDrawing({ nodes, svg: group("M0 0 L200 100 M100 0 V100") }));
+    assert(
+      !clearDrawing({ nodes, svg: group("M0 0 H200") + path("M100 4 V100") }),
+    );
+  }
+});
+
+test("Seuls les traits réels et les fourches de jumeaux atteignant une carte la relient", () => {
+  const nodes = [-106, 106, 318, 530].map((x) => ({ x, y: 250 }));
+  const svg =
+    '<path fill="none" stroke="green" d="M-106 202 L0 140 L106 202 M318 250 V250 M530 125 V250"/>';
+  const attached = new Set();
+  assert(clearDrawing({ nodes, svg }, false, attached));
+  assert.deepEqual([...attached], [nodes[0], nodes[1], nodes[3]]);
+});
+
+test("La lignée directe en gras traverse la fourche sans épaissir les collatéraux", () => {
+  const { forestLayout, highlightLineage } = runInNewContext(
+    src + "\n({forestLayout,highlightLineage})",
+    { isParent: (e) => e.kind === "parent" },
+  );
+  const people = ["p", "a", "b", "c"].map((id, i) => ({
+    id,
+    name: id,
+    birth: ["1800", "1830", "1830", "1833"][i],
+  }));
+  const links = ["a", "b", "c"].map((to) => ({
+    from: "p",
+    to,
+    kind: "parent",
+  }));
+  links.push({ from: "a", to: "b", kind: "twin" });
+  const model = { people, links };
+  const layout = forestLayout(model, true);
+  const c = layout.components[0];
+  assert.match(c.svg, /Gémellité/);
+  assert(clearDrawing(c));
+  const arms = () =>
+    [
+      ...c.lit.matchAll(
+        /<path [^>]+stroke-width="4.4"[^>]+ L([-\d.]+) [-\d.]+"/g,
+      ),
+    ].map((m) => Number(m[1]));
+  highlightLineage(layout, model, "a");
+  assert.deepEqual(arms(), [c.nodes.find((n) => n.p.id === "a").x]);
+  highlightLineage(layout, model, "p");
+  assert.equal(arms().length, 2);
+  highlightLineage(layout, model, "c");
+  assert.equal(arms().length, 0);
+  assert.match(c.lit, /stroke-width="4.4"/);
+});
+
 test("Les contrôles spatiaux couvrent les frontières de cases et les longues branches", () => {
   const nodes = Array.from({ length: 64 }, (_, i) => ({ x: i * 210, y: 1000 }));
   const path = (d) =>

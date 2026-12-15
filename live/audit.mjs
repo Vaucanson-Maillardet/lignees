@@ -92,7 +92,20 @@ try {
           );
           if (localLayout?.components.length) {
             const branch = localLayout.components[0];
-            verify(clearDrawing(branch), "crossing");
+            const attached = new Set();
+            const clear = clearDrawing(branch, false, attached);
+            verify(clear, "crossing");
+            if (clear && branch.nodes.length > 1)
+              verify(
+                branch.nodes.every(
+                  (n) =>
+                    attached.has(n) ||
+                    localLayout.deferred?.some(
+                      (l) => l.to === n.p.id || l.from === n.p.id,
+                    ),
+                ),
+                "detached",
+              );
             verify(
               !branch.nodes.some((n) =>
                 n.p.hiddenIds?.some((i) =>
