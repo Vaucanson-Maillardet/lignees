@@ -2363,11 +2363,71 @@ async function openWeb(id) {
       placed.push({ x, y, r });
       extent = Math.max(extent, Math.hypot(x, y) + r);
       queue.forEach((n, i) => {
+        n.weight = Math.min(4, Math.log2(1 + n.adj.size));
+        n.radius = 1.35 + 0.6 * n.weight;
         const a = i * 2.39996323,
           d = Math.sqrt(i) * 4;
         n.x = x + d * Math.cos(a) + Math.sin(n.num * 413) * 1.3;
         n.y = y + d * Math.sin(a) + Math.cos(n.num * 79) * 1.3;
       });
+      // Fixed work per layout, no physics loop while browsing.
+      if (queue.length < 2) continue;
+      const side = Math.ceil((2 * r) / 8) + 4,
+        heads = new Int32Array(side * side),
+        next = new Int32Array(queue.length);
+      for (let pass = 0; pass < 14; pass++) {
+        heads.fill(-1);
+        for (let i = 0; i < queue.length; i++) {
+          const n = queue[i];
+          if (pass < 9) {
+            let fx = (x - n.x) * 0.012 * n.weight,
+              fy = (y - n.y) * 0.012 * n.weight;
+            for (const [v, e] of n.adj) {
+              if (e.cut) continue;
+              const ax = v.x - n.x,
+                ay = v.y - n.y,
+                d = Math.hypot(ax, ay) || 1;
+              const pull =
+                (Math.min(0.14, (Math.max(0, d - 9) / d) * 0.18) *
+                  (e.family ? 1 : 0.6)) /
+                Math.sqrt(n.adj.size);
+              fx += ax * pull;
+              fy += ay * pull;
+            }
+            const scale = Math.min(1, 3 / (Math.hypot(fx, fy) || 1));
+            n.x += fx * scale;
+            n.y += fy * scale;
+          }
+          const dist = Math.hypot(n.x - x, n.y - y);
+          if (dist > r - 2) {
+            n.x = x + ((n.x - x) * (r - 2)) / dist;
+            n.y = y + ((n.y - y) * (r - 2)) / dist;
+          }
+          const cell =
+            2 +
+            Math.floor((n.x - x + r) / 8) +
+            side * (2 + Math.floor((n.y - y + r) / 8));
+          for (let row = -side; row <= side; row += side)
+            for (let k = cell + row - 1; k <= cell + row + 1; k++) {
+              for (let j = heads[k]; j >= 0; j = next[j]) {
+                const v = queue[j],
+                  ax = n.x - v.x,
+                  ay = n.y - v.y,
+                  min = n.radius + v.radius + 0.5,
+                  d2 = ax * ax + ay * ay;
+                if (d2 >= min * min) continue;
+                const d = Math.sqrt(d2) || 0.001,
+                  force = ((min - d) * 0.5) / d;
+                n.x += ax * force;
+                n.y += ay * force;
+                v.x -= ax * force;
+                v.y -= ay * force;
+              }
+            }
+          next[i] = heads[cell];
+          heads[cell] = i;
+        }
+      }
     }
     free.forEach((n, i) => {
       const a = i * 2.39996323,
@@ -2412,8 +2472,8 @@ async function openWeb(id) {
     ctx.clearRect(0, 0, w, h);
     const focus = hover || nodes.get(selected);
     for (const n of nodes.values()) {
-      n.sx = w / 2 + dx + n.x * k;
-      n.sy = h / 2 + dy + n.y * k;
+      n.sx = w / 2 + dx + n.x * k * Math.min(1.7, w / Math.min(w, h));
+      n.sy = h / 2 + dy + n.y * k * Math.min(1.4, h / Math.min(w, h));
     }
     for (const e of edges) {
       const hot = e.u === focus || e.v === focus;
@@ -2447,9 +2507,15 @@ async function openWeb(id) {
             ? 1
             : Math.min(
                 4,
-                0.45 + Math.sqrt(n.adj.size) * 0.17 + Math.log(zoom) * 0.4,
+                0.38 + n.weight ** 1.65 * 0.11 + Math.log(zoom) * 0.42,
               );
-      ctx.fillStyle = hot ? "#ffcf76" : n.free ? "#86929e" : "#ede7d7";
+      ctx.fillStyle = hot
+        ? "#ffcf76"
+        : n.free
+          ? "#86929e"
+          : n.weight > 3.6
+            ? "#fff0b9"
+            : "#ede7d7";
       ctx.globalAlpha = 0.12;
       ctx.beginPath();
       ctx.arc(x, y, r * 2.2, 0, 7);
