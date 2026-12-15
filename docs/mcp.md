@@ -1,5 +1,7 @@
 # Interroger Lignées depuis un agent
 
+Avant de créer ou compléter une fiche, appliquer le [guide de saisie des personnes et des relations](saisie.md).
+
 Le serveur MCP local communique par [stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). Il fournit les [outils de lecture](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) de l’atlas public. Le client démarre un processus Node à la demande. Le processus ne lance ni navigateur, ni collecteur, ni serveur réseau. Il ne demande aucun chemin de base et ne lit aucun fichier de données directement.
 
 ## Installation

@@ -1,5 +1,7 @@
 # Lignées
 
+Avant de créer ou compléter une fiche, appliquer le [guide de saisie des personnes et des relations](docs/saisie.md).
+
 **[Télécharger l’atlas public](https://github.com/Vaucanson-Maillardet/lignees/releases/tag/atlas-2026-12-15)** · **[Continuer l’exploration](campagnes/atlas-2026-12-15/README.md)**
 
 La première édition réunit 4 596 fiches et 8 349 relations. Les 36 626 pistes sont réparties en 367 lots. Commencer par les branches familiales Wikidata. Les données sont distribuées séparément du code.

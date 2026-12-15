@@ -1,5 +1,7 @@
 # Contrôle des propositions
 
+Avant de créer ou compléter une fiche, appliquer le [guide de saisie des personnes et des relations](saisie.md).
+
 Une personne ou un agent soumet une proposition. Le programme retourne un avis et des identifiants locaux à examiner. Il ne modifie aucun fichier. Ne pas verser ces résultats dans un dépôt public.
 
 ## Essai sur une proposition fictive
@@ -32,4 +34,4 @@ Une photo de groupe peut documenter une présence. La présence de deux personne
 
 Pour rendre une identité admissible, la règle initiale demande une archive ou deux références d’origines distinctes dont au moins un registre ou une étude. Chacune doit étayer à la fois l’identité et la naissance. Une publication sociale ne compte dans ce seuil qu’avec photo. Une référence identique ou une même empreinte connue ne comptent pas deux fois. L’authenticité et l’indépendance des pièces restent à vérifier par une personne.
 
-Les instantanés personnels acceptent les témoignages incomplets afin de préparer une recherche. Le contrôle des propositions n’est pas un verrou transactionnel sur les éditions manuelles du JSON. Le projet ne publie aucune fiche généalogique.
+Les instantanés personnels acceptent les témoignages incomplets afin de préparer une recherche. Le contrôle des propositions n’est pas un verrou transactionnel sur les éditions manuelles du JSON. Le formulaire ne publie aucune fiche. Les éditions publiques de l’atlas suivent un parcours distinct.

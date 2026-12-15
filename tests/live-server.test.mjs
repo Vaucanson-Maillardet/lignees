@@ -222,6 +222,15 @@ test(
       .map((line) => JSON.parse(line));
     assert.equal(rows.length, 11);
     assert.equal(rows[0].result.protocolVersion, "2025-11-25");
+    for (const term of [
+      "lecture seule",
+      "doublons",
+      "source précise",
+      "fiche libre",
+      "docs/saisie.md",
+      "données privées",
+    ])
+      assert.ok(rows[0].result.instructions.includes(term));
     assert.equal(rows[1].result.tools.length, 7);
     assert(rows[1].result.tools.every((t) => t.annotations.readOnlyHint));
     const data = rows.slice(2, 9).map((r) => {
