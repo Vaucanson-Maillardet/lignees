@@ -18,14 +18,26 @@ test("Lots versionnés et réservations strictes", () => {
   assert.throws(() => parseReservation("@test active extra"));
   assert.equal(parseReservation("@test active").owner, "@test");
   assert.throws(() => reservation("../1"));
-  for (const f of readdirSync(
-    new URL("../campagnes/atlas-2026-12-15/", import.meta.url),
-  )) {
-    if (f === "README.md") continue;
-    assert.match(f, /^[1-9]\d*\.txt$/);
-    const lot = Number(f.split(".")[0]);
-    assert.ok(lot <= 367);
-    assert.ok(reservation(lot));
+  const active = new Set();
+  for (const [version, total] of [
+    ["atlas-2026-12-15", 367],
+    ["atlas-2e618eeb079b", 382],
+  ]) {
+    for (const f of readdirSync(
+      new URL("../campagnes/" + version + "/", import.meta.url),
+    )) {
+      if (f === "README.md") continue;
+      assert.match(f, /^[1-9]\d*\.txt$/);
+      const lot = Number(f.split(".")[0]);
+      assert.ok(lot <= total);
+      const claim = reservation(lot, version);
+      assert.ok(claim);
+      if (claim.state === "active") {
+        const owner = claim.owner.toLowerCase();
+        assert.ok(!active.has(owner), "Un seul lot actif par compte");
+        active.add(owner);
+      }
+    }
   }
 });
 test("Projection publique, ordre familial et reprise bornée sans réseau", () => {

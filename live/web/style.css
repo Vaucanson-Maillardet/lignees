@@ -1013,6 +1013,12 @@ details summary {
 .relative .row > svg {
   display: none !important;
 }
+.kinWarning {
+  grid-column: 1 / -1;
+  margin: 0 0 6px 40px;
+  color: #924318;
+  font-size: 12px;
+}
 .kinProof summary {
   justify-content: center;
   min-height: 32px;

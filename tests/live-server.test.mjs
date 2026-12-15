@@ -434,3 +434,73 @@ test("Synchronisation · changements groupés, redémarrage, protection et rattr
     /secret-id|secret-source/,
   );
 });
+test("Un décalage calendaire possible reste à vérifier et conserve la source et la date originales", async (t) => {
+  const { get, db } = await fixture(t);
+  const facts = [
+    {
+      kind: "birth",
+      date: "1908-12-30",
+      time: {
+        precision: 11,
+        calendarmodel: "http://www.wikidata.org/entity/Q1985786",
+      },
+    },
+    { kind: "birthPlace", target: "place" },
+    {
+      kind: "archive",
+      label: "GND · naissance · divergence",
+      date: "1909-01-12",
+      value: "1909-01-12",
+      source: "https://lobid.org/gnd/123.json",
+    },
+  ];
+  db.prepare("update people set birth=?,facts=? where id='s1'").run(
+    facts[0].date,
+    JSON.stringify(facts),
+  );
+  db.exec("insert into changes(id) values ('s1')");
+  const p = await get("person?id=s1");
+  assert.equal(p.birth, "1908-12-30");
+  assert.equal(p.birthGregorian, "1909-01-12");
+  assert.equal(p.facts[2].label, "GND · naissance · calendrier à vérifier");
+  assert.deepEqual(p.quality.issues, ["Calendrier de naissance à vérifier"]);
+  for (const mode of ["map", "history"]) {
+    const [event] = await get(mode + "?id=s1");
+    assert.equal(event.date, p.birth);
+    assert.equal(event.gregorian, p.birthGregorian);
+  }
+  assert.equal(
+    db.prepare("select facts from people where id='s1'").get().facts,
+    JSON.stringify(facts),
+  );
+  facts[0].time.calendarmodel = "http://www.wikidata.org/entity/Q1985727";
+  db.prepare("update people set facts=? where id='s1'").run(
+    JSON.stringify(facts),
+  );
+  db.exec("insert into changes(id) values ('s1')");
+  assert.deepEqual((await get("person?id=s1")).quality.issues, [
+    "Dates de naissance divergentes",
+  ]);
+  assert.equal((await get("history?id=s1"))[0].gregorian, undefined);
+});
+test("Une alerte de filiation identifie le lien concerné et préserve ses sources distinctes", async (t) => {
+  const { get, db } = await fixture(t);
+  const extra = "https://www.wikidata.org/w/index.php?oldid=123#Q1$abc";
+  db.prepare("UPDATE links SET evidence=? WHERE a='s1' and b='s3'").run(
+    JSON.stringify([
+      { source: extra },
+      { source: extra },
+      { source: "secret" },
+    ]),
+  );
+  db.exec(
+    "update people set birth='1805' where id='s3';insert into changes(id) values ('s3')",
+  );
+  const child = await get("person?id=s3");
+  const suspect = child.links.find((l) => l.from === "s1");
+  assert.deepEqual(suspect.sources, ["sourceA", extra]);
+  assert.equal(suspect.warning, "Parent né après son enfant");
+  assert.equal(child.links.find((l) => l.from === "s2").warning, undefined);
+  assert.equal((await get("person?id=s1")).links[0].warning, suspect.warning);
+  assert.equal((await get("forest")).links[0].sources, undefined);
+});

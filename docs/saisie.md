@@ -98,3 +98,9 @@ Sur la base de collecte publique uniquement, lancer `node live/bnf.mjs CHEMIN_SQ
 Écarter les fiches protégées et les identités en révision avant toute requête. Vérifier l’identifiant BnF (P268) et la présence du même identifiant VIAF (P214) sur la notice BnF de personne. Si plusieurs codes BnF sont candidats ou si le code est partagé dans le lot, laisser le rapprochement en attente. Ne jamais déduire une parenté de ce rapprochement.
 
 Conserver chaque date exploitable avec sa précision, le lien ARK et la date de récupération. Une divergence appelle une vérification humaine. La date principale reste inchangée. Les métadonnées de la Bibliothèque nationale de France sont sous [Licence Ouverte](https://data.bnf.fr/licence). Conserver le fichier SOURCES.md de l’édition et les champs source et captured de chaque fait lors de la redistribution.
+
+### Dates juliennes et alertes de filiation
+
+- Garder le jour, la précision et le calendrier déclarés par la source. Pour un jour julien exact à partir du 5 octobre 1582 julien, le lecteur calcule un équivalent grégorien pour le tri. La fiche conserve le jour d’origine et indique la conversion. Voir les [conventions de Wikidata](https://www.wikidata.org/wiki/Help:Dates) et les [règles de calcul des années bissextiles](https://aa.usno.navy.mil/faq/calendars).
+- Ne pas convertir les dates approximatives, partielles ou attribuées à plusieurs calendriers. Si une notice d’autorité sans calendrier explicite donne exactement le jour grégorien calculé, signaler « calendrier à vérifier ». Conserver les deux déclarations en attendant une preuve.
+- Pour chaque alerte parent-enfant, consulter les références du lien dans les deux sens et celles des dates. Examiner notamment les homonymes, le sens de la relation, les dates approximatives et les adoptions. Ne jamais inverser ou supprimer un lien sur la seule base de ce contrôle.

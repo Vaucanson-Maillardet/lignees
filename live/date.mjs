@@ -13,6 +13,26 @@ const qualifiers = new Map([
 export function dateNote(f) {
   return f.qualifiers?.P1480?.map((v) => qualifiers.get(v.id)).find(Boolean);
 }
+// Compare modern day-precision Julian dates without rewriting source values.
+// A century changes the offset in March. Date.UTC also carries Julian 29 Feb
+// through non-leap Gregorian centuries and handles the December rollover.
+export function julianToGregorian(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match || value < "1582-10-05") return;
+  const [y, m, d] = match.slice(1).map(Number);
+  if (
+    m < 1 ||
+    m > 12 ||
+    d < 1 ||
+    d >
+      [31, y % 4 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]
+  )
+    return;
+  const century = Math.floor((m < 3 ? y - 1 : y) / 100);
+  const delta = century - Math.floor(century / 4) - 2;
+  const converted = new Date(Date.UTC(y, m - 1, d + delta)).toISOString();
+  if (!converted.startsWith("+")) return converted.slice(0, 10);
+}
 export function dateNotes(facts, person) {
   const result = {};
   for (const k of ["birth", "death"]) {
@@ -24,18 +44,32 @@ export function dateNotes(facts, person) {
         f.rank !== "deprecated" &&
         f.time?.precision >= 9,
     );
+    if (
+      matches.length &&
+      matches.every(
+        (f) =>
+          f.time.precision === 11 &&
+          f.time.calendarmodel?.endsWith("/Q1985786") &&
+          !f.time.before &&
+          !f.time.after &&
+          !f.qualifiers?.P1480?.length,
+      )
+    ) {
+      const converted = julianToGregorian(person[k]);
+      if (converted) result[k + "Gregorian"] = converted;
+    }
     if (matches.length && matches.every(dateNote))
       result[k + "Note"] = dateNote(matches[0]);
   }
   return result;
 }
-// Only rows with uncertain dates need to stay resident. Use published changes
+// Only rows with uncertain or Julian dates need to stay resident. Use published changes
 // to refresh individual entries rather than reading all statements per frame.
 export function dateIndex(db) {
   const notes = new Map();
   let version;
   const filter =
-    "(instr(facts,'Q5727902') or instr(facts,'Q18122778') or instr(facts,'Q56644435'))";
+    "(instr(facts,'Q5727902') or instr(facts,'Q18122778') or instr(facts,'Q56644435') or instr(facts,'Q1985786'))";
   const first = db.prepare(
     "select id,birth,death,facts from people where " + filter,
   );
@@ -45,7 +79,7 @@ export function dateIndex(db) {
   );
   function add(p) {
     const flags = dateNotes(JSON.parse(p.facts), p);
-    if (flags.birthNote || flags.deathNote)
+    if (Object.keys(flags).length)
       notes.set(p.id, { flags, birth: p.birth, death: p.death });
   }
   return {
@@ -74,6 +108,9 @@ export function dateIndex(db) {
           row.date === saved[row.kind === "birthPlace" ? "birth" : "death"]
         )
           row.dateNote = note;
+        const key = row.kind === "birthPlace" ? "birth" : "death";
+        if (row.date === saved[key] && flags[key + "Gregorian"])
+          row.gregorian = flags[key + "Gregorian"];
       } else if ("birth" in row || "death" in row) Object.assign(row, flags);
       return row;
     },
@@ -137,4 +174,29 @@ export function normalizeComparisons(facts, row) {
     } else seen.add(key);
   }
   return changed;
+}
+
+// Derived presentation only. GND and BnF do not guarantee a calendar here.
+export function calendarReview(facts, person) {
+  for (const f of facts) {
+    if (
+      f.kind !== "archive" ||
+      !isAuthority(f.source) ||
+      f.rank === "deprecated" ||
+      !f.date ||
+      f.time?.calendarmodel
+    )
+      continue;
+    for (const [key, label] of [
+      ["birth", "naissance"],
+      ["death", "décès"],
+    ]) {
+      if (
+        f.date === person[key + "Gregorian"] &&
+        f.label?.endsWith(" · " + label + " · divergence")
+      ) {
+        f.label = f.label.replace(/divergence$/, "calendrier à vérifier");
+      }
+    }
+  }
 }

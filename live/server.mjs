@@ -1,5 +1,5 @@
 import { branchPicks } from "./branches.mjs";
-import { quality, support } from "./quality.mjs";
+import { quality, support, chronologyIssue } from "./quality.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { frenchName, frenchText, needsFrench } from "./french.mjs";
 import { metrics, contributors } from "./metrics.mjs";
@@ -8,6 +8,7 @@ import {
   dateIndex,
   dateNote,
   normalizeComparisons,
+  calendarReview,
 } from "./date.mjs";
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
@@ -272,9 +273,27 @@ function reader(db, wasm, addresses) {
     const profile = {
       ...resolveDates(row),
       facts,
-      links: near(id).map((e) => ({ ...e, other: person(opposite(e, id)) })),
+      links: sql("SELECT " + edges + ",evidence FROM links WHERE a=? OR b=?")
+        .all(id, id)
+        .map(({ evidence, ...e }) => {
+          const sources = [
+            ...new Set([
+              e.source,
+              ...JSON.parse(evidence || "[]")
+                .map((v) => v.source)
+                .filter((url) =>
+                  /^https:\/\/www\.wikidata\.org\/w\/index\.php\?oldid=\d+#[qQ]\d+\$[\w-]+$/.test(
+                    url,
+                  ),
+                ),
+            ]),
+          ];
+          return { ...e, sources, other: person(opposite(e, id)) };
+        }),
     };
+    for (const l of profile.links) l.warning = chronologyIssue(profile, l);
     normalizeComparisons(facts, profile);
+    calendarReview(facts, profile);
     for (const f of facts) {
       f.support = support(f);
       f.dateNote = dateNote(f);

@@ -813,6 +813,7 @@ function proof(items) {
         f.target || norm(factText(f)),
         f.date,
         f.end,
+        f.rank === "deprecated",
         // Les dates modernes sans calendrier explicite peuvent être regroupées
         // avec une date grégorienne identique. Garder les autres calendriers.
         Number(f.date?.slice(0, 4)) >= 1583 &&
@@ -906,7 +907,7 @@ function fold(key, title, body, count, open = false) {
     "</details>"
   );
 }
-function eventLine(kind, title, items, date, noteDate) {
+function eventLine(kind, title, items, date, noteDate, gregorian) {
   if (!items.length) return "";
   const place =
     items.find(
@@ -922,9 +923,11 @@ function eventLine(kind, title, items, date, noteDate) {
   );
   const note = conflict
     ? "Sources à comparer"
-    : place?.multiple
-      ? "Plusieurs lieux cités"
-      : "";
+    : items.some((f) => f.label?.endsWith("calendrier à vérifier"))
+      ? "Calendrier des sources à vérifier"
+      : place?.multiple
+        ? "Plusieurs lieux cités"
+        : "";
   return (
     '<details class="milestone" data-event="' +
     kind +
@@ -945,6 +948,11 @@ function eventLine(kind, title, items, date, noteDate) {
         ].join(" ou "),
     ) +
     "</time></span>" +
+    (gregorian
+      ? "<small>Calendrier julien · " +
+        esc(euro(gregorian)) +
+        " en grégorien</small>"
+      : "") +
     (location ? "<span>" + esc(location) + "</span>" : "") +
     (note ? "<small>" + note + "</small>" : "") +
     "</span>" +
@@ -1239,6 +1247,7 @@ function profile(p) {
         [...take(k), ...take(k + "Place")],
         p[k],
         p[k + "Note"],
+        p[k + "Gregorian"],
       ),
     )
     .join("");
@@ -1288,6 +1297,7 @@ function profile(p) {
             ),
           ];
           const refs = evidence.get(q.id) || [];
+          const warning = ls.find((l) => l.warning)?.warning;
           const extra = types.filter(
             (t) => !["Parent", "Enfant", "Fratrie"].includes(t),
           );
@@ -1299,9 +1309,26 @@ function profile(p) {
             '">' +
             icon("book", 16) +
             "</summary><div>" +
-            ls.map((l) => source(l.source, relation(l, p.id))).join("") +
+            ls
+              .map((l) => {
+                const urls = l.sources?.length ? l.sources : [l.source];
+                return urls
+                  .map((url, i) =>
+                    source(
+                      url,
+                      relation(l, p.id) +
+                        (urls.length > 1 ? " " + (i + 1) : ""),
+                    ),
+                  )
+                  .join("");
+              })
+              .join("") +
             proof(refs) +
-            "</div></details></div>"
+            "</div></details>" +
+            (warning
+              ? '<small class="kinWarning">' + esc(warning) + "</small>"
+              : "") +
+            "</div>"
           );
         })
         .join("") +
@@ -2358,10 +2385,17 @@ function directory() {
     reset();
   });
 }
+function eventDate(e) {
+  return e.gregorian
+    ? euro(e.gregorian) + " (grég.)"
+    : qualifiedDate(e.date, e.dateNote);
+}
 function dated(a, b) {
+  const x = a.gregorian || a.date,
+    y = b.gregorian || b.date;
   return (
-    Number(year(a.date) || 99999) - Number(year(b.date) || 99999) ||
-    String(a.date || "z").localeCompare(b.date || "z")
+    Number(year(x) || 99999) - Number(year(y) || 99999) ||
+    String(x || "z").localeCompare(y || "z")
   );
 }
 const eventHeight = 84;
@@ -2369,7 +2403,7 @@ let chronology;
 function timelineRow(e, i) {
   const title =
     (kinds[e.kind] || "Événement") + (e.label ? " · " + e.label : "");
-  const date = qualifiedDate(e.date, e.dateNote) || "Non daté";
+  const date = eventDate(e) || "Non daté";
   return (
     '<button class="row ' +
     (showAll && e.id === selected ? "selected" : "") +
@@ -2378,7 +2412,14 @@ function timelineRow(e, i) {
     '" data-id="' +
     esc(e.id) +
     '" title="' +
-    esc([date, title, e.name].join(" · ")) +
+    esc(
+      [
+        date,
+        ...(e.gregorian ? [euro(e.date) + " (jul.)"] : []),
+        title,
+        e.name,
+      ].join(" · "),
+    ) +
     '"><time>' +
     esc(date) +
     "</time>" +
@@ -2604,7 +2645,10 @@ function atlas() {
     for (let i = 1; i < datedPoints.length; i++) {
       const a = datedPoints[i - 1],
         b = datedPoints[i];
-      if (Math.abs(a.lon - b.lon) < 180 && year(a.date) !== year(b.date))
+      if (
+        Math.abs(a.lon - b.lon) < 180 &&
+        year(a.gregorian || a.date) !== year(b.gregorian || b.date)
+      )
         html +=
           '<path stroke="#985425" stroke-width="1.7" fill="none" stroke-dasharray="5 4" d="M' +
           (X + s * a.lon) +
@@ -2690,11 +2734,7 @@ function atlas() {
           .events.map((p) =>
             row(
               p,
-              [
-                kinds[p.kind] || "Événement",
-                p.label,
-                qualifiedDate(p.date, p.dateNote),
-              ]
+              [kinds[p.kind] || "Événement", p.label, eventDate(p)]
                 .filter(Boolean)
                 .join(" · "),
             ),

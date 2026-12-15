@@ -1,4 +1,4 @@
-import { dateIndex } from "./date.mjs";
+import { dateIndex, calendarReview, normalizeComparisons } from "./date.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { quality } from "./quality.mjs";
 const db = new DatabaseSync(process.argv[2], { readOnly: true });
@@ -17,11 +17,10 @@ for (const row of db
   const links = kin
     .all(row.id, row.id, row.id)
     .map((l) => ({ ...l, other: notes.apply(l) }));
-  const q = quality({
-    ...notes.apply(row),
-    links,
-    facts: JSON.parse(row.facts),
-  });
+  const facts = JSON.parse(row.facts);
+  normalizeComparisons(facts, row);
+  calendarReview(facts, notes.apply(row));
+  const q = quality({ ...row, links, facts });
   total++;
   sum += q.score;
   for (const issue of q.issues) counts[issue] = (counts[issue] || 0) + 1;
