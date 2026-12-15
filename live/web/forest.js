@@ -195,6 +195,10 @@ function routeOverview(nodes, links, focus = null) {
     d +
     '"/>';
   const positions = new Set(nodes.map((n) => n.x + "," + n.y));
+  // Card positions are fixed for the duration of this routing pass.
+  const cards = drawingIndex(nodes.length >= 64);
+  const placed = drawingIndex(nodes.length >= 64);
+  for (const n of nodes) cards(n.x, n.x, n.y, n.y, n);
   function place(svg, edges) {
     const segments = [];
     for (const [, d] of svg.matchAll(/ d="([^"]+)"/g)) {
@@ -214,7 +218,7 @@ function routeOverview(nodes, links, focus = null) {
           ];
           const [l, t, r, dn] = rect;
           if (
-            segmentGroups.some(
+            placed(l - 10, r + 10, t - 10, dn + 10).some(
               ([L, T, R, D]) =>
                 l <= R + 10 &&
                 r >= L - 10 &&
@@ -240,15 +244,19 @@ function routeOverview(nodes, links, focus = null) {
       }
     }
     if (
-      !clearDrawing({ nodes, svg }, true) ||
+      !clearPaths(svg, cards, segments.length >= 64) ||
       segments.some(([l, t, r, d]) =>
-        segmentGroups.some(
+        placed(l, r, t, d).some(
           ([L, T, R, D]) =>
             t === d && T === D && T === t && Math.min(R, r) > Math.max(L, l),
         ),
       )
     )
       return false;
+    for (const rect of segments) {
+      const [l, t, r, d] = rect;
+      placed(l, r, t, d, rect);
+    }
     segmentGroups.push(...segments);
     lines.push(svg);
     edges.forEach((e) => shown.add(e));
@@ -814,8 +822,7 @@ function forkConflict(a, b) {
   );
 }
 function clearDrawing({ nodes, svg }, fixed = false, attached = null) {
-  const cards = drawingIndex(nodes.length >= 64),
-    segments = drawingIndex(nodes.length >= 64);
+  const cards = drawingIndex(nodes.length >= 64);
   for (const n of nodes) {
     if (!fixed)
       for (const prev of cards(n.x - 170, n.x + 170, n.y - 96, n.y + 96)) {
@@ -824,6 +831,10 @@ function clearDrawing({ nodes, svg }, fixed = false, attached = null) {
       }
     cards(n.x, n.x, n.y, n.y, n);
   }
+  return clearPaths(svg, cards, nodes.length >= 64, attached);
+}
+function clearPaths(svg, cards, indexed, attached = null) {
+  const segments = drawingIndex(indexed);
   let family = 0,
     depth = 0,
     parentDepth = 0;

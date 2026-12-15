@@ -569,7 +569,16 @@ function familyGeometry({
         targets.get(unitOf.get(id)) - center,
       ]);
     }
-    for (const g of groups) g.slots = ideal(g.kids);
+    for (const g of groups) {
+      g.slots = ideal(g.kids);
+      g.kidsUnits = new Set(g.kids.map((i) => unitOf.get(i)));
+      g.parentUnits = new Set(g.ps.map((i) => unitOf.get(i)));
+      g.amount = g.kids.every(
+        (k) => !children(k).length && unitOf.get(k).ids.length === 1,
+      )
+        ? 1
+        : 0.5;
+    }
     // Alternate downward and upward sweeps. Move only the family involved.
     for (let pass = 0; pass < 4; pass++) {
       const downward = pass % 2 === 1;
@@ -579,9 +588,10 @@ function familyGeometry({
         for (const { ps, kids, slots } of groups) {
           if (!layerSet.has(unitOf.get((downward ? kids : ps)[0]))) continue;
           if (downward) {
+            const center = midpoint(ps);
             for (const [u, delta] of slots) {
               if (!targets.has(u)) targets.set(u, []);
-              targets.get(u).push(midpoint(ps) + delta);
+              targets.get(u).push(center + delta);
             }
             continue;
           }
@@ -599,16 +609,32 @@ function familyGeometry({
             ? targets.get(u).reduce((a, b) => a + b, 0) / targets.get(u).length
             : u.x;
         const target = (u) => u.target;
-        const placed = new Set(),
-          order = [];
-        while (order.length < units.length) {
-          const available = units.filter(
-            (u) => !placed.has(u) && [...u.prev].every((v) => placed.has(v)),
-          );
-          if (!available.length) break;
-          const u = available.sort((a, b) => target(a) - target(b))[0];
-          placed.add(u);
+        // Preserve the stable order of ties while unlocking siblings only
+        // after their elders. Each constraint is visited once per sweep.
+        const order = [],
+          available = [];
+        for (let i = 0; i < units.length; i++) {
+          const u = units[i];
+          u.index = i;
+          u.pending = u.prev.size;
+          if (!u.pending) available.push(u);
+        }
+        const compare = (a, b) => target(b) - target(a) || b.index - a.index;
+        available.sort(compare);
+        while (available.length) {
+          const u = available.pop();
           order.push(u);
+          for (const v of u.next) {
+            if (--v.pending) continue;
+            let lo = 0,
+              hi = available.length;
+            while (lo < hi) {
+              const mid = (lo + hi) >>> 1;
+              if (compare(available[mid], v) < 0) lo = mid + 1;
+              else hi = mid;
+            }
+            available.splice(lo, 0, v);
+          }
         }
         if (order.length !== units.length) continue;
         units.splice(0, units.length, ...order);
@@ -617,8 +643,8 @@ function familyGeometry({
           u.x = Math.max(target(u), right + gap + u.half);
           right = u.x + u.half;
         }
-        for (const u of order.slice().reverse()) {
-          const i = order.indexOf(u);
+        for (let i = order.length - 1; i >= 0; i--) {
+          const u = order[i];
           const right = order[i + 1],
             left = order[i - 1];
           u.x = Math.min(
@@ -634,14 +660,8 @@ function familyGeometry({
     // Project each parent/child midpoint independently, resolving collisions
     // locally. Do not shift a generation to center a single selected family.
     for (let pass = 0; pass < 8; pass++) {
-      for (const { ps, kids } of groups) {
+      for (const { ps, kids, kidsUnits, parentUnits, amount } of groups) {
         const delta = midpoint(ps) - midpoint(kids);
-        const kidsUnits = new Set(kids.map((i) => unitOf.get(i)));
-        const parentUnits = new Set(ps.map((i) => unitOf.get(i)));
-        const leaf = kids.every(
-          (k) => !children(k).length && unitOf.get(k).ids.length === 1,
-        );
-        const amount = leaf ? 1 : 0.5;
         for (const u of kidsUnits) u.x += delta * amount;
         for (const u of parentUnits) u.x -= delta * (1 - amount);
       }
@@ -734,7 +754,12 @@ function familyGeometry({
     }
     for (const u of allUnits)
       for (const id of u.ids) points.get(id)[0] = Math.round(x(id) * 4) / 4;
-    if (anchorFamily)
+    if (anchorFamily) {
+      const byHeight = new Map();
+      for (const [id, point] of points) {
+        if (!byHeight.has(point[1])) byHeight.set(point[1], []);
+        byHeight.get(point[1]).push(id);
+      }
       for (const { ps, kids } of groups
         .slice()
         .sort(
@@ -750,12 +775,13 @@ function familyGeometry({
           const moving = new Set(ids.flatMap((i) => unitOf.get(i).ids));
           const movable = [...moving].every(
             (id) =>
-              ![...points].some(
-                ([j, [x, y]]) =>
-                  !moving.has(j) &&
-                  points.get(id)[1] === y &&
-                  Math.abs(position(id) + move - x) < gap,
-              ),
+              !byHeight
+                .get(points.get(id)[1])
+                .some(
+                  (j) =>
+                    !moving.has(j) &&
+                    Math.abs(position(id) + move - position(j)) < gap,
+                ),
           );
           if (movable) {
             for (const id of moving) points.get(id)[0] += move;
@@ -763,6 +789,7 @@ function familyGeometry({
           }
         }
       }
+    }
     for (const list of sibships) {
       const slots = list.map(position).sort((a, b) => a - b);
       list.forEach((v, i) => (points.get(v)[0] = slots[i]));
