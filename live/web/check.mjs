@@ -45,6 +45,20 @@ try {
       );
       const $ = (selector) => page.locator(selector);
       await expect($("#total")).toHaveText("0");
+      for (const status of [
+        "Pause · processeur",
+        "Pause · mémoire",
+        "Exploration Wikidata",
+      ]) {
+        db.prepare("insert or replace into meta values('status',?)").run(
+          status,
+        );
+        await expect($("#state")).toHaveText(status);
+        expect(
+          await $("#state").evaluate((el) => el.classList.contains("online")),
+        ).toBe(status === "Exploration Wikidata");
+      }
+      db.exec("delete from meta where key='status'");
       for (const metric of ["total", "relations"]) {
         await $("#" + metric + "Stats").click();
         await expect($("#metrics .metricTotal")).toBeVisible();

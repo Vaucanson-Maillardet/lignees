@@ -1,12 +1,47 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { init, plan, overloaded, familyReferences } from "../live/collect.mjs";
+import {
+  init,
+  plan,
+  overloaded,
+  familyReferences,
+  pauseReason,
+  reportLoad,
+} from "../live/collect.mjs";
 test("Charge CPU, réserve absolue et relative de mémoire", () => {
   const gb = 1024 ** 3;
   assert.equal(overloaded(0.2, 4 * gb, 16 * gb), false);
   assert.equal(overloaded(0.7, 4 * gb, 16 * gb), true);
   assert.equal(overloaded(0.2, 0.8 * gb, 4 * gb), true);
   assert.equal(overloaded(0.2, 2 * gb, 16 * gb), true);
+});
+test("Pause de charge sans réécriture, reprise et respect du collecteur actif", () => {
+  const db = init(":memory:");
+  try {
+    const gb = 1024 ** 3;
+    const work = plan(db, "a");
+    work.next();
+    const report = reportLoad(db, "a");
+    const status = () =>
+      db.prepare("select value from meta where key='status'").get()?.value;
+    const changes = () => db.prepare("select total_changes() n").get().n;
+    report(pauseReason(0.7, 4 * gb, 16 * gb));
+    assert.equal(status(), "Pause · processeur");
+    const before = changes();
+    report(pauseReason(0.8, 4 * gb, 16 * gb));
+    assert.equal(changes(), before);
+    const other = reportLoad(db, "b");
+    other("Pause · mémoire");
+    other("");
+    assert.equal(status(), "Pause · processeur");
+    report(pauseReason(0.3, gb, 16 * gb));
+    assert.equal(status(), "Pause · mémoire");
+    report(pauseReason(0.65, 4 * gb, 16 * gb));
+    assert.equal(status(), "Exploration Wikidata");
+    work.release();
+  } finally {
+    db.close();
+  }
 });
 import { traversal } from "../live/traversal.mjs";
 test("Ancêtres avant descendants, retour arrière, reprise et arbres indépendants", () => {
