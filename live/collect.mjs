@@ -282,8 +282,11 @@ order by case when q.id='Q9682' then -1 when exists(select 1 from people p where
   }
   return { next, advance, release: walk.release };
 }
-export function overloaded(busy, available, total) {
-  return busy > 0.65 || available < Math.max(total * 0.15, 1024 ** 3);
+export function overloaded(busy, available, total, boosted = false) {
+  return (
+    busy > (boosted ? 0.75 : 0.65) ||
+    available < Math.max(total * (boosted ? 0.12 : 0.15), 1024 ** 3)
+  );
 }
 function cpu() {
   return cpus().reduce(
@@ -296,7 +299,7 @@ function cpu() {
 }
 export function intervalMs(limit) {
   const n = Number(limit);
-  return Number.isInteger(n) && n >= 1 && n <= 10
+  return Number.isInteger(n) && n >= 1 && n <= 60
     ? Math.ceil(60000 / n)
     : 12000;
 }
@@ -323,7 +326,14 @@ async function collect(file) {
       const cur = cpu(),
         busy = 1 - (cur[0] - last[0]) / Math.max(1, cur[1] - last[1]);
       last = cur;
-      if (overloaded(busy, freemem(), totalmem())) {
+      if (
+        overloaded(
+          busy,
+          freemem(),
+          totalmem(),
+          process.env.LIGNEES_BOOST === "1",
+        )
+      ) {
         await wait(15000);
         continue;
       }
