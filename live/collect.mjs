@@ -94,6 +94,12 @@ export function wikipediaArticle(e) {
       !link.badges?.includes("Q70893996"),
   );
 }
+export function initVisibility(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS visibility_proofs(
+    id TEXT PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
+    source TEXT NOT NULL, basis TEXT NOT NULL,
+    checked INTEGER NOT NULL DEFAULT (unixepoch()))`);
+}
 export function visibilityProof(e) {
   if (!isHuman(e)) return null;
   const cs = e.claims || {};
@@ -301,10 +307,7 @@ export function ingest(db, e) {
     fingerprint,
   );
   // Local provenance only. Public editions are rebuilt from an allowlist.
-  db.exec(`CREATE TABLE IF NOT EXISTS visibility_proofs(
-    id TEXT PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
-    source TEXT NOT NULL, basis TEXT NOT NULL,
-    checked INTEGER NOT NULL DEFAULT (unixepoch()))`);
+  initVisibility(db);
   run(
     "insert into visibility_proofs(id,source,basis) values(?,?,?)",
     id,
