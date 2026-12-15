@@ -3073,7 +3073,14 @@ function openMetrics(kind) {
   box.refresh = async () => {
     const token = ++seq;
     try {
-      const { total, free, parts, top, timeline } = await api("metrics", {
+      const {
+        total,
+        free,
+        parts,
+        top,
+        timeline,
+        contributors = [],
+      } = await api("metrics", {
         kind,
       });
       if (!box.isConnected || seq !== token) return;
@@ -3197,7 +3204,33 @@ function openMetrics(kind) {
               "</b></button>",
           )
           .join("") +
-        "</section></div>";
+        "</section></div>" +
+        (contributors.length
+          ? '<section class="contributions"><h3>Contributions depuis le ' +
+            stamp(Math.min(...contributors.map((c) => c.firstAt))) +
+            "</h3>" +
+            contributors
+              .map(
+                (c) =>
+                  '<div class="metricRow"><strong>' +
+                  esc(
+                    c.author
+                      .replace(/^agent:/, "Agent · ")
+                      .replace(/^humain:/, "Humain · "),
+                  ) +
+                  "</strong><span>Fiches " +
+                  fmt(c.cards) +
+                  " · Liens " +
+                  fmt(c.links) +
+                  " · Corrections " +
+                  fmt(c.edits) +
+                  " · Annulations " +
+                  fmt(c.undos) +
+                  "</span></div>",
+              )
+              .join("") +
+            "</section>"
+          : "");
     } catch {
       box.textContent = "Statistiques indisponibles.";
     }

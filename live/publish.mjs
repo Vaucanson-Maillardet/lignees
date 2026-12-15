@@ -1,3 +1,4 @@
+import { contributors } from "./metrics.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { init } from "./collect.mjs";
 import { pathToFileURL } from "node:url";
@@ -116,6 +117,15 @@ export function snapshot(src, out) {
     ids.add(p.id);
   }
   requireSafe(ids.size > 0);
+  out.exec(
+    "create table contribution_totals(author text primary key,cards integer,links integer,edits integer,undos integer,firstAt integer,lastAt integer)",
+  );
+  const addSummary = insert(
+    out,
+    "contribution_totals",
+    "author,cards,links,edits,undos,firstAt,lastAt",
+  );
+  for (const summary of contributors(src, true)) addSummary(summary);
   for (const l of rows("select a,b,kind,role,source,evidence from links")) {
     if (!ids.has(l.a) || !ids.has(l.b)) continue;
     requireSafe(

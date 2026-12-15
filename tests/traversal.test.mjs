@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { init, plan, overloaded } from "../live/collect.mjs";
+import { init, plan, overloaded, familyReferences } from "../live/collect.mjs";
 test("Charge CPU, réserve absolue et relative de mémoire", () => {
   const gb = 1024 ** 3;
   assert.equal(overloaded(0.2, 4 * gb, 16 * gb), false);
@@ -168,4 +168,24 @@ test("Réseau documentaire public distinct des liens familiaux", () => {
   assert.equal(discovery(db, "Q3"), null);
   assert.equal(db.prepare("select count(*) n from links").get().n, 0);
   db.close();
+});
+
+test("Une entité hors périmètre ne prolonge pas une branche généalogique", () => {
+  const ref = (id) => ({ mainsnak: { datavalue: { value: { id } } } });
+  const e = {
+    id: "Q100",
+    claims: {
+      P31: [ref("Q22988604")],
+      P40: [
+        ref("Q101"),
+        ref("Q100"),
+        { ...ref("Q102"), qualifiers: { P1480: [{}] } },
+      ],
+    },
+  };
+  assert.deepEqual(familyReferences(e), []);
+  e.claims.P31.push({ ...ref("Q5"), rank: "deprecated" });
+  assert.deepEqual(familyReferences(e), []);
+  e.claims.P31.push(ref("Q5"));
+  assert.deepEqual(familyReferences(e), ["Q101"]);
 });

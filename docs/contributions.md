@@ -35,3 +35,19 @@ Une photo de groupe peut documenter une présence. La présence de deux personne
 Pour rendre une identité admissible, la règle initiale demande une archive ou deux références d’origines distinctes dont au moins un registre ou une étude. Chacune doit étayer à la fois l’identité et la naissance. Une publication sociale ne compte dans ce seuil qu’avec photo. Une référence identique ou une même empreinte connue ne comptent pas deux fois. L’authenticité et l’indépendance des pièces restent à vérifier par une personne.
 
 Les instantanés personnels acceptent les témoignages incomplets afin de préparer une recherche. Le contrôle des propositions n’est pas un verrou transactionnel sur les éditions manuelles du JSON. Le formulaire ne publie aucune fiche. Les éditions publiques de l’atlas suivent un parcours distinct.
+
+## Journal local et retour en arrière
+
+Les commandes de collecte Wikidata, de rapprochement GND et de normalisation inscrivent leurs créations et corrections dans la transaction de travail. Le journal commence à son activation. Les statistiques distinguent les créations de fiches, les nouveaux liens, les corrections et les annulations. Les commandes exécutées directement dans SQLite ne sont pas suivies. Les libellés, les pistes et les caches techniques ne sont pas versionnés.
+
+```sh
+node live/journal.mjs BASE list
+node live/journal.mjs BASE stats
+node live/journal.mjs BASE undo 42 humain:pseudo
+```
+
+Remplacer BASE par la base de travail et 42 par le numéro de la correction vérifiée. Employer un pseudonyme court préfixé par `humain:` ou `agent:`. Les auteurs sont déclaratifs. Un agent qui exécute un lot est compté comme agent sous le pseudonyme de la réservation. Réserver la commande d’annulation au responsable local de la base. Le serveur et le MCP restent en lecture seule.
+
+Une annulation restaure les dates, les faits ou les preuves d’une relation si la révision est toujours la dernière du groupe de champs et si les valeurs correspondent encore. Elle crée une révision qui peut à son tour être annulée. Les créations restent dans le journal sans suppression automatique. Pour une restauration complète, conserver les sauvegardes réalisées par `live/backup.mjs`.
+
+Le compteur Personnes ou Relations ouvre le bilan des contributions. Une édition publique neuve contient uniquement des totaux par type de contributeur. Les pseudonymes, le détail des corrections et les données de travail restent en local. Ne jamais déposer une base de travail ou un journal dans Git.

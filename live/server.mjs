@@ -1,7 +1,7 @@
 import { quality, support } from "./quality.mjs";
 import { randomUUID } from "node:crypto";
 import { frenchName, frenchText, needsFrench } from "./french.mjs";
-import { metrics } from "./metrics.mjs";
+import { metrics, contributors } from "./metrics.mjs";
 import { consistentDate } from "./date.mjs";
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
@@ -420,6 +420,8 @@ function reader(db, wasm, addresses) {
         return discovery(db, id);
       case "/api/stats":
         return stats();
+      case "/api/contributors":
+        return contributors(db);
       case "/api/metrics":
         return metrics(db, q.get("kind") === "links");
       case "/api/branches": {

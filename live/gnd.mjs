@@ -1,3 +1,4 @@
+import { track } from "./journal.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -271,6 +272,7 @@ if (
     throw Error("node live/gnd.mjs BASE_EXISTANTE [--watch]");
   const db = new DatabaseSync(path);
   try {
+    track(db, "agent:gnd");
     await collect(db, process.argv.includes("--watch"));
   } finally {
     db.close();

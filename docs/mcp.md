@@ -30,6 +30,7 @@ Pour Linux et macOS, utiliser un chemin absolu comme `/home/utilisateur/lignees/
 
 | Outil | Paramètres | Résultat |
 | --- | --- | --- |
+| `lignees_contributions` | Aucun | Activité des contributeurs depuis le début du journal, sans contenu des révisions |
 | `lignees_stats` | Aucun | Totaux et état de la collecte |
 | `lignees_rechercher` | `q` | Au plus 30 personnes par nom ou identifiant |
 | `lignees_fiche` | `id`, `offset` facultatif | Identité, relations et 20 faits à la fois avec leurs preuves disponibles |

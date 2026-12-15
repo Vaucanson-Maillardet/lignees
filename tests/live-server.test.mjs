@@ -207,6 +207,7 @@ test(
       chemin: { a: "s1", b: "s3" },
       arbres: {},
       chronologie: { id: "s1" },
+      contributions: {},
       supprimer: { id: "s1" },
     }))
       send("tools/call", ++id, { name: "lignees_" + tool, arguments: args });
@@ -220,7 +221,7 @@ test(
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
-    assert.equal(rows.length, 11);
+    assert.equal(rows.length, 12);
     assert.equal(rows[0].result.protocolVersion, "2025-11-25");
     for (const term of [
       "lecture seule",
@@ -231,9 +232,9 @@ test(
       "données privées",
     ])
       assert.ok(rows[0].result.instructions.includes(term));
-    assert.equal(rows[1].result.tools.length, 7);
+    assert.equal(rows[1].result.tools.length, 8);
     assert(rows[1].result.tools.every((t) => t.annotations.readOnlyHint));
-    const data = rows.slice(2, 9).map((r) => {
+    const data = rows.slice(2, 10).map((r) => {
       assert.equal(r.result.isError, false);
       return JSON.parse(r.result.content[0].text);
     });
@@ -244,7 +245,8 @@ test(
     assert.equal(data[4].people.length, 2);
     assert.equal(data[5].trees[0].reserved, 1);
     assert.equal(data[6][0].date, "1810-06");
-    assert.equal(rows[9].error.code, -32602);
+    assert.deepEqual(data[7], []);
+    assert.equal(rows[11].error.code, -32602);
     assert.equal(rows[10].error.code, -32602);
     assert(!output.includes("secret"));
   },

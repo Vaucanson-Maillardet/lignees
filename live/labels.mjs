@@ -1,3 +1,5 @@
+import { cpu, overloaded } from "./collect.mjs";
+import { freemem, totalmem, setPriority, constants } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -54,7 +56,7 @@ export async function fetchLabels(ids, request = fetch) {
     {
       headers: {
         "User-Agent":
-          "Lignees/1.0 (genealogy places and labels; local research)",
+          "Lignees/1.0 (https://github.com/Vaucanson-Maillardet/lignees)",
         Accept: "application/sparql-results+json",
       },
       signal: AbortSignal.timeout(65000),
@@ -113,12 +115,21 @@ export async function run(db, watch = false) {
   const status = db.prepare("SELECT value FROM meta WHERE key='status'");
   let size = 25,
     errors = 0;
+  let last = cpu();
   while (true) {
     const done = /^(Terminé|Seuil|File parcourue)/.test(status.get()?.value);
     const ids = get.all(Date.now(), size).map((r) => r.id);
     if (!ids.length) {
       if (!watch || done) return;
       await sleep(4000);
+      continue;
+    }
+    await sleep(1000);
+    const now = cpu();
+    const busy = 1 - (now[0] - last[0]) / Math.max(1, now[1] - last[1]);
+    last = now;
+    if (overloaded(busy, freemem(), totalmem())) {
+      await sleep(15000);
       continue;
     }
     const safe = ids.filter((id) => valid.test(id));
@@ -164,6 +175,9 @@ if (
   const path = process.argv[2];
   if (!path || !existsSync(path))
     throw Error("node live/labels.mjs BASE_EXISTANTE [--watch]");
+  try {
+    setPriority(0, constants.priority.PRIORITY_BELOW_NORMAL);
+  } catch {}
   const db = new DatabaseSync(path);
   try {
     await run(db, process.argv.includes("--watch"));

@@ -1,3 +1,4 @@
+import { track } from "../journal.mjs";
 // Vérification locale et isolée du flux, sans accès à la base de production.
 import { chromium, expect } from "@playwright/test";
 import { DatabaseSync } from "node:sqlite";
@@ -26,6 +27,7 @@ try {
     const file = join(folder, "test.sqlite");
     const db = new DatabaseSync(file);
     db.exec(schema);
+    track(db, "agent:demo");
     const server = await liveServer(file, 100);
     const page = await browser.newPage({
       viewport: { width, height },
@@ -127,6 +129,9 @@ try {
           ).run(e.from, e.to, e.kind, source, "[]");
       db.exec("COMMIT");
       await expect($("#detail h1")).toHaveText(people[0].name);
+      await $("#totalStats").click();
+      await expect($("#metrics .contributions")).toContainText("Agent · demo");
+      await page.keyboard.press("Escape");
       await $("#queueHistory").click();
       await expect($("#branchPicks button").first()).toBeVisible();
       await $("#branchPicks button:last-child").click();

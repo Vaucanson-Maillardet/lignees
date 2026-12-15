@@ -38,7 +38,7 @@ export async function verifyEdition(dir, source = false) {
         .get() ||
       db
         .prepare(
-          "select 1 from protected_people union all select 1 from review union all select 1 from edges limit 1",
+          "select 1 from sqlite_master where name='edit_log' union all select 1 from protected_people union all select 1 from review union all select 1 from edges limit 1",
         )
         .get()
     )

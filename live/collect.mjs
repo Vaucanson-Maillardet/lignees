@@ -1,3 +1,4 @@
+import { track } from "./journal.mjs";
 import { lotPlan, reservation } from "./campaign.mjs";
 import { traversal, familyOrder } from "./traversal.mjs";
 import { randomUUID } from "node:crypto";
@@ -93,6 +94,18 @@ export function wikipediaArticle(e) {
       !link.badges?.includes("Q70893996"),
   );
 }
+function isHuman(e) {
+  return e.claims?.P31?.some((c) => active(c) && claim(c)?.id === "Q5");
+}
+export function familyReferences(e) {
+  if (!isHuman(e)) return [];
+  return ["P22", "P25", "P40", "P3373", "P26"].flatMap((prop) =>
+    (e.claims?.[prop] || [])
+      .filter((c) => active(c) && !c.qualifiers?.P1480)
+      .map((c) => claim(c)?.id)
+      .filter((x) => /^Q[1-9]\d*$/.test(x) && x !== e.id),
+  );
+}
 export function ingest(db, e) {
   const id = e.id,
     cs = e.claims || {},
@@ -100,7 +113,7 @@ export function ingest(db, e) {
   const run = (q, ...args) => db.prepare(q).run(...args);
   run("update queue set state='done' where id=?", id);
   const values = (p) => (cs[p] || []).filter(active).map(claim).filter(Boolean);
-  if (!values("P31").some((x) => x.id === "Q5")) return;
+  if (!isHuman(e)) return;
   const refs = new Map();
   for (const [p, arr] of Object.entries(cs))
     for (const c of arr) {
@@ -335,7 +348,7 @@ export function overloaded(busy, available, total, boosted = false) {
     available < Math.max(total * (boosted ? 0.12 : 0.15), 1024 ** 3)
   );
 }
-function cpu() {
+export function cpu() {
   return cpus().reduce(
     ([idle, total], { times }) => [
       idle + times.idle,
@@ -356,6 +369,7 @@ async function collect(file, lot, owner) {
     setPriority(0, constants.priority.PRIORITY_BELOW_NORMAL);
   } catch {}
   const db = init(file);
+  track(db, owner ? "agent:" + owner.replace(/^@/, "") : "agent:wikidata");
   const count = () => db.prepare("select count(*) n from people").get().n;
   const distributed = db
     .prepare(
@@ -465,14 +479,7 @@ async function collect(file, lot, owner) {
             continue;
           }
           if (ingest(db, e)) n++;
-          const familyRefs = ["P22", "P25", "P40", "P3373", "P26"].flatMap(
-            (prop) =>
-              (e.claims?.[prop] || [])
-                .filter(active)
-                .map((c) => claim(c)?.id)
-                .filter((x) => /^Q[1-9]\d*$/.test(x)),
-          );
-          work.advance(task, familyRefs);
+          work.advance(task, familyReferences(e));
         }
         meta(db, "status", "Exploration Wikidata");
         db.exec("commit");

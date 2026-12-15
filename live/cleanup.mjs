@@ -1,3 +1,4 @@
+import { track } from "./journal.mjs";
 import { DatabaseSync, backup } from "node:sqlite";
 import { cleanDates } from "./french.mjs";
 import { existsSync, readFileSync } from "node:fs";
@@ -10,6 +11,7 @@ try {
   await backup(db, file + ".avant-normalisation-" + Date.now());
   db.exec(readFileSync(new URL("./schema.sql", import.meta.url), "utf8"));
   db.exec("begin immediate");
+  track(db, "agent:normalisation");
   const report = cleanDates(db);
   if (
     db.prepare("pragma integrity_check").get().integrity_check !== "ok" ||

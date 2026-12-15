@@ -43,6 +43,11 @@ function register(
   });
 }
 register(
+  "lignees_contributions",
+  "Consulter les compteurs de contributions depuis le début du journal, sans contenu des révisions.",
+  "contributors",
+);
+register(
   "lignees_stats",
   "Consulter les compteurs et l’état de la collecte locale.",
   "stats",

@@ -26,5 +26,26 @@ export function metrics(db, relations) {
   const free = count(
     "people where not exists(select 1 from links where a=people.id or b=people.id)",
   );
-  return { total, free, parts, top, timeline };
+  return { total, free, parts, top, timeline, contributors: contributors(db) };
+}
+
+export function contributors(db, anonymous = false) {
+  const exists = (name) =>
+    db
+      .prepare("select 1 from sqlite_master where type='table' and name=?")
+      .get(name);
+  if (!exists("edit_log"))
+    return exists("contribution_totals")
+      ? db.prepare("select * from contribution_totals").all()
+      : [];
+  const group = anonymous
+    ? "case when actor like 'humain:%' then 'Humains' else 'Agents' end"
+    : "actor";
+  return db
+    .prepare(
+      `select ${group} as author, sum(kind='fiche') cards,sum(kind='lien') links,
+ sum(kind in ('dates','faits','preuves') and undo_of is null) edits,count(undo_of) undos,
+ min(at) firstAt,max(at) lastAt from edit_log group by 1 order by lastAt desc,author`,
+    )
+    .all();
 }
