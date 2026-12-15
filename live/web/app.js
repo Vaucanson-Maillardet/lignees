@@ -2551,6 +2551,8 @@ async function openWeb(id) {
     }
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, w, h);
+    // Keep diameter proportional across filters, focus and spectator mode.
+    const radiusPerLink = 0.26 * Math.sqrt(zoom);
     const focus = (watching ? null : hover) || nodes.get(selected);
     if (watching && focus) {
       const prior = start || focus;
@@ -2558,6 +2560,7 @@ async function openWeb(id) {
       dy = (-(focus.y + prior.y) / 2) * k * Math.min(1.4, h / Math.min(w, h));
     }
     for (const n of nodes.values()) {
+      n.screenRadius = (n.adj.size || 1) * radiusPerLink;
       n.sx = w / 2 + dx + n.x * k * Math.min(1.7, w / Math.min(w, h));
       n.sy = h / 2 + dy + n.y * k * Math.min(1.4, h / Math.min(w, h));
     }
@@ -2591,16 +2594,15 @@ async function openWeb(id) {
     for (const n of nodes.values()) {
       const x = n.sx,
         y = n.sy;
-      if (x < 0 || x > w || y < 0 || y > h) continue;
+      if (
+        x < -n.screenRadius ||
+        x > w + n.screenRadius ||
+        y < -n.screenRadius ||
+        y > h + n.screenRadius
+      )
+        continue;
       const hot = n === focus || focus?.adj.has(n) || (watching && n.original),
-        r = hot
-          ? 3.5
-          : n.free
-            ? 1
-            : Math.min(
-                4,
-                0.38 + n.weight ** 1.65 * 0.11 + Math.log(zoom) * 0.42,
-              );
+        r = n.screenRadius;
       ctx.fillStyle =
         watching && n !== focus && recent.has(n.id)
           ? "#72ffe0"
@@ -2649,11 +2651,11 @@ async function openWeb(id) {
     }
   }
   function pick(e) {
-    let best = 9,
+    let best = Infinity,
       result;
     for (const n of nodes.values()) {
       const d = Math.hypot(e.offsetX - n.sx, e.offsetY - n.sy);
-      if (d < best) {
+      if (d < best && d <= Math.max(9, n.screenRadius)) {
         best = d;
         result = n;
       }
