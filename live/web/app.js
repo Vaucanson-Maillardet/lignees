@@ -1654,7 +1654,11 @@ $("#find").onclick = () => search();
 document.addEventListener(
   "click",
   (e) => {
-    if ((e.type === "keydown" || !moved) && expandCluster(e)) return;
+    if (
+      (e.type === "keydown" || !moved) &&
+      (expandCluster(e) || familyDetail(e))
+    )
+      return;
     const badge = e.target.closest("[data-hidden]");
     if (badge && !moved) {
       showHidden(badge);
@@ -1929,7 +1933,11 @@ stage.onwheel = (e) => {
 stage.onkeydown = (e) => {
   if (e.key === "Enter" || e.key === " ") {
     e.preventDefault();
-    if ((e.type === "keydown" || !moved) && expandCluster(e)) return;
+    if (
+      (e.type === "keydown" || !moved) &&
+      (expandCluster(e) || familyDetail(e))
+    )
+      return;
     const badge = e.target.closest("[data-hidden]");
     if (badge) {
       showHidden(badge);

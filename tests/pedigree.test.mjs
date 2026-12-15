@@ -137,3 +137,20 @@ test("Les cases spatiales couvrent toutes les cartes qui touchent les bords", ()
     if (k >= 1) assert.ok(found.size < 500);
   }
 });
+test("Un enfant à une autre profondeur ne supprime pas le lien vertical de son frère", () => {
+  const route = runInNewContext(src + "\nrouteOverview", {
+    isParent: (e) => e.kind === "parent",
+  });
+  const nodes = [
+    { p: { id: "a" }, x: 0, y: 0 },
+    { p: { id: "b" }, x: 0, y: 250 },
+    { p: { id: "c" }, x: 212, y: 0 },
+  ];
+  const links = ["b", "c"].map((to) => ({ from: "a", to, kind: "parent" }));
+  const svg = route(nodes, links, "b");
+  assert.ok(clearDrawing({ nodes, svg }));
+  assert.match(svg, /M0 125 V250/);
+  assert.equal(nodes[0].p.hiddenIds.join(), "c");
+  assert.equal(nodes[1].p.hiddenIds, undefined);
+  assert.equal(nodes[2].p.hiddenIds.join(), "a");
+});

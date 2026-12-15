@@ -287,19 +287,22 @@ function routeOverview(nodes, links, focus = null) {
         if (!level.has(e.from)) level.set(e.from, d + 1);
   }
   const rank = (kids) => Math.min(...kids.map((k) => level.get(k) ?? 999));
-  for (const [key, kids] of [...branches].sort(
+  for (const [key, allKids] of [...branches].sort(
     (a, b) => rank(a[1]) - rank(b[1]) || b[1].length - a[1].length,
   )) {
     const ps = key.split(":").map((id) => at.get(id)),
+      // A repeated ancestor can occupy different generations along two routes.
+      // Route the children on the next row and defer the other paths individually.
+      kids = allKids.filter((id) => at.get(id).y - ps[0].y === 250),
       cs = kids.map((id) => at.get(id));
     const a = ps[0],
       b = ps.at(-1),
       cx = (a.x + b.x) / 2;
     if (
+      !kids.length ||
       ps.length > 2 ||
       a.y !== b.y ||
-      Math.abs(a.x - b.x) > 212 ||
-      cs.some((c) => c.y - a.y !== 250)
+      Math.abs(a.x - b.x) > 212.001
     )
       continue;
     const xs = cs.map((c) => c.x),
@@ -307,7 +310,7 @@ function routeOverview(nodes, links, focus = null) {
       right = Math.max(cx, ...xs);
     if (
       Math.abs(cx - (Math.min(...xs) + Math.max(...xs)) / 2) >
-      (focus && rank(kids) > 0 && rank(kids) < 999 ? 1500 : 1)
+      (focus ? 1500 : 1)
     )
       continue;
     for (const offset of [125, 150, 100, 175, 75]) {
@@ -647,6 +650,9 @@ function forestCard(p, x, y, k, active, angle = 0) {
       : "") +
     "</title>" +
     symbol +
+    (!compact && p.separateFamily
+      ? '<g data-family-detail="true" tabindex="0" role="button" aria-label="Voir le lien familial"><title>Voir le lien familial séparément</title><rect x="47" y="-43" width="32" height="27" rx="9" fill="#e0eee8"/><path d="M63 -37V-29M55 -22V-29H71V-22" fill="none" stroke="#165849" stroke-width="2"/></g>'
+      : "") +
     (!compact && p.continued
       ? '<g class="moreKin" data-hidden="' +
         esc(p.hiddenIds.join(",")) +
@@ -773,13 +779,21 @@ function requiredBranch(edges, id) {
   follow(true);
   return relatives;
 }
-function clearBranch(model, id) {
+const branchIndexes = new WeakMap();
+function branchIndex(model) {
+  if (branchIndexes.has(model)) return branchIndexes.get(model);
   const people = new Map(model.people.map((p) => [p.id, p]));
   const edges = new Map(model.people.map((p) => [p.id, []]));
   for (const e of model.links) {
     edges.get(e.from).push(e);
     edges.get(e.to).push(e);
   }
+  const result = { people, edges };
+  branchIndexes.set(model, result);
+  return result;
+}
+function clearBranch(model, id) {
+  const { people, edges } = branchIndex(model);
   const core = requiredBranch(edges, id);
   const picked = new Set(core);
   const relatives = (p, links) => [
@@ -803,7 +817,7 @@ function clearBranch(model, id) {
   let best = layout(picked);
   const mustRoute = picked.size > 1 && !valid(best, picked.size);
   if (mustRoute) best = layout(picked, true);
-  const compact =
+  let compact =
     mustRoute &&
     best.components.some((c) =>
       c.nodes.some((n) =>
@@ -818,23 +832,30 @@ function clearBranch(model, id) {
     )
       ? compactDescendants(id, people, edges, core, spouse)
       : null;
+  const linksOf = (g) => {
+    const nodes = new Map(g.components[0].nodes.map((n) => [n.p.id, n.p]));
+    const reached = new Set([id]);
+    for (const i of reached) {
+      const p = nodes.get(i);
+      for (const e of edges.get(i)) {
+        const j = e.from === i ? e.to : e.from;
+        if (nodes.has(j) && !p.hiddenIds?.includes(j)) reached.add(j);
+      }
+    }
+    return reached;
+  };
+
+  if (compact && compact.reached.size < compact.components[0].nodes.length) {
+    const previous = linksOf(best);
+    const count = (set) => [...set].filter((i) => core.has(i)).length;
+    if (count(compact.reached) <= count(previous)) compact = null;
+  }
   if (compact) {
+    delete compact.reached;
     best = compact;
     for (const n of best.components[0].nodes) picked.add(n.p.id);
   }
   function preserved(proposed) {
-    const linksOf = (g) => {
-      const nodes = new Map(g.components[0].nodes.map((n) => [n.p.id, n.p]));
-      const reached = new Set([id]);
-      for (const i of reached) {
-        const p = nodes.get(i);
-        for (const e of edges.get(i)) {
-          const j = e.from === i ? e.to : e.from;
-          if (nodes.has(j) && !p.hiddenIds?.includes(j)) reached.add(j);
-        }
-      }
-      return reached;
-    };
     const oldNodes = new Map(
       best.components[0].nodes.map((n) => [n.p.id, n.p]),
     );
@@ -927,7 +948,56 @@ function clearBranch(model, id) {
       test([...candidates]);
     }
   } while (picked.size > previous);
+  if (mustRoute && !compact) {
+    const omitted = new Map(
+      best.components[0].nodes.map((n) => [n.p.id, new Set(n.p.hiddenIds)]),
+    );
+    best.deferred = [...picked].flatMap((p) =>
+      edges
+        .get(p)
+        .filter(
+          (e) =>
+            isParent(e) &&
+            e.from === p &&
+            picked.has(e.to) &&
+            omitted.get(p)?.has(e.to),
+        ),
+    );
+  }
+  // A sibling may have no recorded parent. Do not invent a couple or
+  // connect through an unrelated card when there is no clear direct path.
+  if (mustRoute) {
+    const cards = new Map(best.components[0].nodes.map((n) => [n.p.id, n.p]));
+    const orphan = (i) =>
+      edges.get(i).every((e) => {
+        const j = e.from === i ? e.to : e.from;
+        return (
+          !cards.has(j) ||
+          cards.get(i)?.hiddenIds?.includes(j) ||
+          best.deferred.includes(e)
+        );
+      });
+    for (const e of edges.get(id)) {
+      if (e.kind !== "sibling" && e.kind !== "twin") continue;
+      const j = e.from === id ? e.to : e.from;
+      if (cards.has(j) && orphan(j)) best.deferred.push(e);
+    }
+  }
+  const complementary = new Set(
+    (best.deferred || []).flatMap((e) => [e.from, e.to]),
+  );
   for (const n of best.components.flatMap((c) => c.nodes)) {
+    const separateFamily =
+      complementary.has(n.p.id) &&
+      core.has(n.p.id) &&
+      !edges.get(n.p.id).some((e) => {
+        const other = e.from === n.p.id ? e.to : e.from;
+        return (
+          picked.has(other) &&
+          !n.p.hiddenIds?.includes(other) &&
+          !best.deferred.includes(e)
+        );
+      });
     const hiddenIds = core.has(n.p.id)
       ? []
       : [
@@ -938,7 +1008,7 @@ function clearBranch(model, id) {
             ),
           ]),
         ];
-    n.p = { ...n.p, hiddenIds, continued: hiddenIds.length };
+    n.p = { ...n.p, hiddenIds, continued: hiddenIds.length, separateFamily };
   }
   return best;
 }
@@ -1496,7 +1566,15 @@ function compactDescendants(id, people, edges, core, spouse) {
       const q = e.from === p ? e.to : e.from;
       if (!at.get(p).p.hiddenIds?.includes(q)) seen.add(q);
     }
-  if (seen.size !== nodes.length) return;
+
+  // An optional spouse with no visible edge must not become a floating card.
+  // Never remove a member of the priority family.
+  const visible = new Set(core);
+  for (const e of rendered)
+    if (!at.get(e.from).p.hiddenIds?.includes(e.to)) {
+      visible.add(e.from);
+      visible.add(e.to);
+    }
   const deferred = links.filter(
     (e) =>
       isParent(e) &&
@@ -1505,7 +1583,7 @@ function compactDescendants(id, people, edges, core, spouse) {
   return {
     components: [
       {
-        nodes,
+        nodes: nodes.filter((n) => visible.has(n.p.id)),
         svg,
         w: maxX - minX + 340,
         h: maxY - minY + 245,
@@ -1513,6 +1591,7 @@ function compactDescendants(id, people, edges, core, spouse) {
       },
     ],
     loose: [],
+    reached: seen,
     deferred,
   };
 }
@@ -1524,48 +1603,70 @@ function showDeferred(layout) {
   b.id = "relatedFamilies";
   b.textContent =
     pending.length === 1
-      ? "Voir la filiation complémentaire"
-      : "Voir les " + pending.length + " filiations complémentaires";
-  b.onclick = () => {
-    const groups = new Map();
-    for (const { to } of pending) {
-      const ps = [
-        ...new Set(
-          graph.links
-            .filter((e) => isParent(e) && e.to === to)
-            .map((e) => e.from),
-        ),
-      ].sort();
-      const key = ps.join(":");
-      if (!groups.has(key)) groups.set(key, { ps, children: new Set() });
-      groups.get(key).children.add(to);
-    }
-    const html = [...groups.values()]
-      .map(({ ps, children }) => {
-        const ids = new Set([...ps, ...children]);
-        const people = graph.people.filter((p) => ids.has(p.id));
-        const links = graph.links.filter((e) =>
-          isParent(e)
-            ? ps.includes(e.from) && children.has(e.to)
-            : ["spouse", "divorce"].includes(e.kind) &&
-              ps.includes(e.from) &&
-              ps.includes(e.to),
-        );
-        return (
-          "<h3>" +
-          ps
-            .map((id) => esc(people.find((p) => p.id === id).name))
-            .join(" et ") +
-          "</h3>" +
-          comparisonTree({ people, links }, ps[0], ps[1])
-        );
-      })
-      .join("");
-    modal(
-      "Filiations complémentaires",
-      "<p>Ces liens sont présentés séparément pour éviter les croisements dans l’arbre.</p>" +
-        html,
-    );
-  };
+      ? "Voir le lien complémentaire"
+      : "Voir les " + pending.length + " liens complémentaires";
+  b.onclick = () => openFamilies(pending);
   $("#caption").append(b);
+}
+function familyDetail(e) {
+  const badge = e.target.closest("[data-family-detail]");
+  if (!badge) return false;
+  const id = badge.closest("[data-id]").dataset.id;
+  const matches = localLayout?.deferred?.filter(
+    (l) => l.to === id || l.from === id,
+  );
+  if (matches?.length) openFamilies(matches);
+  return true;
+}
+function openFamilies(pending) {
+  const groups = new Map();
+  for (const { to } of pending.filter(isParent)) {
+    const ps = [
+      ...new Set(
+        graph.links
+          .filter((e) => isParent(e) && e.to === to)
+          .map((e) => e.from),
+      ),
+    ].sort();
+    const key = ps.join(":");
+    if (!groups.has(key)) groups.set(key, { ps, children: new Set() });
+    groups.get(key).children.add(to);
+  }
+  const html = [...groups.values()]
+    .map(({ ps, children }) => {
+      const ids = new Set([...ps, ...children]);
+      const people = graph.people.filter((p) => ids.has(p.id));
+      const links = graph.links.filter((e) =>
+        isParent(e)
+          ? ps.includes(e.from) && children.has(e.to)
+          : ["spouse", "divorce"].includes(e.kind) &&
+            ps.includes(e.from) &&
+            ps.includes(e.to),
+      );
+      return (
+        "<h3>" +
+        ps.map((id) => esc(people.find((p) => p.id === id).name)).join(" et ") +
+        "</h3>" +
+        comparisonTree({ people, links }, ps[0], ps[1])
+      );
+    })
+    .join("");
+  const others = pending
+    .filter((e) => !isParent(e))
+    .map((e) => {
+      const people = graph.people.filter(
+        (p) => p.id === e.from || p.id === e.to,
+      );
+      return (
+        "<h3>Fratrie</h3>" +
+        comparisonTree({ people, links: [e] }, e.from, e.to)
+      );
+    })
+    .join("");
+  modal(
+    "Liens familiaux complémentaires",
+    "<p>Ces liens sont présentés séparément pour éviter les croisements dans l’arbre.</p>" +
+      html +
+      others,
+  );
 }
