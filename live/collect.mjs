@@ -1,3 +1,4 @@
+import { lotPlan, reservation } from "./campaign.mjs";
 import { traversal, familyOrder } from "./traversal.mjs";
 import { randomUUID } from "node:crypto";
 import { cpus, freemem, totalmem, setPriority, constants } from "node:os";
@@ -330,14 +331,29 @@ export function intervalMs(limit) {
     ? Math.ceil(60000 / n)
     : 12000;
 }
-async function collect(file) {
+async function collect(file, lot, owner) {
   const spacing = intervalMs(process.env.LIGNEES_PER_MINUTE);
   try {
     setPriority(0, constants.priority.PRIORITY_BELOW_NORMAL);
   } catch {}
   const db = init(file);
   const count = () => db.prepare("select count(*) n from people").get().n;
-  const work = plan(db);
+  const distributed = db
+    .prepare(
+      "select 1 from sqlite_master where type='table' and name='campaign'",
+    )
+    .get();
+  if (distributed || lot !== undefined) {
+    const claim = reservation(lot);
+    if (
+      !distributed ||
+      !claim ||
+      claim.owner !== owner ||
+      claim.state !== "active"
+    )
+      throw Error("Une réservation active sur cette édition est nécessaire");
+  }
+  const work = distributed ? lotPlan(db, Number(lot)) : plan(db);
   let delay = 15000,
     last = cpu();
   try {
@@ -375,7 +391,7 @@ async function collect(file) {
       }
       if (task === false) continue;
       if (!task) {
-        meta(db, "status", "File parcourue");
+        meta(db, "status", distributed ? "Lot parcouru" : "File parcourue");
         return;
       }
       const ids = [task.id];
@@ -455,4 +471,4 @@ async function collect(file) {
   }
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)
-  await collect(process.argv[2]);
+  await collect(...process.argv.slice(2));
