@@ -1524,66 +1524,6 @@ function profile(p) {
   bindPortrait(p);
 }
 let syncedView = null;
-function mergeGraph(old, patch) {
-  const { revision, epoch } = patch;
-  if (!old || patch.reset)
-    return { people: patch.people, links: patch.links, revision, epoch };
-  const touched = new Map(patch.people.map((p) => [p.id, p]));
-  const key = (e) => e.from + "|" + e.to + "|" + e.kind;
-  const incoming = new Map(patch.links.map((e) => [key(e), e]));
-  let dirty = false;
-  const people = [];
-  for (const p of old.people) {
-    if (!touched.has(p.id)) {
-      if (p.masked && !patch.sameLocks) dirty = true;
-      else people.push(p);
-      continue;
-    }
-    const next = touched.get(p.id);
-    touched.delete(p.id);
-    if (JSON.stringify(next) !== JSON.stringify(p)) dirty = true;
-    people.push(next);
-  }
-  if (touched.size) {
-    const locks = people.filter((p) => p.masked);
-    const fresh = [...touched.values()];
-    people.splice(
-      people.length - locks.length,
-      locks.length,
-      ...fresh.filter((p) => !p.masked),
-      ...[...locks, ...fresh.filter((p) => p.masked)].sort((a, b) =>
-        a.id.localeCompare(b.id),
-      ),
-    );
-    dirty = true;
-  }
-  const changed = new Set(patch.people.map((p) => p.id));
-  const links = [];
-  for (const link of old.links) {
-    const locked = link.from.startsWith("lock-") || link.to.startsWith("lock-");
-    if (
-      locked
-        ? patch.sameLocks
-        : !changed.has(link.from) && !changed.has(link.to)
-    ) {
-      links.push(link);
-      continue;
-    }
-    const k = key(link),
-      next = incoming.get(k);
-    if (
-      !next ||
-      link.role !== next.role ||
-      String(link.tags) !== String(next.tags)
-    )
-      dirty = true;
-    if (next) links.push(next);
-    incoming.delete(k);
-  }
-  if (!dirty && !incoming.size) return old;
-  for (const e of incoming.values()) links.push(e);
-  return { people, links, revision, epoch };
-}
 function mergeEvents(previous, patch, g) {
   if (patch.fullEvents) return patch.events;
   const changed = new Set(
