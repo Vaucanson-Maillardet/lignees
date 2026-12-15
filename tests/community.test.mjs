@@ -3,7 +3,7 @@ import { contributors } from "../live/metrics.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { init } from "../live/collect.mjs";
-import { snapshot } from "../live/publish.mjs";
+import { snapshot, checkExclusions } from "../live/publish.mjs";
 import {
   campaignKey,
   edition,
@@ -22,6 +22,7 @@ test("Lots versionnés et réservations strictes", () => {
   for (const [version, total] of [
     ["atlas-2026-12-15", 367],
     ["atlas-2e618eeb079b", 382],
+    ["atlas-28aecf54745d", 397],
   ]) {
     for (const f of readdirSync(
       new URL("../campagnes/" + version + "/", import.meta.url),
@@ -121,4 +122,41 @@ test("Un pont entre îlots passe avant la quantité, sans rapprochement automati
   assert.ok(!JSON.stringify(picks).includes("K"));
   db.exec("insert into links values('B','C','spouse',null,'test','[]')");
   assert.ok(branchPicks(db, true).every((p) => !p.bridges));
+});
+
+test("Une piste devenue privée après la sauvegarde disparaît de la campagne et des références", (t) => {
+  const src = init(":memory:"),
+    current = init(":memory:"),
+    out = init(":memory:");
+  t.after(() => {
+    src.close();
+    current.close();
+    out.close();
+  });
+  src.exec(
+    "create table frontier(source,id,seq);delete from queue;insert into queue values('Q1','done',0,null),('Q2','pending',1,'Q1'),('Q3','pending',1,'Q1'),('Q4','pending',1,'Q1')",
+  );
+  src
+    .prepare(
+      "insert into people(id,name,normalized,source,facts) values('Q1','Test','test','https://www.wikidata.org/w/index.php?oldid=123',?)",
+    )
+    .run(
+      JSON.stringify([
+        {
+          source: "https://www.wikidata.org/w/index.php?oldid=123#Q1$abc",
+          qualifiers: { P1: [{ id: "Q2" }] },
+        },
+      ]),
+    );
+  current.exec(
+    "insert into protected_people values('Q2','private');insert into queue values('Q2','pending',1,'Q1'),('Q3','done',1,'Q1'),('Q4','pending',1,'Q1')",
+  );
+  assert.equal(snapshot(src, out, current).pending, 1);
+  assert.equal(checkExclusions(current, out), 1);
+  assert.equal(out.prepare("select id from campaign").get().id, "Q4");
+  current.exec("insert into review values('Q4','identity','test')");
+  assert.throws(() => checkExclusions(current, out), /refusé/);
+  current.exec("delete from review");
+  out.exec("update people set description='Ref Q2'");
+  assert.throws(() => checkExclusions(current, out), /refusé/);
 });

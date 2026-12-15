@@ -30,15 +30,51 @@ function insert(db, table, keys) {
   );
   return (row) => put.run(...keys.split(",").map((k) => row[k] ?? null));
 }
-export function snapshot(src, out) {
-  const rows = (q) => src.prepare(q).iterate();
-  const blocked = new Set(
-    [
-      ...rows(
+function excluded(db) {
+  return new Set(
+    db
+      .prepare(
         "select id from protected_people union select id from review where reason='identity'",
-      ),
-    ].map((r) => r.id),
+      )
+      .all()
+      .map((row) => row.id),
   );
+}
+// The collection may have classified new private identities since a backup.
+// Check all public columns, including nested facts, free text and queue IDs.
+export function checkExclusions(current, out) {
+  const blocked = excluded(current);
+  for (const { name } of out
+    .prepare(
+      "select name from sqlite_master where type='table' and name not like 'sqlite_%'",
+    )
+    .iterate()) {
+    requireSafe(/^[a-zA-Z_]+$/.test(name));
+    for (const row of out.prepare('select * from "' + name + '"').iterate()) {
+      for (const field of Object.values(row)) {
+        if (typeof field !== "string") continue;
+        for (const m of field.matchAll(/Q[0-9]+/gi))
+          requireSafe(!blocked.has(m[0].toUpperCase()));
+      }
+    }
+  }
+  return blocked.size;
+}
+export function snapshot(src, out, current = src) {
+  const rows = (q) => src.prepare(q).iterate();
+  const blocked = excluded(src);
+  const pendingNow =
+    current === src
+      ? null
+      : new Set(
+          current
+            .prepare(
+              "select id from queue where state='pending' and not exists(select 1 from review r where r.id=queue.id)",
+            )
+            .all()
+            .map((r) => r.id),
+        );
+  if (current !== src) for (const id of excluded(current)) blocked.add(id);
   const safe = (id) => qid.test(id) && !blocked.has(id);
   function publicQualifiers(q) {
     if (!q) return;
@@ -176,7 +212,8 @@ export function snapshot(src, out) {
  (select id,max(seq) seq from frontier where source='wikidata' group by id) f on f.id=q.id
  where q.state='pending' and not exists(select 1 from review r where r.id=q.id)
  order by case when q.priority=1 and f.seq is not null then 0 when q.priority=1 then 1 when q.priority=2 then 2 when q.priority=0 then 3 else 4 end,f.seq desc,q.rowid`)) {
-    if (!safe(r.id) || ids.has(r.id)) continue;
+    if (!safe(r.id) || ids.has(r.id) || (pendingNow && !pendingNow.has(r.id)))
+      continue;
     requireSafe([0, 1, 2, 9].includes(r.priority));
     pending.run(r.id, r.priority);
     queued.add(r.id);
@@ -208,19 +245,37 @@ if (
   process.argv[1] &&
   pathToFileURL(process.argv[1]).href === import.meta.url
 ) {
-  const [input, dir] = process.argv.slice(2);
+  const [input, dir, live] = process.argv.slice(2);
+  if (input === "--check") {
+    if (!live || !dir)
+      throw Error("Indiquer le dossier de publication et la base active");
+    const current = new DatabaseSync(live, { readOnly: true }),
+      out = new DatabaseSync(join(dir, "atlas.sqlite"), { readOnly: true });
+    try {
+      console.log(
+        "Identifiants exclus contrôlés",
+        checkExclusions(current, out),
+      );
+    } finally {
+      out.close();
+      current.close();
+    }
+    process.exit(0);
+  }
   if (!input || !dir || resolve(dir).startsWith(process.cwd()))
     throw Error("Indiquer la base publique puis un nouveau dossier externe");
   mkdirSync(dir);
   const src = new DatabaseSync(input, { readOnly: true }),
+    current = live ? new DatabaseSync(live, { readOnly: true }) : src,
     out = init(join(dir, "atlas.sqlite"));
   try {
     src.exec("begin");
     out.exec("begin");
-    const counts = snapshot(src, out);
+    const counts = snapshot(src, out, current);
     out.exec(
       "commit; pragma wal_checkpoint(truncate);pragma journal_mode=delete;vacuum",
     );
+    checkExclusions(current, out);
     const csv =
       [
         "lot,position,wikidata",
@@ -236,6 +291,7 @@ if (
     );
     console.log(counts);
   } finally {
+    if (current !== src) current.close();
     src.close();
     out.close();
   }

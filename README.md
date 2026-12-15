@@ -2,9 +2,9 @@
 
 Avant de créer ou compléter une fiche, appliquer le [guide de saisie des personnes et des relations](docs/saisie.md).
 
-**[Télécharger l’atlas public](https://github.com/Vaucanson-Maillardet/lignees/releases/tag/atlas-2e618eeb079b)** · **[Continuer l’exploration](campagnes/atlas-2e618eeb079b/README.md)**
+**[Télécharger l’atlas public](https://github.com/Vaucanson-Maillardet/lignees/releases/tag/atlas-28aecf54745d)** · **[Continuer l’exploration](campagnes/atlas-28aecf54745d/README.md)**
 
-Cette édition réunit 5 001 fiches et 9 286 relations. Les 38 195 pistes sont réparties en 382 lots. Commencer par les branches familiales Wikidata. Les données sont distribuées séparément du code.
+Cette édition réunit 5 584 fiches et 10 309 relations. Les 39 659 pistes sont réparties en 397 lots. Commencer par les branches familiales Wikidata. Les données sont distribuées séparément du code.
 
 Pour connecter un agent IA au lecteur public, suivre le [guide du serveur MCP local](docs/mcp.md).
 

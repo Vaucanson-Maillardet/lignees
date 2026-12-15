@@ -2,7 +2,7 @@
 
 Avant de créer ou compléter une fiche, appliquer le [guide de saisie des personnes et des relations](docs/saisie.md).
 
-Pour reprendre les pistes publiques, suivre la [campagne active](campagnes/atlas-2e618eeb079b/README.md). Vérifier la réservation sur la branche principale. Ne pas traiter un autre lot ni changer de source sans coordination. Les tests utilisent exclusivement des données fictives.
+Pour reprendre les pistes publiques, suivre la [campagne active](campagnes/atlas-28aecf54745d/README.md). Vérifier la réservation sur la branche principale. Ne pas traiter un autre lot ni changer de source sans coordination. Les tests utilisent exclusivement des données fictives.
 
 Utiliser le [serveur MCP](docs/mcp.md) pour les consultations de l’atlas public. Ne jamais lui fournir une base privée.
 
