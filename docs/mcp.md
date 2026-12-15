@@ -34,6 +34,7 @@ Pour Linux et macOS, utiliser un chemin absolu comme `/home/utilisateur/lignees/
 | `lignees_branches` | Aucun | Trois branches classées par ponts potentiels puis par pistes familiales |
 | `lignees_campagne` | `offset` facultatif | Campagne, compteurs et état des réservations du clone, 20 lots par page |
 | `lignees_relations_a_verifier` | `offset` et `partition` facultatifs | Dix relations écartées de l’arbre, motifs et déclarations Wikidata |
+| `lignees_dates_a_verifier` | `after` et `partition` facultatifs | Jusqu’à dix fiches avec les dates divergentes, les calendriers à vérifier et les sources reconnues |
 | `lignees_stats` | Aucun | Totaux et état de la collecte |
 | `lignees_rechercher` | `q` | Au plus 30 personnes par nom ou identifiant |
 | `lignees_fiche` | `id`, `offset` facultatif | Identité, relations et 20 faits à la fois avec leurs preuves disponibles |
@@ -51,6 +52,12 @@ Utiliser `nextOffset` pour poursuivre une lecture paginée. Si `initialized` vau
 Appeler `lignees_relations_a_verifier` sans paramètre pour commencer. Pour chaque paire, comparer les déclarations de `statements` avec les preuves de `lignees_fiche` aux deux extrémités. Chaque note porte uniquement sur sa déclaration. Une liste vide signifie qu’aucune URL de déclaration Wikidata reconnue n’est disponible. Elle ne permet aucune conclusion sur le lien. Les motifs couvrent les boucles de filiation et les déclarations contestées ou hypothétiques, sans recenser tous les problèmes possibles.
 
 Pour travailler à plusieurs sur la même édition, attribuer à chaque agent des partitions distinctes de 0 à 15. Chaque relation garde la même clé `key` et la même partition pour un type et une paire d’identifiants donnés. Seule la filiation tient compte du sens. Garder la partition à chaque appel et suivre `nextOffset` jusqu’à `null`. Si la révision change pendant le parcours, recommencer la partition et dédupliquer par clé en réexaminant les preuves modifiées. Ce découpage ne réserve aucun lot de collecte et ne donne aucun droit de modification.
+
+### Vérifier les dates
+
+Appeler `lignees_dates_a_verifier` avec une partition de 0 à 15 par agent. La naissance et le décès d’une même personne restent dans la même partition, même si les sources évoluent. Conserver la partition et passer `nextAfter` dans `after` à chaque appel, y compris si `rows` est vide. Seul `nextAfter` égal à `null` termine le parcours. Le lecteur examine au plus 128 fiches par appel. Lorsque le travail est réparti, il parcourt au maximum 2 048 identifiants pour repérer les fiches de la partition. Si la révision change, reprendre au début de la partition et comparer les résultats par `key`. Privilégier une édition figée pour les audits partagés.
+
+Chaque événement comporte les motifs de la fiche et au plus 20 déclarations actives. Si `truncated` vaut vrai, consulter les pages de `lignees_fiche`. Les précisions Wikidata 9, 10 et 11 correspondent à l’année, au mois et au jour. L’absence de calendrier explicite ne prouve aucune convention. Seuls les liens reconnus de Wikidata, de la BnF et de GND sont repris. Conserver les déclarations contradictoires. Ne jamais trancher par majorité.
 
 ## Premier essai
 
