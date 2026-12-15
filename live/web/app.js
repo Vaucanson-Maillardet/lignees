@@ -3213,7 +3213,7 @@ async function openWeb(id) {
         Number(!!b.original) - Number(!!a.original) || b.adj.size - a.adj.size,
     );
     const scale = Math.min(0.26, unit / 1250);
-    packed = { nodes, w, h, scale };
+    packed = { nodes, w, h, scale, grid };
     for (const n of order) {
       const x = n.x * kx,
         y = n.y * ky;
@@ -3273,12 +3273,31 @@ async function openWeb(id) {
       dx = (-(focus.px + prior.px) * zoom) / 2;
       dy = (-(focus.py + prior.py) * zoom) / 2;
     }
+    const radiusScale = Math.sqrt(zoom);
+    packed.originX = w / 2 + dx;
+    packed.originY = h / 2 + dy;
+    packed.zoom = zoom;
     for (const n of nodes.values()) {
-      n.screenRadius = n.baseRadius * Math.sqrt(zoom);
-      n.sx = w / 2 + dx + n.px * zoom;
-      n.sy = h / 2 + dy + n.py * zoom;
+      n.screenRadius = n.baseRadius * radiusScale;
+      n.sx = packed.originX + n.px * zoom;
+      n.sy = packed.originY + n.py * zoom;
+      // Preserve links crossing the canvas and leave room for thick strokes.
+      n.outside =
+        (n.sx < -2 ? 1 : n.sx > w + 2 ? 2 : 0) |
+        (n.sy < -2 ? 4 : n.sy > h + 2 ? 8 : 0);
     }
     for (const e of edges) {
+      if (e.u.outside && e.v.outside) {
+        if (e.u.outside & e.v.outside) continue;
+        // For diagonal misses, project the padded viewport onto the line normal.
+        const nx = e.v.sy - e.u.sy,
+          ny = e.u.sx - e.v.sx;
+        if (
+          Math.abs(nx * (e.u.sx - w / 2) + ny * (e.u.sy - h / 2)) >
+          Math.abs(nx) * (w / 2 + 2) + Math.abs(ny) * (h / 2 + 2)
+        )
+          continue;
+      }
       const hot =
         (!watching || !trace.size) && (e.u === focus || e.v === focus);
       const trailEdge = watching && trace.has(e);
@@ -3329,7 +3348,7 @@ async function openWeb(id) {
                 : "#ede7d7";
       ctx.globalAlpha = 0.12;
       ctx.beginPath();
-      ctx.arc(x, y, n.padding * Math.sqrt(zoom), 0, 7);
+      ctx.arc(x, y, n.padding * radiusScale, 0, 7);
       ctx.fill();
       ctx.globalAlpha = 1;
       ctx.beginPath();
@@ -3365,15 +3384,29 @@ async function openWeb(id) {
     }
   }
   function pick(e) {
+    if (!packed?.zoom) return;
+    // Query the last drawn frame even during a pending zoom.
+    const { grid, originX, originY, zoom: k } = packed;
+    const x = e.offsetX - originX,
+      y = e.offsetY - originY;
+    const left = Math.floor((x - 9) / (5 * k)),
+      right = Math.floor((x + 9) / (5 * k)),
+      top = Math.floor((y - 9) / (5 * k)),
+      bottom = Math.floor((y + 9) / (5 * k));
     let best = Infinity,
       result;
-    for (const n of nodes.values()) {
-      const d = Math.hypot(e.offsetX - n.sx, e.offsetY - n.sy);
-      if (d < best && d <= Math.max(9, n.screenRadius)) {
-        best = d;
-        result = n;
+    for (let row = top; row <= bottom; row++)
+      for (let col = left; col <= right; col++) {
+        const cell = grid.get(row * 65536 + col);
+        if (!cell) continue;
+        for (const n of cell) {
+          const d = (e.offsetX - n.sx) ** 2 + (e.offsetY - n.sy) ** 2;
+          if (d < best && d <= Math.max(81, n.screenRadius ** 2)) {
+            best = d;
+            result = n;
+          }
+        }
       }
-    }
     return result;
   }
   canvas.onwheel = (e) => {
