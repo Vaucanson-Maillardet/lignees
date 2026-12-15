@@ -46,6 +46,9 @@ test("Une base de travail, un fichier annexe ou une empreinte erronée interdise
     const cycle = await checkEdition(dir);
     assert.equal(cycle.liensArbre, 0);
     assert.equal(cycle.aVerifier, 2);
+    await edition("create table visibility_proofs(id text)");
+    await assert.rejects(verifyEdition(dir), /Édition publique/);
+    await edition("drop table visibility_proofs");
     await writeFile(manifest, "");
     await assert.rejects(verifyEdition(dir), /Empreinte/);
     await edition("insert into protected_people values('Q123','test')");

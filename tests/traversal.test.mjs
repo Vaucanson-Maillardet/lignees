@@ -151,6 +151,11 @@ test("Identité sans décès, visibilité et dates inconnues", async () => {
     2,
   );
   assert.equal(db.prepare("select id from protected_people").get().id, "Q12");
+  assert.equal(
+    db.prepare("select count(*) n from visibility_proofs where id='Q12'").get()
+      .n,
+    0,
+  );
   const person = entry("Q12", { P551: [claim({ id: "Q99" }, "home")] });
   for (const url of [
     "https://commons.wikimedia.org/wiki/Example",
@@ -185,6 +190,25 @@ test("Identité sans décès, visibilité et dates inconnues", async () => {
   assert.equal(
     db.prepare("select birth from people where id='Q13'").get().birth,
     null,
+  );
+  assert.deepEqual(
+    db
+      .prepare("select id,basis from visibility_proofs order by id")
+      .all()
+      .map((row) => [row.id, row.basis]),
+    [
+      ["Q11", "P569"],
+      ["Q12", "https://it.wikipedia.org/wiki/Example"],
+      ["Q13", "P570"],
+    ],
+  );
+  assert.equal(
+    db
+      .prepare(
+        "select count(*) n from visibility_proofs v join people p using(id) where v.source=p.source and v.checked>0",
+      )
+      .get().n,
+    3,
   );
   db.close();
 });

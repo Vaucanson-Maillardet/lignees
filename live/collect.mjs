@@ -94,6 +94,36 @@ export function wikipediaArticle(e) {
       !link.badges?.includes("Q70893996"),
   );
 }
+export function visibilityProof(e) {
+  if (!isHuman(e)) return null;
+  const cs = e.claims || {};
+  // Identity and public visibility are separate. No calculated year becomes a fact.
+  const historic = ["P569", "P1317", "P2031"].find((prop) =>
+    (cs[prop] || [])
+      .filter(active)
+      .map(claim)
+      .filter(Boolean)
+      .some((v) => {
+        const y = Number(iso(v)?.split("-").filter(Boolean)[0]);
+        return (
+          v.precision >= 9 &&
+          y > 0 &&
+          (v.time.startsWith("-") || y < new Date().getUTCFullYear() - 130)
+        );
+      }),
+  );
+  const knownDead =
+    (cs.P570 || []).some((c) => active(c) && claim(c)?.time) ||
+    (cs.P570 || []).some(
+      (c) =>
+        active(c) &&
+        c.mainsnak?.snaktype === "somevalue" &&
+        !c.qualifiers?.P1480,
+    );
+  if (knownDead) return "P570";
+  if (historic) return historic;
+  return wikipediaArticle(e)?.url ?? null;
+}
 function isHuman(e) {
   return e.claims?.P31?.some((c) => active(c) && claim(c)?.id === "Q5");
 }
@@ -172,27 +202,8 @@ export function ingest(db, e) {
     run("insert or ignore into review values(?,'identity',?)", id, source);
     return;
   }
-  // Identity and public visibility are separate. No calculated year becomes a fact.
-  const historic = ["P569", "P1317", "P2031"].some((prop) =>
-    values(prop).some((v) => {
-      const y = Number(iso(v)?.split("-").filter(Boolean)[0]);
-      return (
-        v.precision >= 9 &&
-        y > 0 &&
-        (v.time.startsWith("-") || y < new Date().getUTCFullYear() - 130)
-      );
-    }),
-  );
-  const knownDead =
-    values("P570").some((v) => v.time) ||
-    (cs.P570 || []).some(
-      (c) =>
-        active(c) &&
-        c.mainsnak?.snaktype === "somevalue" &&
-        !c.qualifiers?.P1480,
-    );
-  const recent = !historic && !knownDead;
-  if (recent && !wikipediaArticle(e)) {
+  const proofOfVisibility = visibilityProof(e);
+  if (!proofOfVisibility) {
     run(
       "insert or replace into protected_people(id,source) values(?,?)",
       id,
@@ -202,6 +213,7 @@ export function ingest(db, e) {
     return;
   }
   run("delete from protected_people where id=?", id);
+  const recent = proofOfVisibility.startsWith("https://");
   const facts = [];
   for (const [p, arr] of Object.entries(cs)) {
     if (!fields[p] && !family[p]) continue;
@@ -287,6 +299,17 @@ export function ingest(db, e) {
     source,
     JSON.stringify(facts),
     fingerprint,
+  );
+  // Local provenance only. Public editions are rebuilt from an allowlist.
+  db.exec(`CREATE TABLE IF NOT EXISTS visibility_proofs(
+    id TEXT PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
+    source TEXT NOT NULL, basis TEXT NOT NULL,
+    checked INTEGER NOT NULL DEFAULT (unixepoch()))`);
+  run(
+    "insert into visibility_proofs(id,source,basis) values(?,?,?)",
+    id,
+    source,
+    proofOfVisibility,
   );
   for (const code of gnd)
     run("insert or ignore into authority values(?,?)", code, id);
