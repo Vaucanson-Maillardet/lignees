@@ -161,6 +161,10 @@ function drawCircle(points, lines, rows, pitch, gap) {
       "</strong><small>" +
       esc(lifespan(id)) +
       "</small>";
+    if (people[id].masked) {
+      el.classList.add("locked");
+      el.innerHTML = icon("lock", 22);
+    }
     surface.append(el);
     return { id, el, at: coordinate(x, y) };
   });

@@ -23,6 +23,8 @@ Rechercher avec `lignees_rechercher`, lire toutes les pages de `lignees_fiche`, 
 
 **Atlas Wikidata.** Vérifier une déclaration active d’être humain (`P31 = Q5`), un libellé et une révision identifiable. Le collecteur conserve en accès protégé les références sans décès documenté ni indice historique admissible. Son seuil historique actuel utilise une naissance ou activité datée à l’année au moins, antérieure de plus de 130 ans. Ce seuil ne fournit aucune date de décès. Une notoriété supposée ne suffit pas pour lever la protection.
 
+**Affichage local des personnes protégées.** Une carte blanche avec un cadenas fermé représente une référence protégée, y compris si la personne est potentiellement vivante. Le lecteur local peut conserver les connexions documentées et génère des repères aléatoires. Le voisinage peut permettre une réidentification. Ne pas publier ces cartes ou leurs liens dans les éditions téléchargeables. Ne jamais renseigner de date de décès fictive pour contourner cette protection.
+
 **Proposition JSON.** Le [contrôle des propositions](contributions.md) applique un seuil de preuve propre au formulaire. Une naissance absente peut laisser une proposition en attente. Conserver le dossier et ses preuves. Ne jamais compléter artificiellement les champs pour obtenir un avis favorable. Un avis favorable demande encore une validation humaine.
 
 ## Renseigner les champs

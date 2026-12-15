@@ -178,6 +178,7 @@ function follow(enabled) {
   $("#spectate").setAttribute("aria-pressed", String(enabled));
 }
 function select(id, automatic = false) {
+  if (String(id).startsWith("lock-")) return;
   if (!id) return;
   if (!automatic) {
     follow(false);
@@ -261,7 +262,26 @@ function update(counts) {
     old?.queueRevision !== counts.queueRevision
   )
     queueSeries(0, !!Number(plot.dataset.all));
-  setStatus(counts.status || "En direct", true);
+  const states = {
+    paused: "Collecte en pause",
+    active: "Exploration en cours",
+    running: "Exploration en cours",
+    stopped: "Collecte arrêtée",
+    idle: "En attente",
+    error: "Erreur de collecte",
+    done: "Exploration terminée",
+    pending: "En attente",
+    review: "À vérifier",
+    exhausted: "Pistes épuisées",
+  };
+  setStatus(
+    states[String(counts.status).toLowerCase()] || counts.status || "En direct",
+    true,
+  );
+  $("#totalStats").title = counts.protectedCount
+    ? format.format(counts.protectedCount) +
+      " fiches privées en plus des fiches publiques"
+    : "Statistiques des fiches";
   for (const [selectId, key] of Object.entries({
     total: "people",
     relations: "links",
@@ -331,7 +351,7 @@ function openQueue() {
     shuffle.onclick = () => drawPicks(false);
     if (!ranked) {
       const top = document.createElement("button");
-      top.textContent = "Top potentiel";
+      top.textContent = "Meilleures pistes";
       top.onclick = () => drawPicks(true);
       box.append(top);
     }
@@ -886,7 +906,7 @@ function factList(kind, list) {
   if (!rows.length) return "";
   return (
     '<div class="field"><h4>' +
-    esc(titles[kind] || list[0].label || kind) +
+    esc(titles[kind] || "Autres informations") +
     "</h4>" +
     rows
       .map((group) => {
@@ -1353,7 +1373,7 @@ async function refresh() {
     const [g, p, m, list] = await Promise.all([
       graph && graph.revision === revision
         ? graph
-        : api("forest").then((g) => {
+        : api("forest", { masked: 1 }).then((g) => {
             // Label and source changes should not invalidate the layout.
             if (
               graph &&
@@ -1389,7 +1409,7 @@ async function refresh() {
         : tab === "map"
           ? api("map", showAll ? {} : { id })
           : null,
-      tab === "catalog" ? api("catalog") : null,
+      tab === "catalog" ? api("catalog", { masked: 1 }) : null,
     ]);
     if (version !== requestVersion) return;
     if (!p?.id || !g?.people?.length) {
@@ -1623,6 +1643,8 @@ function showHidden(badge) {
     "Proches de " + name,
     relatives
       .map((p) => {
+        if (p.masked)
+          return '<div class="row" aria-label="Fiche privée">🔒</div>';
         const edges = graph.links.filter(
           (l) =>
             (l.from === id && l.to === p.id) ||
@@ -1934,6 +1956,7 @@ function cardLabel(name) {
   return chars.join("") + "…";
 }
 function node(p, x, y, k) {
+  if (p.masked) return lockedCard(p, x, y, k, 0, 78);
   const active = p.id === selected;
   const fill = active ? "#165849" : p.isolated ? "#ffebd4" : "#fffefa",
     ink = active ? "white" : "#193f36";
@@ -2004,7 +2027,8 @@ function directory() {
       (Math.floor(i / cols) - (rows - 1) / 2) * 96 * k;
     if (x < -90 * k || x > width + 90 * k || y < -40 * k || y > height + 40 * k)
       return;
-    if (k < 0.34)
+    if (p.masked) html += lockedCard(p, x, y, k, 0, 78);
+    else if (k < 0.34)
       html +=
         '<g data-id="' +
         esc(p.id) +
@@ -2069,7 +2093,7 @@ function timeline() {
                   : "pin",
             ) +
             '<span class="info">' +
-            esc(kinds[e.kind]) +
+            esc(kinds[e.kind] || "Événement") +
             (e.label ? " · " + esc(e.label) : "") +
             "<small>" +
             esc(e.name) +
@@ -2244,7 +2268,7 @@ function atlas() {
           .events.map((p) =>
             row(
               p,
-              [kinds[p.kind] || p.kind, p.label, euro(p.date)]
+              [kinds[p.kind] || "Événement", p.label, euro(p.date)]
                 .filter(Boolean)
                 .join(" · "),
             ),
@@ -3042,7 +3066,14 @@ function openMetrics(kind) {
         "</strong> " +
         (links
           ? "relations enregistrées"
-          : "fiches dont " + fmt(free) + " sans lien familial") +
+          : "fiches dont " +
+            fmt(free) +
+            " sans lien familial" +
+            (stats?.protectedCount
+              ? " · " +
+                fmt(stats.protectedCount) +
+                " fiches privées en supplément"
+              : "")) +
         "</div>" +
         chart +
         '<div class="metricCols"><section><h3>' +

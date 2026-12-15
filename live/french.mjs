@@ -37,6 +37,10 @@ const titles = new Map(
     spouse: "Conjoint",
     "youngest daughter": "Fille cadette",
     "youngest son": "Fils cadet",
+    governor: "Gouverneur",
+    nagid: "Naguid",
+    chancellor: "Chancelier",
+    rector: "Recteur",
     "high king": "Haut roi",
     king: "Roi",
     queen: "Reine",
@@ -107,6 +111,38 @@ const terms = new Map(
       "Ecclésiastique et réformateur social anglais",
     "british yacht racer": "Navigateur de compétition britannique",
     "the hon.": "L’honorable",
+    "governor of the isle of wight": "Gouverneur de l’île de Wight",
+    "consort of the united kingdom of great britain and ireland":
+      "Consort du Royaume-Uni de Grande-Bretagne et d’Irlande",
+    "president of the royal television society":
+      "Président de la Royal Television Society",
+    "master of trinity college, cambridge":
+      "Directeur du Trinity College de Cambridge",
+    "rector of marischal college, aberdeen":
+      "Recteur du Marischal College d’Aberdeen",
+    "national memorial cemetery of the pacific":
+      "Cimetière national commémoratif du Pacifique",
+    "st pancras old church": "Ancienne église Saint-Pancras",
+    "church of st giles the abbot": "Église Saint-Gilles-l’Abbé",
+    "church of st michael": "Église Saint-Michel",
+    "church of all saints, wotton underwood":
+      "Église de Tous-les-Saints, Wotton Underwood",
+    "the united kingdom": "Royaume-Uni",
+    "united kingdom": "Royaume-Uni",
+    "united states": "États-Unis",
+    "united states of america": "États-Unis",
+    england: "Angleterre",
+    ireland: "Irlande",
+    scotland: "Écosse",
+    wales: "Pays de Galles",
+    switzerland: "Suisse",
+    germany: "Allemagne",
+    austria: "Autriche",
+    london: "Londres",
+    italy: "Italie",
+    spain: "Espagne",
+    netherlands: "Pays-Bas",
+    egypt: "Égypte",
     "irish king": "Roi irlandais",
     "irish prince": "Prince irlandais",
     "irish monarch": "Monarque irlandais",
@@ -151,6 +187,7 @@ const terms = new Map(
 );
 const origins = new Map(
   Object.entries({
+    egypt: "d’Égypte",
     ireland: "d’Irlande",
     irealnd: "d’Irlande",
     england: "d’Angleterre",
@@ -370,6 +407,17 @@ export function frenchText(raw) {
   if (/^monarch of /i.test(s)) return s;
   const exact = terms.get(s.toLowerCase()) || profession(s);
   if (exact) return exact;
+  if (/^chancellor of the university of /i.test(s))
+    return (
+      "Chancelier de l’université " +
+      of(s.slice("chancellor of the university of ".length))
+    );
+  if (/^cemetery of /i.test(s)) return "Cimetière " + of(s.slice(12));
+  if (/ churchyard$/i.test(s))
+    return "Cimetière de l’église " + s.slice(0, -11);
+  if (/^church of /i.test(s))
+    return "Église " + s.slice(10).replace(/^St /, "Saint-");
+  if (/^university of /i.test(s)) return "Université " + of(s.slice(14));
   if (/^\(died \d+\)$/i.test(s)) return s.replace(/died /i, "Décès en ");
   const century = s.match(/^(\d+)(?:th|st|nd|rd)-century Irish monarch$/i);
   if (century) return "Monarque irlandais du " + century[1] + "ᵉ siècle";

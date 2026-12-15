@@ -550,7 +550,7 @@ function tree() {
     .map(
       ([id, [x, y]]) =>
         '<button class="node' +
-        (id === focus ? " active" : "") +
+        (people[id].masked ? " locked" : id === focus ? " active" : "") +
         '" data-id="' +
         id +
         '" title="' +
@@ -560,12 +560,15 @@ function tree() {
         "px;top:" +
         (y - 48) +
         'px">' +
-        avatar(id) +
-        "<strong>" +
-        label(id) +
-        "</strong><small>" +
-        esc(lifespan(id)) +
-        "</small></button>",
+        (people[id].masked
+          ? icon("lock", 26)
+          : avatar(id) +
+            "<strong>" +
+            label(id) +
+            "</strong><small>" +
+            esc(lifespan(id)) +
+            "</small>") +
+        "</button>",
     )
     .join("");
   canvas.innerHTML =

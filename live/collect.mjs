@@ -175,6 +175,7 @@ export function ingest(db, e) {
       id,
       source,
     );
+    run("insert into changes(id) values(?)", id);
     return;
   }
   run("delete from protected_people where id=?", id);

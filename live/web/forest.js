@@ -559,7 +559,40 @@ function packForest(layout, aspect) {
   );
   return { ...best, points, loose };
 }
+function lockedCard(p, x, y, k, angle = 0, height = 96) {
+  const attr = 'data-locked="true" aria-label="Fiche privée" role="img"';
+  if (k < 0.18)
+    return (
+      "<circle " +
+      attr +
+      ' cx="' +
+      x +
+      '" cy="' +
+      y +
+      '" r="' +
+      Math.max(1, k * 35) +
+      '" fill="white" stroke="#718a80" stroke-width=".8"/>'
+    );
+  return (
+    "<g " +
+    attr +
+    ' transform="translate(' +
+    x +
+    " " +
+    y +
+    ") rotate(" +
+    angle +
+    ") scale(" +
+    k +
+    ')"><title>Fiche privée</title><rect x="-85" y="' +
+    -height / 2 +
+    '" width="170" height="' +
+    height +
+    '" rx="12" fill="#fff" stroke="#b6c9bf"/><g stroke="#45685d" stroke-width="2.4" stroke-linecap="round" fill="none"><path d="M-7 -3v-5a7 7 0 0 1 14 0v5"/><rect x="-11" y="-3" width="22" height="17" rx="3"/><path d="M0 4v4"/></g></g>'
+  );
+}
 function forestCard(p, x, y, k, active, angle = 0) {
+  if (p.masked) return lockedCard(p, x, y, k, angle);
   const color = active ? "#ba5625" : p.isolated ? "#bb7539" : "#246952";
   const title = esc(p.name + " · " + life(p));
   const compact = k < 0.32 && !(zoomToSelection && tab === "tree");

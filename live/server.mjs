@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { frenchName, frenchText, needsFrench } from "./french.mjs";
 import { metrics } from "./metrics.mjs";
 import { consistentDate } from "./date.mjs";
@@ -145,6 +146,7 @@ function reader(db, wasm, addresses) {
     const people = count("people");
     return {
       people,
+      protectedCount: supportsLocks ? count("protected_people") : 0,
       links: count("links"),
       sources: people + count("labels") + Number(meta.extraSources || 0),
       duplicates: Number(meta.duplicates || 0),
@@ -191,6 +193,17 @@ function reader(db, wasm, addresses) {
     row.originalName = row.name;
     row.descriptionFr = frenchText(row.description);
     const facts = JSON.parse(row.facts);
+    if (supportsLocks) {
+      const hidden = new Set(
+        sql("select id from protected_people")
+          .all()
+          .map((r) => r.id),
+      );
+      for (const f of facts)
+        if (f.qualifiers)
+          for (const [prop, list] of Object.entries(f.qualifiers))
+            if (list.some((v) => hidden.has(v?.id))) delete f.qualifiers[prop];
+    }
     for (const f of facts) {
       if (!f.target) continue;
       const label = sql(
@@ -199,9 +212,15 @@ function reader(db, wasm, addresses) {
       if (label) {
         f.value = label.label || f.value;
         if (
-          ["office", "occupation", "country", "language", "cause"].includes(
-            f.kind,
-          )
+          [
+            "office",
+            "occupation",
+            "country",
+            "language",
+            "cause",
+            "education",
+            "workPlace",
+          ].includes(f.kind)
         )
           f.valueFr = frenchText(f.value);
         f.labelSource = label.source;
@@ -296,6 +315,53 @@ function reader(db, wasm, addresses) {
     }
     return result;
   }
+  const supportsLocks = !!sql(
+    "select 1 from sqlite_master where type='table' and name='protected_people'",
+  ).get();
+  const tokens = new Map();
+  function withLocks(data, catalog) {
+    if (!supportsLocks) return data;
+    const people = catalog ? data : data.people;
+    const visible = new Set(people.map((p) => p.id));
+    const hidden = new Map();
+    for (const { id } of sql(
+      "select id from protected_people where id not in (select id from people)",
+    ).all()) {
+      if (!tokens.has(id)) tokens.set(id, "lock-" + randomUUID());
+      hidden.set(id, tokens.get(id));
+    }
+    if (!hidden.size) return data;
+    const linked = new Set(),
+      seen = new Set();
+    const edges = sql(
+      "select a,b,kind from edges where a in (select id from protected_people) or b in (select id from protected_people)",
+    ).all();
+    for (const { a, b, kind } of edges) {
+      if (a === b || !["parent", "sibling", "spouse", "divorce"].includes(kind))
+        continue;
+      const from = hidden.get(a) || (visible.has(a) ? a : null),
+        to = hidden.get(b) || (visible.has(b) ? b : null);
+      if (!from || !to) continue;
+      const key =
+        kind +
+        "|" +
+        (kind === "parent" ? [from, to] : [from, to].sort()).join("|");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      linked.add(from);
+      linked.add(to);
+      if (!catalog) data.links.push({ from, to, kind });
+    }
+    const cards = Array.from(hidden.values(), (id) => ({
+      id,
+      masked: true,
+      name: "Fiche privée",
+      isolated: !linked.has(id),
+    }));
+    cards.sort((a, b) => a.id.localeCompare(b.id));
+    people.push(...cards);
+    return data;
+  }
   const displayNames = new Map();
   function local(row) {
     if (!row?.name) return row;
@@ -308,6 +374,11 @@ function reader(db, wasm, addresses) {
   }
   function api(route, q) {
     const data = rawApi(route, q);
+    if (
+      q.get("masked") === "1" &&
+      ["/api/catalog", "/api/forest"].includes(route)
+    )
+      withLocks(data, route === "/api/catalog");
     if (Array.isArray(data)) data.forEach(local);
     else if (data) {
       local(data);
@@ -523,7 +594,9 @@ function reader(db, wasm, addresses) {
     const changed =
       since == null
         ? []
-        : sql("SELECT DISTINCT id FROM changes WHERE seq>? AND seq<=?")
+        : sql(
+            "SELECT DISTINCT id FROM changes WHERE seq>? AND seq<=? and exists(select 1 from people p where p.id=changes.id)",
+          )
             .all(since, current.revision)
             .map((r) => r.id);
     return { ...current, changed };

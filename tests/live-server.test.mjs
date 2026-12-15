@@ -262,3 +262,44 @@ test("File en attente, historique des mouvements et protection des références 
   assert.equal(history.events[1].name, "B");
   assert(!JSON.stringify(history).includes("secret"));
 });
+
+test("Cartes privées anonymes sans fiche ouvrable ni données de source", async (t) => {
+  const { db, get, request } = await fixture(t);
+  db.exec(
+    "insert into protected_people values('Q987654321','ne-pas-montrer'),('Q987654322','autre-secret');insert into edges values('s1','Q987654321','parent','father','source-cachee','{}')",
+  );
+  const forest = await get("forest?masked=1"),
+    catalog = await get("catalog?masked=1");
+  const cards = forest.people.filter((p) => p.masked);
+  assert.equal(cards.length, 2);
+  assert.equal(cards.filter((p) => p.isolated).length, 1);
+  assert.deepEqual(
+    cards,
+    catalog.filter((p) => p.masked),
+  );
+  const card = cards.find((p) => !p.isolated);
+  assert.deepEqual(Object.keys(card).sort(), [
+    "id",
+    "isolated",
+    "masked",
+    "name",
+  ]);
+  assert.ok(
+    forest.links.some(
+      (e) =>
+        e.from === "s1" &&
+        e.to === card.id &&
+        e.kind === "parent" &&
+        !e.role &&
+        !e.source,
+    ),
+  );
+  assert.doesNotMatch(
+    JSON.stringify([forest, catalog]),
+    /Q98765432|ne-pas-montrer|autre-secret|source-cachee/,
+  );
+  assert.equal((await request("/api/person?id=" + card.id)).status, 404);
+  assert.equal((await get("forest")).people.length, 4);
+  assert.equal((await get("stats")).protectedCount, 2);
+  assert.deepEqual(await get("search?q=Q987654321"), []);
+});
