@@ -2096,7 +2096,9 @@ function zoom(factor, px = width / 2, py = height / 2) {
       tab === "map" ? 180 : 5,
       Math.max(
         tab === "tree" || tab === "catalog"
-          ? tab === "tree" && packed?.source?.components[0]?.descent
+          ? tab === "tree" &&
+            (packed?.source?.components[0]?.descent ||
+              packed?.points.size > 15000)
             ? 0.000001
             : 0.001
           : tab === "circle"
