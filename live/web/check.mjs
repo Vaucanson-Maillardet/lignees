@@ -222,6 +222,52 @@ try {
       await $("#plus").click();
       await page.waitForFunction(() => !gestureBase && !renderFrame);
       await expect($("#stage")).toHaveAttribute("data-focus", last.id);
+      await page.route("**/api/network*", (route) =>
+        route.fulfill({
+          json: {
+            people: Array.from({ length: 300 }, (_, i) => ({
+              id: String(i),
+              name: "Exemple " + i,
+            })),
+            links: Array.from({ length: 299 }, (_, i) => ({
+              a: String(i < 40 ? 0 : i),
+              b: String(i + 1),
+              kind: "parent",
+            })),
+          },
+        }),
+      );
+      await page.evaluate(() => {
+        const proto = CanvasRenderingContext2D.prototype,
+          arc = proto.arc,
+          clear = proto.clearRect;
+        proto.clearRect = function (...args) {
+          if (this.canvas.closest("#wikinet")) window.networkDots = [];
+          return clear.apply(this, args);
+        };
+        proto.arc = function (x, y, r, ...args) {
+          if (this.canvas.closest("#wikinet") && this.globalAlpha === 1)
+            window.networkDots.push({ x, y, r });
+          return arc.call(this, x, y, r, ...args);
+        };
+      });
+      await $("#network").click();
+      await page.waitForFunction(() => window.networkDots?.length > 0);
+      const result = await page.evaluate(() => {
+        const dots = window.networkDots;
+        let gap = Infinity;
+        for (let i = 0; i < dots.length; i++)
+          for (let j = 0; j < i; j++) {
+            const u = dots[i],
+              v = dots[j];
+            gap = Math.min(gap, Math.hypot(u.x - v.x, u.y - v.y) - u.r - v.r);
+          }
+        return { gap, count: dots.length, ratio: dots[0].r / dots[1].r };
+      });
+      expect(result.count).toBe(300);
+      expect(result.gap).toBeGreaterThan(0);
+      expect(result.ratio).toBeCloseTo(40);
+      await page.keyboard.press("Escape");
       expect(navigations).toBe(1);
       expect(errors).toEqual([]);
       console.log(

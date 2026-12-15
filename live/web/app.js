@@ -2251,7 +2251,9 @@ async function openWeb(id) {
     previous;
   const trace = new Set();
   let start;
+  let packed;
   function restoreTrace() {
+    packed = null;
     for (const n of nodes.values())
       if (n.original) {
         [n.x, n.y] = n.original;
@@ -2536,11 +2538,60 @@ async function openWeb(id) {
   function schedule() {
     if (!frame) frame = requestAnimationFrame(draw);
   }
+  // Pack at minimum zoom. Distances then grow faster than radii.
+  function pack(w, h) {
+    if (packed?.nodes === nodes && packed.w === w && packed.h === h) return;
+    const grid = new Map(),
+      unit = Math.min(w, h),
+      kx = 0.47 * Math.min(1.7 * unit, w),
+      ky = 0.47 * Math.min(1.4 * unit, h);
+    const order = Array.from(nodes.values()).sort(
+      (a, b) =>
+        Number(!!b.original) - Number(!!a.original) || b.adj.size - a.adj.size,
+    );
+    const scale = Math.min(0.26, unit / 1250);
+    packed = { nodes, w, h, scale };
+    for (const n of order) {
+      const x = n.x * kx,
+        y = n.y * ky;
+      n.baseRadius = (n.adj.size || 1) * scale;
+      const r = (n.padding = n.baseRadius + Math.min(0.4, scale * 1.6));
+      let px = x,
+        py = y;
+      search: for (let i = 0; ; i++) {
+        if (i) {
+          const d = Math.sqrt(i) * Math.max(0.7, r);
+          px = x + d * Math.cos(i * 2.39996323);
+          py = y + d * Math.sin(i * 2.39996323);
+        }
+        const left = Math.floor((px - r) / 5),
+          right = Math.floor((px + r) / 5),
+          top = Math.floor((py - r) / 5),
+          bottom = Math.floor((py + r) / 5);
+        for (let row = top; row <= bottom; row++)
+          for (let col = left; col <= right; col++) {
+            const cell = grid.get(row * 65536 + col);
+            if (!cell) continue;
+            for (const v of cell)
+              if ((v.px - px) ** 2 + (v.py - py) ** 2 < (v.padding + r) ** 2)
+                continue search;
+          }
+        n.px = px;
+        n.py = py;
+        for (let row = top; row <= bottom; row++)
+          for (let col = left; col <= right; col++) {
+            const key = row * 65536 + col;
+            if (!grid.has(key)) grid.set(key, []);
+            grid.get(key).push(n);
+          }
+        break;
+      }
+    }
+  }
   function draw() {
     frame = 0;
     const w = canvas.clientWidth,
-      h = canvas.clientHeight,
-      k = Math.min(w, h) * 0.47 * zoom;
+      h = canvas.clientHeight;
     const ratio = Math.min(devicePixelRatio, 2);
     if (
       canvas.width !== Math.round(w * ratio) ||
@@ -2551,18 +2602,18 @@ async function openWeb(id) {
     }
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    // Keep diameter proportional across filters, focus and spectator mode.
-    const radiusPerLink = 0.26 * Math.sqrt(zoom);
+    if (!w || !h) return;
+    pack(w, h);
     const focus = (watching ? null : hover) || nodes.get(selected);
     if (watching && focus) {
       const prior = start || focus;
-      dx = (-(focus.x + prior.x) / 2) * k * Math.min(1.7, w / Math.min(w, h));
-      dy = (-(focus.y + prior.y) / 2) * k * Math.min(1.4, h / Math.min(w, h));
+      dx = (-(focus.px + prior.px) * zoom) / 2;
+      dy = (-(focus.py + prior.py) * zoom) / 2;
     }
     for (const n of nodes.values()) {
-      n.screenRadius = (n.adj.size || 1) * radiusPerLink;
-      n.sx = w / 2 + dx + n.x * k * Math.min(1.7, w / Math.min(w, h));
-      n.sy = h / 2 + dy + n.y * k * Math.min(1.4, h / Math.min(w, h));
+      n.screenRadius = n.baseRadius * Math.sqrt(zoom);
+      n.sx = w / 2 + dx + n.px * zoom;
+      n.sy = h / 2 + dy + n.py * zoom;
     }
     for (const e of edges) {
       const hot =
@@ -2615,7 +2666,7 @@ async function openWeb(id) {
                 : "#ede7d7";
       ctx.globalAlpha = 0.12;
       ctx.beginPath();
-      ctx.arc(x, y, r * 2.2, 0, 7);
+      ctx.arc(x, y, n.padding * Math.sqrt(zoom), 0, 7);
       ctx.fill();
       ctx.globalAlpha = 1;
       ctx.beginPath();
