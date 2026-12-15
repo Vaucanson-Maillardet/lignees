@@ -285,9 +285,34 @@ let queueRequest = 0;
 function openQueue() {
   modal(
     "À explorer",
-    '<section id="queuePlot" aria-label="Évolution de la file"><p>Chargement…</p></section>',
+    '<div id="branchPicks"></div><section id="queuePlot" aria-label="Évolution de la file"><p>Chargement…</p></section>',
   );
   queueSeries();
+  const box = $("#branchPicks");
+  async function drawPicks() {
+    const picks = await api("branches").catch(() => []);
+    if (!box.isConnected || !picks.length) return;
+    box.innerHTML = "<strong>Branches au hasard</strong>";
+    for (const p of picks) {
+      const b = document.createElement("button");
+      b.textContent =
+        p.name +
+        (p.pending
+          ? " · " + p.pending + (p.pending === 1 ? " piste" : " pistes")
+          : "");
+      b.onclick = () => {
+        dialog.close();
+        $('[data-tab="tree"]').click();
+        select(p.id);
+      };
+      box.append(b);
+    }
+    const shuffle = document.createElement("button");
+    shuffle.textContent = "Autres branches";
+    shuffle.onclick = drawPicks;
+    box.append(shuffle);
+  }
+  drawPicks();
 }
 async function queueSeries(before = 0, all = false) {
   const el = $("#queuePlot");

@@ -283,6 +283,18 @@ function reader(db, wasm, addresses) {
         return discovery(db, id);
       case "/api/stats":
         return stats();
+      case "/api/branches": {
+        const picks = sql(`WITH candidates AS (
+ SELECT a id,b target FROM edges UNION SELECT b,a FROM edges)
+ SELECT p.id,p.name,count(*) pending FROM candidates c JOIN people p ON p.id=c.id
+ JOIN queue q ON q.id=c.target WHERE q.state='pending'
+ GROUP BY p.id ORDER BY random() LIMIT 3`).all();
+        return picks.length
+          ? picks
+          : sql(
+              "select id,name,0 pending from people where exists(select 1 from links where a=people.id or b=people.id) order by random() limit 3",
+            ).all();
+      }
       case "/api/queue-history": {
         if (
           !sql(

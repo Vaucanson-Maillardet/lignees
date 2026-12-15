@@ -122,6 +122,10 @@ try {
           ).run(e.from, e.to, e.kind, source, "[]");
       db.exec("COMMIT");
       await expect($("#detail h1")).toHaveText(people[0].name);
+      await $("#queueHistory").click();
+      await expect($("#branchPicks button").first()).toBeVisible();
+      await $("#branchPicks button:last-child").click();
+      await page.keyboard.press("Escape");
       const sample = await $("#portrait").screenshot();
       await $("#portrait").click();
       await $("#photoFile").setInputFiles({
