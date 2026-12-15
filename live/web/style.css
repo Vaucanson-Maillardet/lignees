@@ -1459,3 +1459,33 @@ dialog:has(#metrics) {
     gap: 10px;
   }
 }
+
+#reviewToggle {
+  color: #924318;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 4px;
+}
+.reviewPair,
+.reviewNav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid #dfe7df;
+}
+.reviewPair button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  padding: 4px 0;
+}
+.reviewPair small {
+  color: #924318;
+}
+.reviewNav button:disabled {
+  opacity: 0.45;
+}

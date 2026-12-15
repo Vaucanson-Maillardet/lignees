@@ -1,4 +1,35 @@
-export function metrics(db, relations) {
+import { familyIndex, qualify } from "./quality.mjs";
+
+// Count the same retained edges as the tree. Anonymous edges can connect a
+// public card that otherwise has no usable link, without disclosing any ID.
+export function treeSummary(db, checks = familyIndex(db)) {
+  const linked = new Set();
+  let retained = 0;
+  const reviews = [];
+  for (const l of db
+    .prepare('select a as "from",b as "to",kind from links order by rowid')
+    .iterate()) {
+    if (!qualify(checks, l)) {
+      reviews.push({
+        from: l.from,
+        to: l.to,
+        kind: l.kind,
+        reason: l.doubt || "Boucle de filiation",
+      });
+      continue;
+    }
+    retained++;
+    linked.add(l.from);
+    linked.add(l.to);
+  }
+  return { linked, retained, excluded: reviews.length, reviews };
+}
+export function metrics(
+  db,
+  relations,
+  summary = treeSummary(db),
+  locks = { people: [], links: [] },
+) {
   const all = (q) => db.prepare(q).all();
   const count = (q) => db.prepare("select count(*) n from " + q).get().n;
   const total = count(relations ? "links" : "people");
@@ -23,10 +54,30 @@ export function metrics(db, relations) {
     : all(
         "select id,name,created from people order by created desc,rowid desc limit 5",
       );
-  const free = count(
-    "people where not exists(select 1 from links where a=people.id or b=people.id)",
-  );
-  return { total, free, parts, top, timeline, contributors: contributors(db) };
+  const { linked, retained, excluded } = summary;
+  const anonymous = locks.people.length;
+  const other = new Set();
+  for (const { from, to } of locks.links) {
+    if (!linked.has(from)) other.add(from);
+    if (!linked.has(to)) other.add(to);
+  }
+  const free =
+    (relations ? count("people") : total) +
+    anonymous -
+    linked.size -
+    other.size;
+  return {
+    total,
+    free,
+    retained,
+    excluded,
+    anonymous,
+    anonymousLinks: locks.links.length,
+    parts,
+    top,
+    timeline,
+    contributors: contributors(db),
+  };
 }
 
 export function contributors(db, anonymous = false) {

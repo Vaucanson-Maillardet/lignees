@@ -730,3 +730,89 @@ test("Une fratrie sociale documentée reste explicite et une union contestée ne
   assert.equal((await get("path?a=s1&b=s4")).people.length, 0);
   assert.match((await get("person?id=s4")).links[0].warning, /Union contestée/);
 });
+
+test("Les statistiques et la liste des fiches libres suivent le tracé et les cadenas", async (t) => {
+  const { db, get } = await fixture(t);
+  const check = async (masked, free, excluded, retained) => {
+    const graph = await get("forest?masked=" + masked);
+    const ids = new Set(graph.links.flatMap((e) => [e.from, e.to]));
+    const loose = graph.people
+      .filter((p) => !ids.has(p.id))
+      .map((p) => p.id)
+      .sort();
+    assert.equal(loose.length, free);
+    const catalog = await get("catalog?masked=" + masked);
+    assert.deepEqual(
+      catalog
+        .filter((p) => p.isolated)
+        .map((p) => p.id)
+        .sort(),
+      loose,
+    );
+    for (const kind of ["people", "links"]) {
+      const m = await get("metrics?kind=" + kind + "&masked=" + masked);
+      assert.equal(m.free, free);
+      assert.equal(m.excluded, excluded);
+      assert.equal(m.retained, retained);
+      assert.equal(m.retained + m.anonymousLinks, graph.links.length);
+      assert.equal(m.anonymous, graph.people.length - 4);
+      assert.equal(m.total, kind === "links" ? excluded + retained : 4);
+      assert(!JSON.stringify(m).includes("private-test"));
+    }
+  };
+  await check(0, 1, 0, 2);
+  db.prepare("update links set evidence=? where a='s1'").run(
+    JSON.stringify([{ qualifiers: { P5102: [{ id: vocab.disputed[0] }] } }]),
+  );
+  db.exec(
+    "insert into changes(id) values('s1');insert into protected_people values('private-test','hidden'),('private-test2','hidden');insert into edges values('s1','private-test','parent',null,'hidden','{}')",
+  );
+  await check(0, 2, 1, 1);
+  await check(1, 2, 1, 1);
+  await check(0, 2, 1, 1);
+  db.exec(
+    "insert into links values('s3','s2','parent',null,'C','[]');insert into changes(id) values('s2')",
+  );
+  await check(1, 4, 3, 0);
+  db.exec(
+    "delete from links where a='s3';update links set evidence='[]';insert into changes(id) values('s3')",
+  );
+  await check(1, 2, 0, 2);
+});
+
+test("Les relations à vérifier sont paginées et ne révèlent aucune preuve brute", async (t) => {
+  const { db, get } = await fixture(t);
+  const insert = db.prepare(
+    "insert into people(id,name,normalized,source,facts) values(?,?,?,'private-source','[]')",
+  );
+  const add = db.prepare(
+    "insert into links values('s1',?,'parent',null,'private-source',?)",
+  );
+  const proof = JSON.stringify([
+    {
+      qualifiers: {
+        P5102: [{ id: vocab.disputed[0] }],
+        P999: [{ id: "private-test" }],
+      },
+    },
+  ]);
+  for (let i = 0; i < 13; i++) {
+    const id = "child" + i;
+    insert.run(id, id, id);
+    add.run(id, proof);
+  }
+  db.exec(
+    "insert into changes(id) values('s1');insert into protected_people values('private-test','hidden')",
+  );
+  assert.equal((await get("metrics?kind=links")).review, undefined);
+  const first = await get("metrics?kind=links&reviewOffset=-2&masked=1");
+  const last = await get("metrics?kind=links&reviewOffset=999999999&masked=1");
+  assert.equal(first.review.offset, 0);
+  assert.equal(first.review.rows.length, 10);
+  assert.equal(last.review.offset, 10);
+  assert.equal(last.review.rows.length, 3);
+  const rows = [...first.review.rows, ...last.review.rows];
+  assert.equal(new Set(rows.map((r) => r.to.id)).size, 13);
+  assert(rows.every((r) => r.reason === "Lien contesté" && r.from.id === "s1"));
+  assert(!JSON.stringify(rows).includes("private-"));
+});
