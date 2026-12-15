@@ -389,11 +389,15 @@ try {
               id: String(i),
               name: "Exemple " + i,
             })),
-            links: Array.from({ length: 299 }, (_, i) => ({
-              a: String(i < 40 ? 0 : i),
-              b: String(i + 1),
-              kind: "parent",
-            })),
+            links: [
+              ...Array.from({ length: 299 }, (_, i) => ({
+                a: String(i < 40 ? 0 : i),
+                b: String(i + 1),
+                kind: "parent",
+              })),
+              { a: "0", b: "250", kind: "parent", review: "Lien contesté" },
+              { a: "250", b: "0", kind: "mention" },
+            ],
           },
         }),
       );
@@ -426,6 +430,10 @@ try {
         };
       });
       await $("#network").click();
+      await page.waitForFunction(() => window.netLines?.length === 300);
+      const mode = $("#wikinet select");
+      await mode.selectOption("family");
+      await page.waitForFunction(() => window.netLines.length === 299);
       await page.waitForFunction(() => window.networkDots?.length > 0);
       const result = await page.evaluate(() => {
         const dots = window.networkDots;
@@ -487,6 +495,22 @@ try {
       expect(zoomed.count).toBeGreaterThan(0);
       await graph.click({ position: { x: zoomed.point.x, y: zoomed.point.y } });
       await expect($("#netPerson")).toHaveText("Exemple 0");
+      await mode.selectOption("review");
+      await page.waitForFunction(
+        () => window.netLines.length === 1 && window.networkDots.length === 2,
+      );
+      expect(
+        await page.evaluate(() => window.networkDots.every((d) => d.r >= 2)),
+      ).toBe(true);
+      await expect($("#wikinet footer")).toContainText("Lien contesté");
+      await expect($("#netWatch")).toBeHidden();
+      await expect($("#bridges")).toBeHidden();
+      await mode.selectOption("mention");
+      await page.waitForFunction(
+        () => window.netLines.length === 1 && window.networkDots.length === 300,
+      );
+      await expect($("#wikinet footer")).not.toContainText("Lien contesté");
+      await expect($("#netWatch")).toBeVisible();
       await page.keyboard.press("Escape");
       await $("[data-tab=catalog]").click();
       await page.waitForFunction(() => catalog.length >= 510 && !renderFrame);
