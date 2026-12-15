@@ -113,3 +113,32 @@ test("Le contrôle parent-enfant utilise les années comparables et respecte l�
   assert.equal(issue("1908-12-30", "1910", "1909-01-12"), undefined);
   assert.equal(issue(null, "1909"), undefined);
 });
+test("Deux jours attestés équivalents permettent une lecture commune sans choisir une date incertaine", () => {
+  const birth = (date, model) => ({
+    kind: "birth",
+    date,
+    time: {
+      precision: 11,
+      calendarmodel: "http://www.wikidata.org/entity/" + model,
+    },
+  });
+  const a = birth("1908-12-30", "Q1985786"),
+    b = birth("1909-01-12", "Q1985727");
+  const pair = { birth: b.date, birthJulian: a.date };
+  assert.deepEqual(dateNotes([a, b], {}), pair);
+  assert.deepEqual(
+    dateNotes([b, a, b, { ...a, rank: "deprecated", date: "1908-12-29" }], {}),
+    pair,
+  );
+  for (const other of [
+    { ...b, date: "1909-01-13" },
+    { ...b, rank: "deprecated" },
+    { ...b, time: { ...b.time, after: 1 } },
+    { ...b, time: { ...b.time, precision: 10 } },
+    { ...b, time: { precision: 11 } },
+    { ...b, qualifiers: { P1480: [{}] } },
+  ])
+    assert.deepEqual(dateNotes([a, other], {}), {});
+  assert.deepEqual(dateNotes([a, b, { ...b, date: "1909-01-13" }], {}), {});
+  assert.deepEqual(dateNotes([a, b], { birth: "1908" }), {});
+});

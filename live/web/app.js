@@ -925,7 +925,7 @@ function fold(key, title, body, count, open = false) {
     "</details>"
   );
 }
-function eventLine(kind, title, items, date, noteDate, gregorian) {
+function eventLine(kind, title, items, date, noteDate, gregorian, julian) {
   if (!items.length) return "";
   const place =
     items.find(
@@ -970,7 +970,11 @@ function eventLine(kind, title, items, date, noteDate, gregorian) {
       ? "<small>Calendrier julien · " +
         esc(euro(gregorian)) +
         " en grégorien</small>"
-      : "") +
+      : julian
+        ? "<small>Calendrier grégorien · " +
+          esc(euro(julian)) +
+          " en julien</small>"
+        : "") +
     (location ? "<span>" + esc(location) + "</span>" : "") +
     (note ? "<small>" + note + "</small>" : "") +
     "</span>" +
@@ -1266,6 +1270,7 @@ function profile(p) {
         p[k],
         p[k + "Note"],
         p[k + "Gregorian"],
+        p[k + "Julian"],
       ),
     )
     .join("");

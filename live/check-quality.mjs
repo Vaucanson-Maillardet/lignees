@@ -19,8 +19,9 @@ for (const row of db
     .all(row.id, row.id, row.id)
     .map((l) => ({ ...l, other: notes.apply(l) }));
   const facts = JSON.parse(row.facts);
+  notes.apply(row);
   normalizeComparisons(facts, row);
-  calendarReview(facts, notes.apply(row));
+  calendarReview(facts, row);
   annotateFamily({ ...row, links }, checks);
   const q = quality({ ...row, links, facts });
   total++;

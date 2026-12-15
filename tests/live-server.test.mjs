@@ -903,3 +903,69 @@ test("live · les suggestions suivent la file même sans nouvelle fiche", async 
   db.exec("update queue set state='done' where id='secret'");
   assert.deepEqual(await get(route), []);
 });
+test("Les deux calendriers concordent dans toutes les vues et une divergence révoque le rapprochement", async (t) => {
+  const { db, get } = await fixture(t);
+  const a = "1908-12-30",
+    b = "1909-01-12";
+  const facts = [
+    {
+      kind: "birth",
+      date: a,
+      time: {
+        precision: 11,
+        calendarmodel: "http://www.wikidata.org/entity/Q1985786",
+      },
+    },
+    {
+      kind: "birth",
+      date: b,
+      time: {
+        precision: 11,
+        calendarmodel: "http://www.wikidata.org/entity/Q1985727",
+      },
+    },
+    { kind: "birthPlace", target: "place" },
+    {
+      kind: "archive",
+      date: a,
+      value: a,
+      label: "GND · naissance · à comparer",
+      source: "https://lobid.org/gnd/123.json",
+    },
+  ];
+  function save() {
+    db.prepare("update people set birth=NULL,facts=? where id='s1'").run(
+      JSON.stringify(facts),
+    );
+    db.exec("insert into changes(id) values('s1')");
+  }
+  save();
+  const person = await get("person?id=s1");
+  assert.equal(person.birth, b);
+  assert.equal(person.birthJulian, a);
+  assert.equal(
+    person.facts[3].label,
+    "GND · naissance · calendrier à vérifier",
+  );
+  assert.equal(
+    db.prepare("select birth from people where id='s1'").get().birth,
+    null,
+  );
+  assert.equal(
+    db.prepare("select facts from people where id='s1'").get().facts,
+    JSON.stringify(facts),
+  );
+  for (const route of ["map", "history"])
+    assert.equal((await get(route + "?id=s1"))[0].date, b);
+  for (const route of ["catalog", "forest", "sync", "path?a=s1&b=s3"]) {
+    const data = await get(route);
+    const p = (data.people ?? data).find((p) => p.id === "s1");
+    assert.equal(p.birth, b, route);
+    assert.equal(p.birthJulian, a, route);
+  }
+  facts[1].date = "1909-01-13";
+  save();
+  assert.equal((await get("person?id=s1")).birth, null);
+  assert.equal((await get("map?id=s1"))[0].date, null);
+  assert.equal((await get("history?id=s1"))[0].date, null);
+});

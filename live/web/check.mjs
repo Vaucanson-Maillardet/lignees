@@ -105,6 +105,21 @@ try {
         [1, 2, false],
         [2, 2, true],
       ]);
+      const dualDay = await page.evaluate(() => {
+        const el = document.createElement("div");
+        el.innerHTML = eventLine(
+          "birth",
+          "Naissance",
+          [{ kind: "birth", date: "1909-01-12", value: "1909-01-12" }],
+          "1909-01-12",
+          undefined,
+          undefined,
+          "1908-12-30",
+        );
+        return el.querySelector("summary").textContent;
+      });
+      expect(dualDay).toContain("12/01/1909");
+      expect(dualDay).toContain("30/12/1908 en julien");
       const source = "https://example.invalid/";
       for (const p of demo.places)
         db.prepare("INSERT INTO labels VALUES(?,?,?,?,?)").run(
