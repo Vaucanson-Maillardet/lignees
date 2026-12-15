@@ -25,6 +25,7 @@ test("Lots versionnés et réservations strictes", () => {
     ["atlas-28aecf54745d", 397],
     ["atlas-37c09417c72c", 2],
     ["atlas-6063f338b9c3", 3],
+    ["atlas-07455089c2e9", 2],
   ]) {
     for (const f of readdirSync(
       new URL("../campagnes/" + version + "/", import.meta.url),
