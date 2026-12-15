@@ -1,5 +1,5 @@
 import { campaignKey } from "./campaign.mjs";
-import { familyIndex } from "./quality.mjs";
+import { familyIndex, relationVocabulary } from "./quality.mjs";
 import { branchScores } from "./branches.mjs";
 import { contributors } from "./metrics.mjs";
 import { DatabaseSync } from "node:sqlite";
@@ -41,10 +41,27 @@ function excluded(db) {
       .map((row) => row.id),
   );
 }
+function publicLeads(current) {
+  const validated = new Set();
+  for (const { id, source } of current
+    .prepare(
+      "select p.id,p.source from people p join queue q using(id) where q.state='done' and not exists(select 1 from review r where r.id=p.id)",
+    )
+    .iterate())
+    if (revision.test(source)) validated.add(id);
+  return validated;
+}
 // The collection may have classified new private identities since a backup.
 // Check all public columns, including nested facts, free text and queue IDs.
 export function checkExclusions(current, out) {
   const blocked = excluded(current);
+  const validated = publicLeads(current);
+  for (const { id } of out
+    .prepare(
+      "select id from campaign union select id from queue where state='pending'",
+    )
+    .iterate())
+    requireSafe(validated.has(id));
   for (const { name } of out
     .prepare(
       "select name from sqlite_master where type='table' and name not like 'sqlite_%'",
@@ -64,17 +81,10 @@ export function checkExclusions(current, out) {
 export function snapshot(src, out, current = src) {
   const rows = (q) => src.prepare(q).iterate();
   const blocked = excluded(src);
-  const pendingNow =
-    current === src
-      ? null
-      : new Set(
-          current
-            .prepare(
-              "select id from queue where state='pending' and not exists(select 1 from review r where r.id=queue.id)",
-            )
-            .all()
-            .map((r) => r.id),
-        );
+  // A raw frontier can include unclassified living people. Publish only
+  // leads independently reproducible from a newer public classification.
+  const validated = publicLeads(current);
+  const knownTypes = new Set(Object.values(relationVocabulary).flat());
   if (current !== src) for (const id of excluded(current)) blocked.add(id);
   const safe = (id) => qid.test(id) && !blocked.has(id);
   function publicQualifiers(q) {
@@ -82,8 +92,9 @@ export function snapshot(src, out, current = src) {
     return Object.fromEntries(
       Object.entries(q).filter(
         ([, v]) =>
-          !(JSON.stringify(v).match(/Q[0-9]+/g) || []).some((id) =>
-            blocked.has(id),
+          !(JSON.stringify(v).match(/Q[0-9]+/g) || []).some(
+            (id) =>
+              blocked.has(id) || (!knownTypes.has(id) && !validated.has(id)),
           ),
       ),
     );
@@ -213,8 +224,7 @@ export function snapshot(src, out, current = src) {
  (select id,max(seq) seq from frontier where source='wikidata' group by id) f on f.id=q.id
  where q.state='pending' and not exists(select 1 from review r where r.id=q.id)
  order by case when q.priority=1 and f.seq is not null then 0 when q.priority=1 then 1 when q.priority=2 then 2 when q.priority=0 then 3 else 4 end,f.seq desc,q.rowid`)) {
-    if (!safe(r.id) || ids.has(r.id) || (pendingNow && !pendingNow.has(r.id)))
-      continue;
+    if (!safe(r.id) || ids.has(r.id) || !validated.has(r.id)) continue;
     requireSafe([0, 1, 2, 9].includes(r.priority));
     pending.run(r.id, r.priority);
     queued.add(r.id);
