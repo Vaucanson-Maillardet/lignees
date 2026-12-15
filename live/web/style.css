@@ -1363,3 +1363,25 @@ dialog:has(#wikinet) :is(h2, button, select) {
 #wikinet a {
   color: #ffcb86;
 }
+#wikinet #netTrail:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  white-space: nowrap;
+  padding: 8px 0;
+  scrollbar-width: thin;
+}
+#wikinet #netTrail small {
+  color: #93cdbe;
+  font-size: 11px;
+}
+#wikinet #netTrail button {
+  font-size: 12px;
+}
+#wikinet #netTrail button[aria-pressed="true"] {
+  border-color: #ffcb86;
+}
+#wikinet #netTrail:not([hidden]) + canvas {
+  height: 59vh;
+}

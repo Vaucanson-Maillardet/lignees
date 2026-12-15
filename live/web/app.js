@@ -2219,7 +2219,7 @@ $("#network").onclick = () => openWeb();
 async function openWeb(id) {
   modal(
     "Réseau",
-    '<section id="wikinet"><div><select aria-label="Liens affichés"><option value="all">Tous les liens</option><option value="mention">Mentions Wikidata</option><option value="family">Famille</option></select><button id="netWatch" aria-pressed="false">Spectateur</button><button id="bridges">Ponts</button><button id="resetNet">Vue globale</button><span></span></div><canvas></canvas><footer>Chargement…</footer></section>',
+    '<section id="wikinet"><div><select aria-label="Liens affichés"><option value="all">Tous les liens</option><option value="mention">Mentions Wikidata</option><option value="family">Famille</option></select><button id="netWatch" aria-pressed="false">Spectateur</button><button id="bridges">Ponts</button><button id="resetNet">Vue globale</button><span></span></div><aside id="netTrail" hidden></aside><canvas></canvas><footer>Chargement…</footer></section>',
   );
   const el = $("#wikinet"),
     canvas = el.querySelector("canvas"),
@@ -2247,6 +2247,54 @@ async function openWeb(id) {
   let pending,
     watching = false;
   const watch = $("#netWatch");
+  const trail = $("#netTrail");
+  let recent = new Set(),
+    previous;
+  function historyStrip(key) {
+    const last = data.people.findLastIndex((p) => p.id === key);
+    const items = data.people
+      .slice(Math.max(0, last - 7), last + 1)
+      .map((p) => nodes.get(p.id));
+    recent = new Set(items.map((n) => n.id));
+    previous = items.at(-2);
+    trail.hidden = false;
+    trail.replaceChildren();
+    items.forEach((n, i) => {
+      const edge = items[i - 1]?.adj.get(n);
+      if (i) {
+        const label = document.createElement("small");
+        const middle =
+          !edge && [...items[i - 1].adj.keys()].find((v) => n.adj.has(v));
+        if (middle) recent.add(middle.id);
+        label.textContent = !edge
+          ? middle
+            ? "Via " + middle.name
+            : "Sans lien direct"
+          : edge.family && edge.mention
+            ? "Famille + mention"
+            : edge.family
+              ? "Famille"
+              : "Mention";
+        trail.append(label);
+      }
+      const b = document.createElement("button");
+      b.textContent = n.name;
+      b.title = n.name;
+      b.setAttribute("aria-pressed", String(n.id === key));
+      b.onclick = () => {
+        setWatch(false);
+        zoom = 5;
+        const w = canvas.clientWidth,
+          h = canvas.clientHeight,
+          k = Math.min(w, h) * 0.47 * zoom;
+        dx = -n.x * k * Math.min(1.7, w / Math.min(w, h));
+        dy = -n.y * k * Math.min(1.4, h / Math.min(w, h));
+        inspect(n.id);
+      };
+      trail.append(b);
+    });
+    trail.scrollLeft = trail.scrollWidth;
+  }
   function trackLatest() {
     if (!watching) return;
     const key = nodes.has(stats?.last?.id)
@@ -2254,11 +2302,29 @@ async function openWeb(id) {
       : data.people.at(-1)?.id;
     if (!key) return;
     hover = null;
-    zoom = 5;
+    historyStrip(key);
+    const n = nodes.get(key);
+    if (previous && !previous.adj.has(n)) {
+      const via = [...previous.adj.keys()].find((v) => n.adj.has(v));
+      if (via) previous = via;
+    }
+    const pair = previous?.adj.has(n);
+    zoom = pair
+      ? Math.min(
+          5,
+          0.82 /
+            Math.max(
+              0.01,
+              Math.abs(n.x - previous.x),
+              Math.abs(n.y - previous.y),
+            ),
+        )
+      : 5;
     inspect(key);
   }
   function setWatch(on) {
     watching = on;
+    if (!on) schedule();
     watch.setAttribute("aria-pressed", String(on));
     if (on) {
       trackLatest();
@@ -2498,8 +2564,9 @@ async function openWeb(id) {
     ctx.clearRect(0, 0, w, h);
     const focus = (watching ? null : hover) || nodes.get(selected);
     if (watching && focus) {
-      dx = -focus.x * k * Math.min(1.7, w / Math.min(w, h));
-      dy = -focus.y * k * Math.min(1.4, h / Math.min(w, h));
+      const prior = previous?.adj.has(focus) ? previous : focus;
+      dx = (-(focus.x + prior.x) / 2) * k * Math.min(1.7, w / Math.min(w, h));
+      dy = (-(focus.y + prior.y) / 2) * k * Math.min(1.4, h / Math.min(w, h));
     }
     for (const n of nodes.values()) {
       n.sx = w / 2 + dx + n.x * k * Math.min(1.7, w / Math.min(w, h));
@@ -2507,20 +2574,23 @@ async function openWeb(id) {
     }
     for (const e of edges) {
       const hot = e.u === focus || e.v === focus;
-      ctx.strokeStyle = hot
-        ? "#ffda88"
-        : highlight && e.bridge
-          ? "#ff926b"
-          : highlight
-            ? "#ffffff06"
-            : e.cut
-              ? e.family
-                ? "#aad6ff88"
-                : "#f5d39988"
-              : e.family
-                ? "#aad6ff0b"
-                : "#f5d39912";
-      ctx.lineWidth = hot ? 1.6 : 0.7;
+      const trailEdge = watching && recent.has(e.u.id) && recent.has(e.v.id);
+      ctx.strokeStyle = trailEdge
+        ? "#72ffe0"
+        : hot
+          ? "#ffda88"
+          : highlight && e.bridge
+            ? "#ff926b"
+            : highlight
+              ? "#ffffff06"
+              : e.cut
+                ? e.family
+                  ? "#aad6ff88"
+                  : "#f5d39988"
+                : e.family
+                  ? "#aad6ff0b"
+                  : "#f5d39912";
+      ctx.lineWidth = trailEdge ? 2.6 : hot ? 1.6 : 0.7;
       ctx.beginPath();
       ctx.moveTo(e.u.sx, e.u.sy);
       ctx.lineTo(e.v.sx, e.v.sy);
@@ -2539,13 +2609,16 @@ async function openWeb(id) {
                 4,
                 0.38 + n.weight ** 1.65 * 0.11 + Math.log(zoom) * 0.42,
               );
-      ctx.fillStyle = hot
-        ? "#ffcf76"
-        : n.free
-          ? "#86929e"
-          : n.weight > 3.6
-            ? "#fff0b9"
-            : "#ede7d7";
+      ctx.fillStyle =
+        watching && n !== focus && recent.has(n.id)
+          ? "#72ffe0"
+          : hot
+            ? "#ffcf76"
+            : n.free
+              ? "#86929e"
+              : n.weight > 3.6
+                ? "#fff0b9"
+                : "#ede7d7";
       ctx.globalAlpha = 0.12;
       ctx.beginPath();
       ctx.arc(x, y, r * 2.2, 0, 7);
@@ -2554,6 +2627,21 @@ async function openWeb(id) {
       ctx.beginPath();
       ctx.arc(x, y, r, 0, 7);
       ctx.fill();
+    }
+    if (watching && previous?.adj.has(focus)) {
+      ctx.font = "bold 13px system-ui";
+      ctx.fillStyle = "#72ffe0";
+      ctx.fillText(
+        previous.name,
+        Math.max(
+          4,
+          Math.min(
+            w - ctx.measureText(previous.name).width - 5,
+            previous.sx + 8,
+          ),
+        ),
+        previous.sy + 19,
+      );
     }
     if (focus) {
       ctx.font = "bold 13px system-ui";
@@ -2655,6 +2743,7 @@ async function openWeb(id) {
   };
   $("#resetNet").onclick = () => {
     setWatch(false);
+    trail.hidden = true;
     reset();
   };
   $("#bridges").onclick = (e) => {
