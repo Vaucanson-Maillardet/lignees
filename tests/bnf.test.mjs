@@ -1,7 +1,7 @@
 import { quality } from "../live/quality.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { init } from "../live/collect.mjs";
+import { init, initVisibility } from "../live/collect.mjs";
 import { track } from "../live/journal.mjs";
 import { compare, collectBatch } from "../live/bnf.mjs";
 import { snapshot } from "../live/publish.mjs";
@@ -97,6 +97,10 @@ test("BnF · reprise, protection, historique, divergence et export", async (t) =
     1,
   );
   db.exec("create table frontier(source,id,seq)");
+  initVisibility(db);
+  db.exec(
+    "insert into visibility_proofs(id,source,basis) select id,source,'P569' from people",
+  );
   snapshot(db, out);
   const person = out.prepare("SELECT * FROM people").get();
   assert.equal(person.birth, "1810");
