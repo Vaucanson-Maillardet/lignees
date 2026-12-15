@@ -342,11 +342,37 @@ order by case when q.id='Q9682' then -1 when exists(select 1 from people p where
   }
   return { next, advance, release: walk.release };
 }
-export function overloaded(busy, available, total, boosted = false) {
-  return (
-    busy > (boosted ? 0.75 : 0.65) ||
-    available < Math.max(total * (boosted ? 0.12 : 0.15), 1024 ** 3)
+export function pauseReason(busy, available, total, boosted = false) {
+  if (available < Math.max(total * (boosted ? 0.12 : 0.15), 1024 ** 3))
+    return "Pause · mémoire";
+  if (busy > (boosted ? 0.75 : 0.65)) return "Pause · processeur";
+  return "";
+}
+export function overloaded(...args) {
+  return !!pauseReason(...args);
+}
+
+export function reportLoad(db, owner) {
+  const guard = owner
+    ? "not exists(select 1 from leases where source='wikidata' and owner<>? and expires>unixepoch())"
+    : "1";
+  const update = db.prepare(
+    "insert into meta(key,value) select 'status',? where " +
+      guard +
+      " on conflict(key) do update set value=excluded.value where meta.value<>excluded.value",
   );
+  const resume = db.prepare(
+    "update meta set value='Exploration Wikidata' where key='status' and value in ('Pause · processeur','Pause · mémoire') and " +
+      guard,
+  );
+  const args = owner ? [owner] : [];
+  let previous;
+  return (reason) => {
+    if (previous === reason) return;
+    if (reason) update.run(reason, ...args);
+    else resume.run(...args);
+    previous = reason;
+  };
 }
 export function cpu() {
   return cpus().reduce(
@@ -425,7 +451,9 @@ async function collect(file, lot, owner) {
     )
       throw Error("Une réservation active sur cette édition est nécessaire");
   }
-  const work = distributed ? lotPlan(db, Number(lot)) : plan(db);
+  const worker = distributed ? null : randomUUID();
+  const work = distributed ? lotPlan(db, Number(lot)) : plan(db, worker);
+  const report = reportLoad(db, worker);
   let delay = 15000,
     last = cpu();
   try {
@@ -444,9 +472,14 @@ async function collect(file, lot, owner) {
       const available = freemem(),
         total = totalmem();
       const spacing = pace(busy, available, total);
-      if (
-        overloaded(busy, available, total, process.env.LIGNEES_BOOST === "1")
-      ) {
+      const reason = pauseReason(
+        busy,
+        available,
+        total,
+        process.env.LIGNEES_BOOST === "1",
+      );
+      if (reason) {
+        report(reason);
         await wait(15000);
         continue;
       }
@@ -455,6 +488,7 @@ async function collect(file, lot, owner) {
       let task;
       try {
         task = work.next();
+        report("");
         db.exec("commit");
       } catch (e) {
         db.exec("rollback");

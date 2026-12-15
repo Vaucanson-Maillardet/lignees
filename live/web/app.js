@@ -295,7 +295,7 @@ function update(counts) {
   };
   setStatus(
     states[String(counts.status).toLowerCase()] || counts.status || "En direct",
-    true,
+    !String(counts.status).startsWith("Pause ·") && counts.status !== "paused",
   );
   $("#totalStats").title = counts.protectedCount
     ? format.format(counts.protectedCount) +
