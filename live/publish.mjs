@@ -4,6 +4,7 @@ import { familyIndex, relationVocabulary, gndRelative } from "./quality.mjs";
 import { branchScores } from "./branches.mjs";
 import { contributors } from "./metrics.mjs";
 import { DatabaseSync } from "node:sqlite";
+import { historicBasis, privatePlace } from "./visibility.mjs";
 import { init } from "./collect.mjs";
 import { pathToFileURL } from "node:url";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
@@ -57,6 +58,12 @@ function publicLeads(current) {
 // Check all public columns, including nested facts, free text and queue IDs.
 export function checkExclusions(current, out) {
   const blocked = excluded(current);
+  for (const person of out
+    .prepare("select id,source,facts from people")
+    .iterate()) {
+    const facts = JSON.parse(person.facts);
+    if (facts.some(privatePlace)) requireSafe(historicBasis(person, facts));
+  }
   const validated = publicLeads(current);
   for (const { id } of out
     .prepare(
@@ -145,7 +152,10 @@ export function snapshot(src, out, current = src) {
         !/@|https?:|file:/i.test(p.name + p.description),
     );
     const facts = [];
-    for (const raw of JSON.parse(p.facts)) {
+    const original = JSON.parse(p.facts);
+    const placesAllowed = historicBasis(p, original);
+    for (const raw of original) {
+      if (!placesAllowed && privatePlace(raw)) continue;
       const {
         kind,
         label,
@@ -193,7 +203,7 @@ export function snapshot(src, out, current = src) {
     }
     requireSafe(
       JSON.stringify(dateNotes(facts, p)) ===
-        JSON.stringify(dateNotes(JSON.parse(p.facts), p)),
+        JSON.stringify(dateNotes(original, p)),
     );
     person({ ...p, facts: JSON.stringify(facts) });
     ids.add(p.id);

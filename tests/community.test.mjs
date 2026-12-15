@@ -283,3 +283,90 @@ test("La preuve de visibilité est locale et absente du lecteur distribué", () 
     out.close();
   }
 });
+
+import { recover, historicBasis } from "../live/visibility.mjs";
+test("Reprise datée et filtrage indépendant des lieux dans les anciennes éditions", () => {
+  const db = init(":memory:"),
+    out = init(":memory:");
+  try {
+    plan(db);
+    const source = "https://www.wikidata.org/w/index.php?oldid=123";
+    const death = {
+      kind: "death",
+      property: "P570",
+      rank: "normal",
+      source: source + "#Q1$abc",
+      time: { time: "+1900-00-00T00:00:00Z", precision: 9 },
+    };
+    const place = {
+      kind: "residence",
+      property: "P551",
+      source: source + "#Q1$pl",
+      target: "Q90",
+    };
+    const p = { id: "Q1", source };
+    const birth = {
+      ...death,
+      kind: "birth",
+      property: "P569",
+      time: { time: "+1700-00-00T00:00:00Z", precision: 9 },
+    };
+    assert.equal(historicBasis(p, [birth]), "P569");
+    for (const bad of [
+      { ...death, rank: "deprecated" },
+      { ...death, source: source + "#Q10$abc" },
+      { ...death, source: source + "4#Q1$abc" },
+      { ...birth, time: { ...birth.time, precision: 7 } },
+      { ...birth, time: { ...birth.time, time: "+2000-00-00T00:00:00Z" } },
+      { ...death, time: null },
+    ])
+      assert.equal(historicBasis(p, [bad]), null);
+    const add = db.prepare(
+      "insert into people(id,name,normalized,source,facts) values(?,?,?,?,?)",
+    );
+    for (let i = 1; i <= 104; i++) {
+      const id = "Q" + i;
+      add.run(
+        id,
+        "Exemple",
+        "exemple",
+        source,
+        JSON.stringify(
+          i === 2
+            ? [{ ...place, source: source + "#Q2$pl" }]
+            : [{ ...death, source: source + "#" + id + "$abc" }, place],
+        ),
+      );
+      db.prepare("insert into queue(id,state) values(?,'done')").run(id);
+    }
+    db.exec(
+      "insert into protected_people values('Q3','test');insert into review values('Q4','identity','test')",
+    );
+    assert.deepEqual(recover(db), {
+      examined: 102,
+      historical: 101,
+      unresolved: 1,
+      inserted: 0,
+    });
+    assert.equal(recover(db, true).inserted, 101);
+    assert.equal(recover(db, true).examined, 1);
+    snapshot(db, out);
+    assert.throws(() => recover(out, true), /locale/);
+    assert.equal(
+      out.prepare("select facts from people where id='Q2'").get().facts,
+      "[]",
+    );
+    assert.match(
+      out.prepare("select facts from people where id='Q1'").get().facts,
+      /P551/,
+    );
+    assert.equal(checkExclusions(db, out), 2);
+    out
+      .prepare("update people set facts=? where id='Q2'")
+      .run(JSON.stringify([place]));
+    assert.throws(() => checkExclusions(db, out), /refusé/);
+  } finally {
+    db.close();
+    out.close();
+  }
+});

@@ -133,3 +133,11 @@ Vérifier le renvoi réciproque, l’unicité des identifiants et le sens de la 
 Pour chaque nouvelle fiche publique ajoutée par le collecteur, la table locale `visibility_proofs` conserve la révision Wikidata, la date du contrôle et son motif. Le motif est la propriété de décès P570, une propriété de naissance ou d’activité suffisamment ancienne (P569, P1317 ou P2031), ou le lien de l’article Wikipédia retenu. Une date inconnue reste inconnue. La présence d’un article ne rend jamais publiables les résidences privées d’une personne susceptible d’être en vie.
 
 Les anciennes fiches sans justificatif enregistré exigent un contrôle séparé. Ne jamais fabriquer de motif à partir du nom ou de la seule présence dans la base. Ne pas joindre ce registre local aux éditions publiques, aux propositions de modification ou aux journaux partagés.
+
+### Contrôler les anciennes fiches
+
+Exécuter `node live/visibility.mjs BASE_LOCALE` sur la base de collecte. Le bilan en lecture seule compte les justificatifs récupérables et les cas à examiner, sans requête réseau. Après sauvegarde, ajouter `--apply` pour enregistrer les justificatifs par lots de 100. Une reprise ignore les lignes déjà traitées. Le registre reste local.
+
+Chaque déclaration doit désigner la même personne et la même révision Wikidata que la fiche. Seuls un décès daté ou une naissance remontant à plus de 130 ans avec une précision au moins annuelle peuvent servir à cette reprise. Les dates calculées, les déclarations obsolètes et les identités en attente de vérification sont exclues. Pour les autres fiches, contrôler séparément la révision, le décès éventuellement non daté, une activité ancienne ou l’article Wikipédia. Une absence de preuve ne signifie pas que la personne est vivante.
+
+L’export écarte les lieux de résidence et de travail sans justification datée dans les déclarations de la fiche. Le contrôle `node live/publish.mjs --check DOSSIER BASE_LOCALE` vérifie de nouveau ce point dans la copie destinée au partage. La base locale conserve les données sources.
