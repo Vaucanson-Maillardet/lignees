@@ -33,10 +33,38 @@ export function julianToGregorian(value) {
   const converted = new Date(Date.UTC(y, m - 1, d + delta)).toISOString();
   if (!converted.startsWith("+")) return converted.slice(0, 10);
 }
+// A second source must explicitly give the matching Gregorian day.
+// Never choose between competing days or infer the calendar of an archive.
+function matchingDays(facts, kind) {
+  let julian, gregorian;
+  for (const f of facts) {
+    if (f.kind !== kind || f.rank === "deprecated") continue;
+    if (
+      !f.date ||
+      f.time?.precision !== 11 ||
+      f.time.before ||
+      f.time.after ||
+      f.qualifiers?.P1480?.length
+    )
+      return;
+    if (f.time.calendarmodel?.endsWith("/Q1985786")) {
+      if (julian && julian !== f.date) return;
+      julian = f.date;
+    } else if (f.time.calendarmodel?.endsWith("/Q1985727")) {
+      if (gregorian && gregorian !== f.date) return;
+      gregorian = f.date;
+    } else return;
+  }
+  if (julian && gregorian && julianToGregorian(julian) === gregorian)
+    return { [kind]: gregorian, [kind + "Julian"]: julian };
+}
 export function dateNotes(facts, person) {
   const result = {};
   for (const k of ["birth", "death"]) {
-    if (!person[k]) continue;
+    if (!person[k]) {
+      Object.assign(result, matchingDays(facts, k));
+      continue;
+    }
     const matches = facts.filter(
       (f) =>
         f.kind === k &&
@@ -101,6 +129,8 @@ export function dateIndex(db) {
       if (!saved) return row;
       const { flags } = saved;
       if (row.kind === "birthPlace" || row.kind === "deathPlace") {
+        const key = row.kind === "birthPlace" ? "birth" : "death";
+        if (!row.date && flags[key]) row.date = flags[key];
         const note =
           row.kind === "birthPlace" ? flags.birthNote : flags.deathNote;
         if (
@@ -108,7 +138,6 @@ export function dateIndex(db) {
           row.date === saved[row.kind === "birthPlace" ? "birth" : "death"]
         )
           row.dateNote = note;
-        const key = row.kind === "birthPlace" ? "birth" : "death";
         if (row.date === saved[key] && flags[key + "Gregorian"])
           row.gregorian = flags[key + "Gregorian"];
       } else if ("birth" in row || "death" in row) Object.assign(row, flags);
@@ -192,7 +221,8 @@ export function calendarReview(facts, person) {
       ["death", "décès"],
     ]) {
       if (
-        f.date === person[key + "Gregorian"] &&
+        (f.date === person[key + "Gregorian"] ||
+          f.date === person[key + "Julian"]) &&
         f.label?.endsWith(" · " + label + " · divergence")
       ) {
         f.label = f.label.replace(/divergence$/, "calendrier à vérifier");
