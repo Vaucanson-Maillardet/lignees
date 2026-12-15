@@ -1,4 +1,5 @@
 import { campaignKey } from "./campaign.mjs";
+import { familyIndex } from "./quality.mjs";
 import { branchScores } from "./branches.mjs";
 import { contributors } from "./metrics.mjs";
 import { DatabaseSync } from "node:sqlite";
@@ -223,7 +224,8 @@ export function snapshot(src, out, current = src) {
     "create table branch_totals(id text primary key,pending integer,bridges integer)",
   );
   const summarize = insert(out, "branch_totals", "id,pending,bridges");
-  for (const row of branchScores(src, ids, queued)) summarize(row);
+  for (const row of branchScores(src, ids, queued, familyIndex(out)))
+    summarize(row);
   out.exec(
     "delete from link_counts;insert into link_counts(at,total) select unixepoch(),count(*) from links;delete from queue_events; delete from queue_samples;insert into queue_samples select unixepoch(),count(*) from campaign;insert into meta values('status','Instantané public'),('seeds','1');insert into changes select rowid,id from people;",
   );

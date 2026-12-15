@@ -1,5 +1,5 @@
 import { gzipSync } from "node:zlib";
-import { branchPicks } from "./branches.mjs";
+import { branchPicks, branchRows } from "./branches.mjs";
 import {
   quality,
   support,
@@ -644,6 +644,7 @@ function reader(db, wasm, addresses) {
     return data;
   }
   let aliases, aliasesRev;
+  let picks, picksVersion;
   function rawApi(route, q) {
     const id = q.get("id");
     const bounded = (key, max, n) =>
@@ -724,8 +725,16 @@ function reader(db, wasm, addresses) {
           nextOffset: lots.length === 21 ? offset + 20 : null,
         };
       }
-      case "/api/branches":
-        return branchPicks(db, q.get("sort") === "potential");
+      case "/api/branches": {
+        const version = sql("pragma data_version").get().data_version;
+        if (!picks || version !== picksVersion) {
+          picks = branchRows(db, lineage());
+          picksVersion = version;
+        }
+        return branchPicks(db, q.get("sort") === "potential", picks).map(
+          (row) => ({ ...row }),
+        );
+      }
       case "/api/queue-history": {
         if (
           !sql(
