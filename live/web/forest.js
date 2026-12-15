@@ -91,7 +91,21 @@ function radial({ components, loose }) {
       (X + (cx + c.w / 2) * scale < 0 || X + (cx - c.w / 2) * scale > width)
     )
       continue;
-    html += (c.lit || c.svg)
+    const drawing = c.descent
+      ? t === 0
+        ? ""
+        : descentPaths(c, (l, r, top, bottom) => {
+            const [u, v] = xy(cx + (l + r) / 2, cy + (top + bottom) / 2);
+            const stretch = bend
+              ? ((radius + ((cy + bottom) / 250) * spacing * bend) * tau) / span
+              : 1;
+            const pad = (110 + spacing + ((r - l) / 2) * stretch) * scale;
+            return (
+              u >= -pad && v >= -pad && u <= width + pad && v <= height + pad
+            );
+          })
+      : c.lit || c.svg;
+    html += drawing
       .replace(/<path fill="none" [^>]+?d="([^"]+)"\/>/g, (path, d) => {
         let x = 0,
           y = 0;
@@ -123,6 +137,8 @@ function radial({ components, loose }) {
           ")",
       );
   }
+  const cells = components[0]?.descent && !t ? new Set() : null;
+  if (cells) stage.dataset.count = coords.length;
   for (const { x, y, p } of coords) {
     const [u, v] = xy(x, y);
     if (
@@ -132,6 +148,11 @@ function radial({ components, loose }) {
       v > height + 110 * scale
     )
       continue;
+    if (cells && p.id !== selected) {
+      const key = Math.floor(u / 4) + ":" + Math.floor(v / 4);
+      if (cells.has(key)) continue;
+      cells.add(key);
+    }
     const size =
       t < 0.02
         ? scale * Math.min(0.045, Math.max(0.026, step * 0.0016))
@@ -161,6 +182,26 @@ function radial({ components, loose }) {
 // A component is a real family, never a placeholder link between unrelated people.
 // The full atlas has space for every person, but some edges need a continuation
 // instead of a line across unrelated branches. Never draw part of a union.
+function unionSymbol(x, y, broken) {
+  const title = broken ? "Divorce" : "Mariage";
+  return (
+    '<g transform="translate(' +
+    x +
+    " " +
+    y +
+    ')" role="img" aria-label="' +
+    title +
+    '"><title>' +
+    title +
+    '</title><circle r="17" fill="#fffdf5"/><g fill="none" stroke="' +
+    (broken ? "#a44737" : "#a76d1a") +
+    '" stroke-width="2.8">' +
+    (broken
+      ? '<path d="M-5 -9A10 10 0 0 0 -5 9 M5 -9A10 10 0 0 1 5 9 M2 -12L-2 0H2L-2 12"/>'
+      : '<circle r="9" cy="2"/><path d="M-5 -9L0 -14L5 -9L0 -6Z"/>') +
+    "</g></g>"
+  );
+}
 function routeOverview(nodes, links, focus = null) {
   const at = new Map(nodes.map((n) => [n.p.id, n]));
   const pair = (a, b) => [a, b].sort().join(":");
@@ -265,25 +306,7 @@ function routeOverview(nodes, links, focus = null) {
   function ring(key, x, y) {
     const e = unions.get(key);
     if (!e) return;
-    const broken = e.kind === "divorce",
-      title = broken ? "Divorce" : "Mariage";
-    lines.push(
-      '<g transform="translate(' +
-        x +
-        " " +
-        y +
-        ')" role="img" aria-label="' +
-        title +
-        '"><title>' +
-        title +
-        '</title><circle r="17" fill="#fffdf5"/><g fill="none" stroke="' +
-        (broken ? "#a44737" : "#a76d1a") +
-        '" stroke-width="2.8">' +
-        (broken
-          ? '<path d="M-5 -9A10 10 0 0 0 -5 9 M5 -9A10 10 0 0 1 5 9 M2 -12L-2 0H2L-2 12"/>'
-          : '<circle r="9" cy="2"/><path d="M-5 -9L0 -14L5 -9L0 -6Z"/>') +
-        "</g></g>",
-    );
+    lines.push(unionSymbol(x, y, e.kind === "divorce"));
     for (const v of links)
       if (partners(v) && pair(v.from, v.to) === key) shown.add(v);
   }
@@ -486,7 +509,217 @@ function routeOverview(nodes, links, focus = null) {
   return lines.join("");
 }
 const componentCache = new Map();
+// A connected descent with one household per person can be laid out in two
+// passes. Reject ambiguous structures before assigning any coordinates.
+const largeLayouts = new WeakMap();
+function descentLayout(model) {
+  if (model.people.length < 4096) return;
+  if (largeLayouts.has(model)) return largeLayouts.get(model);
+  largeLayouts.set(model, null);
+  const { people, links } = model;
+  const index = new Map(people.map((p, i) => [p.id, i]));
+  if (index.size !== people.length) return;
+  const n = people.length;
+  const mate = new Int32Array(n).fill(-1),
+    parent = new Int32Array(n).fill(-1),
+    second = new Int32Array(n).fill(-1),
+    union = new Uint8Array(n),
+    dashed = new Uint8Array(n);
+  function pair(a, b) {
+    if (
+      a === b ||
+      (mate[a] !== -1 && mate[a] !== b) ||
+      (mate[b] !== -1 && mate[b] !== a)
+    )
+      return false;
+    mate[a] = b;
+    mate[b] = a;
+    return true;
+  }
+  for (const e of links) {
+    const a = index.get(e.from),
+      b = index.get(e.to);
+    if (a === undefined || b === undefined || a === b) return;
+    if (isParent(e)) {
+      if (parent[b] === -1) parent[b] = a;
+      else if (second[b] !== -1 || !pair(parent[b], a)) return;
+      else second[b] = a;
+      if (e.inferred || e.kind === "adoptive") dashed[b] = 1;
+    } else if (e.kind === "spouse" || e.kind === "divorce") {
+      if (!pair(a, b)) return;
+      union[a] = union[b] = e.kind === "divorce" ? 2 : union[a] || 1;
+    } else if (e.kind !== "sibling") return;
+  }
+  const heads = new Int32Array(n);
+  for (let i = 0; i < n; i++) {
+    const m = mate[i];
+    if (m !== -1 && parent[i] !== -1 && parent[m] !== -1) return;
+    heads[i] =
+      m === -1 || parent[i] !== -1 ? i : parent[m] !== -1 ? m : Math.min(i, m);
+  }
+  const kids = new Array(n);
+  let root = -1;
+  for (let i = 0; i < n; i++) {
+    if (parent[i] === -1) {
+      if (heads[i] !== i) continue;
+      if (root !== -1) return;
+      root = i;
+    } else {
+      // Never show a partner as a parent without their own recorded edge.
+      if (mate[parent[i]] !== second[i]) return;
+      (kids[heads[parent[i]]] ??= []).push(i);
+    }
+  }
+  if (root === -1) return;
+  for (const e of links)
+    if (e.kind === "sibling") {
+      const a = parent[index.get(e.from)],
+        b = parent[index.get(e.to)];
+      if (a < 0 || b < 0 || heads[a] !== heads[b]) return;
+    }
+  const order = [root],
+    level = new Int32Array(n),
+    side = new Int8Array(n);
+  let count = 0;
+  side[root] = mate[root] === -1 ? 0 : 1;
+  const age = (i, j) => {
+    const a = String(people[i].birth || "999999"),
+      b = String(people[j].birth || "999999");
+    return (
+      parseInt(a, 10) - parseInt(b, 10) ||
+      a.padEnd(10, "9").localeCompare(b.padEnd(10, "9")) ||
+      i - j
+    );
+  };
+  for (const i of order) {
+    count += mate[i] === -1 ? 1 : 2;
+    if (!kids[i]) continue;
+    const list = kids[i].sort(age);
+    for (const j of list) {
+      level[j] = level[i] + 1;
+      side[j] = mate[j] === -1 ? 0 : list.length > 1 && j === list[0] ? -1 : 1;
+      order.push(j);
+    }
+  }
+  if (count !== n) return;
+  const left = new Float64Array(n),
+    right = new Float64Array(n),
+    x = new Float64Array(n);
+  for (let k = order.length - 1; k >= 0; k--) {
+    const i = order[k],
+      list = kids[i];
+    left[i] = Math.min(0, side[i] * 212);
+    right[i] = Math.max(0, side[i] * 212);
+    if (!list) continue;
+    let end = 0;
+    for (const j of list) {
+      x[j] = end - left[j];
+      end = x[j] + right[j] + 212;
+    }
+    const shift = side[i] * 106 - (x[list[0]] + x[list.at(-1)]) / 2;
+    for (const j of list) x[j] += shift;
+    left[i] = Math.min(left[i], shift);
+    right[i] = Math.max(right[i], end - 212 + shift);
+  }
+  const levels = level[order.at(-1)] + 1,
+    nodes = new Array(n),
+    families = [];
+  x[root] = -(left[root] + right[root]) / 2;
+  for (const i of order) {
+    const y = level[i] * 250 - (levels - 1) * 125;
+    nodes[i] = { p: people[i], x: x[i], y };
+    if (mate[i] !== -1)
+      nodes[mate[i]] = { p: people[mate[i]], x: x[i] + side[i] * 212, y };
+    if (kids[i]) for (const j of kids[i]) x[j] += x[i];
+    if (kids[i] || union[i]) families.push(i);
+  }
+  const c = {
+    nodes,
+    svg: "",
+    w: right[root] - left[root] + 340,
+    h: (levels - 1) * 250 + 245,
+    levels,
+    descent: { families, kids, mate, union, dashed },
+  };
+  const layout = { components: [c], loose: [] };
+  largeLayouts.set(model, layout);
+  return layout;
+}
+// Generate only the household lines which intersect the visible window.
+function descentPaths(c, visible) {
+  const { families, kids, mate, union, dashed } = c.descent;
+  const { nodes, direct } = c;
+  const strong = (i) => direct?.has(nodes[i].p.id);
+  const path = (d, bold, dash = false) =>
+    '<path fill="none" stroke="' +
+    (bold ? "#155746" : "#709585") +
+    '" stroke-width="' +
+    (bold ? "4.4" : "1.8") +
+    '" ' +
+    (dash ? 'stroke-dasharray="5 5" ' : "") +
+    'd="' +
+    d +
+    '"/>';
+  let svg = "";
+  for (const i of families) {
+    const a = nodes[i],
+      b = nodes[mate[i]] || a,
+      cs = kids[i],
+      cx = (a.x + b.x) / 2,
+      y = a.y,
+      bar = y + 125;
+    const first = cs ? nodes[cs[0]].x : cx,
+      last = cs ? nodes[cs.at(-1)].x : cx;
+    if (
+      !visible(
+        Math.min(a.x, b.x, first),
+        Math.max(a.x, b.x, last),
+        y,
+        cs ? y + 250 : y,
+      )
+    )
+      continue;
+    svg +=
+      '<g data-parents="' +
+      (a === b ? 1 : 2) +
+      '" data-children="' +
+      (cs?.length || 0) +
+      '">';
+    if (a !== b) svg += path("M" + a.x + " " + y + " H" + b.x, false);
+    if (cs) {
+      let l = cx,
+        r = cx,
+        bold = false;
+      const active = strong(i) || (a !== b && strong(mate[i]));
+      for (const j of cs) {
+        const x = nodes[j].x;
+        const lit = active && strong(j);
+        if (lit) {
+          bold = true;
+          l = Math.min(l, x);
+          r = Math.max(r, x);
+        }
+        if (visible(x, x, bar, y + 250))
+          svg += path("M" + x + " " + bar + " V" + (y + 250), lit, dashed[j]);
+      }
+      svg += path("M" + cx + " " + y + " V" + bar, bold);
+      if (first !== last) {
+        // Split the sibling bar instead of painting a second line over it.
+        if (first < l) svg += path("M" + first + " " + bar + " H" + l, false);
+        if (l < r) svg += path("M" + l + " " + bar + " H" + r, true);
+        if (r < last) svg += path("M" + r + " " + bar + " H" + last, false);
+      }
+    }
+    svg += "</g>";
+    if (union[i]) svg += unionSymbol(cx, y, union[i] === 2);
+  }
+  return svg;
+}
 function forestLayout(model, anchorFamily = false, overview = false) {
+  if (overview && !anchorFamily) {
+    const large = descentLayout(model);
+    if (large) return large;
+  }
   const people = new Map(model.people.map((p) => [p.id, p]));
   const adj = new Map(model.people.map((p) => [p.id, []]));
   const divorces = new Set(
@@ -679,11 +912,12 @@ function lockedCard(p, x, y, k, angle = 0, height = 96) {
     '" rx="12" fill="#fff" stroke="#b6c9bf"/><g stroke="#45685d" stroke-width="2.4" stroke-linecap="round" fill="none"><path d="M-7 -3v-5a7 7 0 0 1 14 0v5"/><rect x="-11" y="-3" width="22" height="17" rx="3"/><path d="M0 4v4"/></g></g>'
   );
 }
-function forestCard(p, x, y, k, active, angle = 0) {
+function forestCard(p, x, y, k, active, angle = 0, forceCompact = false) {
   if (p.masked) return lockedCard(p, x, y, k, angle);
   const color = active ? "#ba5625" : p.isolated ? "#bb7539" : "#246952";
   const title = esc(p.name + " · " + life(p));
-  const compact = k < 0.32 && !(zoomToSelection && tab === "tree");
+  const compact =
+    k < 0.32 && (forceCompact || !(zoomToSelection && tab === "tree"));
   if (compact)
     return `<circle role="button" aria-label="${esc(p.name)}" tabindex="0" data-id="${esc(p.id)}" ${p.isolated ? 'data-free="true"' : ""} cx="${x}" cy="${y}" r="${Math.max(0.7, Math.min(11, k * (active ? 69 : 47)))}" fill="${color}"/>`;
   const symbol =
@@ -821,7 +1055,8 @@ function forkConflict(a, b) {
     near(b, a.u, a.v)
   );
 }
-function clearDrawing({ nodes, svg }, fixed = false, attached = null) {
+function clearDrawing({ nodes, svg, descent }, fixed = false, attached = null) {
+  if (descent && !svg) svg = descentPaths({ nodes, descent }, () => true);
   const cards = drawingIndex(nodes.length >= 64);
   for (const n of nodes) {
     if (!fixed)
@@ -1101,6 +1336,8 @@ function regroupLeaves(component, links, focus) {
   }
 }
 function clearBranch(model, id) {
+  const large = descentLayout(model);
+  if (large) return large;
   const { people, edges } = branchIndex(model);
   const core = requiredBranch(edges, id);
   const picked = new Set(core);
@@ -1354,6 +1591,10 @@ function highlightLineage(layout, model, id) {
       }
   }
   for (const c of layout.components) {
+    if (c.descent) {
+      c.direct = direct;
+      continue;
+    }
     const at = new Map(
       c.nodes
         .filter((n) => direct.has(n.p.id))
@@ -1446,8 +1687,19 @@ function prepareLayout(focused) {
   const id = focused ? selected : null;
   if (focused ? focusModel === graph && focusId === id : modelRef === graph)
     return true;
+  // A validated descent has identical geometry for every possible focus.
+  if (focused && modelRef === graph && landscape?.components[0]?.descent) {
+    focusModel = graph;
+    focusId = id;
+    localLayout = landscape;
+    return true;
+  }
   const model = graph;
   function accept(value) {
+    if (value.components[0]?.descent) {
+      landscape = value;
+      modelRef = model;
+    }
     if (focused) {
       focusModel = model;
       focusId = id;
@@ -1555,6 +1807,8 @@ function tree() {
   stage.removeAttribute("aria-busy");
   const aspect = width / Math.max(1, height - 52);
   const layout = focused ? localLayout : landscape;
+  if (layout.components[0]?.descent && layout.highlight !== selected)
+    packed = null;
   highlightLineage(layout, graph, selected);
   if (tab === "circle") {
     radial(layout);
@@ -1586,7 +1840,8 @@ function tree() {
   let paths = "",
     cards = "",
     visible = 0;
-  if (k >= 0.04 || zoomToSelection)
+  const largeTree = !!layout.components[0]?.descent;
+  if (k >= 0.04 || (zoomToSelection && !largeTree))
     for (const c of blocks) {
       const x = X + c.cx * k,
         y = Y + c.cy * k;
@@ -1597,6 +1852,16 @@ function tree() {
         y - (c.h * k) / 2 > height
       )
         continue;
+      const drawing = c.descent
+        ? descentPaths(
+            c,
+            (l, r, t, d) =>
+              x + r * k >= -20 &&
+              x + l * k <= width + 20 &&
+              y + d * k >= -20 &&
+              y + t * k <= height + 20,
+          )
+        : c.lit || c.svg;
       paths +=
         '<g transform="translate(' +
         x +
@@ -1605,17 +1870,20 @@ function tree() {
         ") scale(" +
         k +
         ')">' +
-        (c.lit || c.svg) +
+        drawing +
         "</g>";
     }
-  const candidates = zoomToSelection
-    ? points.values()
-    : visiblePoints(packed, X, Y, k, width, height);
+
+  const bins = largeTree && k < 0.015 ? new Map() : null;
+  const candidates =
+    zoomToSelection && !largeTree
+      ? points.values()
+      : visiblePoints(packed, X, Y, k, width, height);
   for (const { p, x, y } of candidates) {
     const u = X + k * x,
       v = Y + k * y;
     if (
-      !zoomToSelection &&
+      (!zoomToSelection || largeTree) &&
       (u + 90 * k < 0 ||
         u - 90 * k > width ||
         v + 53 * k < 0 ||
@@ -1623,8 +1891,44 @@ function tree() {
     )
       continue;
     visible++;
-    cards += forestCard(p, u, v, k, p.id === selected);
+    if (bins) {
+      const i = Math.floor(u / 32),
+        j = Math.floor(v / 20),
+        key = i + ":" + j;
+      let bin = bins.get(key);
+      if (!bin)
+        bins.set(
+          key,
+          (bin = { i, j, x: 0, y: 0, n: 0, active: false, free: true, p }),
+        );
+      bin.x += u;
+      bin.y += v;
+      bin.n++;
+      if (p.id === selected) bin.active = true;
+      if (!p.isolated) bin.free = false;
+      continue;
+    }
+    cards += forestCard(p, u, v, k, p.id === selected, 0, largeTree);
   }
+  if (bins)
+    for (const b of bins.values()) {
+      const u = b.x / b.n,
+        v = b.y / b.n;
+      cards +=
+        b.n === 1
+          ? forestCard(b.p, u, v, k, b.active, 0, true)
+          : clusterCard(
+              b.i * 32 + 16,
+              b.j * 20 + 10,
+              30,
+              18,
+              b.n,
+              b.active,
+              b.free,
+              u,
+              v,
+            );
+    }
   const separator = Y + (freeY - h / 2 - 24) * k;
   stage.innerHTML =
     '<g class="branches ' +

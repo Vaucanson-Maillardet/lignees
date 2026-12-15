@@ -731,6 +731,77 @@ try {
       const individual = await $("#stage [data-id]").count();
       expect(individual).toBeGreaterThan(0);
       expect(individual).toBeLessThanOrEqual(3000);
+      await page.evaluate(() => {
+        function family(n) {
+          const people = Array.from({ length: n }, (_, i) => ({
+            id: "s" + i,
+            name: "Exemple " + i,
+            birth: String(1500 + (i % 4)),
+          }));
+          const links = [];
+          const edge = (a, b, kind) =>
+            links.push({ from: people[a].id, to: people[b].id, kind });
+          for (let i = 0; i < n; i += 2) {
+            edge(i, i + 1, "spouse");
+            if (i) {
+              const a = Math.floor((i - 2) / 4) * 2;
+              edge(a, i, "parent");
+              edge(a + 1, i, "parent");
+            }
+          }
+          return { people, links };
+        }
+        follow(false);
+        graph = family(100000);
+        selected = "s0";
+        tab = "tree";
+        zoomToSelection = false;
+        window.layoutStart = performance.now();
+        reset();
+      });
+      await page.waitForFunction(
+        () =>
+          !busyLayout &&
+          landscape?.components[0]?.descent &&
+          stage.querySelector("[data-cluster]"),
+      );
+      const overview = await page.evaluate(() => ({
+        ms: Math.round(performance.now() - window.layoutStart),
+        count: Array.from(stage.querySelectorAll("[data-cluster]")).reduce(
+          (n, c) => n + Number(c.dataset.cluster),
+          stage.querySelectorAll("[data-id]").length,
+        ),
+        zoom: pos.k,
+        failedWorker,
+      }));
+      console.log("Descendance synthétique", overview);
+      expect(overview.count).toBe(100000);
+      expect(overview.failedWorker).toBe(false);
+      await $("#stage [data-cluster]").first().press("Enter");
+      await page.waitForFunction(
+        (k) => pos.k > k && !renderFrame,
+        overview.zoom,
+      );
+      for (const mode of ["tree", "circle", "flat"]) {
+        await page.evaluate((mode) => {
+          tab = mode === "tree" ? "tree" : "circle";
+          zoomToSelection = true;
+          reset();
+          if (mode === "flat") pos.k = 2.8;
+        }, mode);
+        await page.waitForFunction(
+          () =>
+            !renderFrame &&
+            !busyLayout &&
+            stage.querySelector('[data-id="s0"]'),
+        );
+        expect(await $("#stage [data-id]").count()).toBeLessThan(10000);
+        if (mode !== "circle")
+          expect(await $("#stage [data-parents]").count()).toBeGreaterThan(0);
+        expect(
+          await page.evaluate(() => /NaN|Infinity/.test(stage.innerHTML)),
+        ).toBe(false);
+      }
       expect(navigations).toBe(1);
       expect(errors).toEqual([]);
       console.log(

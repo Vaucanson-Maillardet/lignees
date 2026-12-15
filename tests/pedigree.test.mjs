@@ -415,3 +415,58 @@ test("Les contrôles spatiaux couvrent les frontières de cases et les longues b
     false,
   );
 });
+function family(n) {
+  const people = Array.from({ length: n }, (_, i) => ({
+    id: "s" + i,
+    name: "Exemple " + i,
+    birth: String(1500 + (i % 4)),
+  }));
+  const links = [];
+  const edge = (a, b, kind) =>
+    links.push({ from: people[a].id, to: people[b].id, kind });
+  for (let i = 0; i < n; i += 2) {
+    edge(i, i + 1, "spouse");
+    if (i) {
+      const a = Math.floor((i - 2) / 4) * 2;
+      edge(a, i, "parent");
+      edge(a + 1, i, "parent");
+    }
+  }
+  return { people, links };
+}
+test("Grande descendance continue, centrée et sans croisement", () => {
+  const { descentLayout, descentPaths, forestLayout } = runInNewContext(
+    src + "\n({descentLayout,descentPaths,forestLayout})",
+    { isParent: (e) => e.kind === "parent" },
+  );
+  const model = family(4096);
+  const layout = forestLayout(model, false, true);
+  assert.equal(layout, descentLayout(model));
+  const c = layout.components[0];
+  assert.equal(c.nodes.length, 4096);
+  assert.ok(c.descent);
+  assert.equal(
+    descentPaths(c, () => false),
+    "",
+  );
+  const attached = new Set();
+  assert.ok(clearDrawing(c, false, attached));
+  assert.equal(attached.size, 4096);
+  for (const i of c.descent.families) {
+    const kids = c.descent.kids[i];
+    if (!kids) continue;
+    assert.equal(
+      c.nodes[i].x + c.nodes[c.descent.mate[i]].x,
+      c.nodes[kids[0]].x + c.nodes[kids.at(-1)].x,
+    );
+    assert.ok(c.nodes[kids[0]].p.birth <= c.nodes[kids.at(-1)].p.birth);
+  }
+  for (const edge of [
+    { from: "s2", to: "s5", kind: "spouse" },
+    { from: "s4", to: "s0", kind: "parent" },
+    { from: "s4", to: "s8", kind: "sibling" },
+  ]) {
+    assert.ok(!descentLayout({ ...model, links: [...model.links, edge] }));
+  }
+  assert.ok(!descentLayout({ ...model, links: model.links.slice(0, -1) }));
+});
