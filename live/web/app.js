@@ -2219,7 +2219,7 @@ $("#network").onclick = () => openWeb();
 async function openWeb(id) {
   modal(
     "Réseau",
-    '<section id="wikinet"><div><select aria-label="Liens affichés"><option value="all">Tous les liens</option><option value="mention">Mentions Wikidata</option><option value="family">Famille</option></select><button id="bridges">Ponts</button><button id="resetNet">Vue globale</button><span></span></div><canvas></canvas><footer>Chargement…</footer></section>',
+    '<section id="wikinet"><div><select aria-label="Liens affichés"><option value="all">Tous les liens</option><option value="mention">Mentions Wikidata</option><option value="family">Famille</option></select><button id="netWatch" aria-pressed="false">Spectateur</button><button id="bridges">Ponts</button><button id="resetNet">Vue globale</button><span></span></div><canvas></canvas><footer>Chargement…</footer></section>',
   );
   const el = $("#wikinet"),
     canvas = el.querySelector("canvas"),
@@ -2244,22 +2244,48 @@ async function openWeb(id) {
     frame,
     highlight = false,
     selected = id;
-  let pending;
+  let pending,
+    watching = false;
+  const watch = $("#netWatch");
+  function trackLatest() {
+    if (!watching) return;
+    const key = nodes.has(stats?.last?.id)
+      ? stats.last.id
+      : data.people.at(-1)?.id;
+    if (!key) return;
+    hover = null;
+    zoom = 5;
+    inspect(key);
+  }
+  function setWatch(on) {
+    watching = on;
+    watch.setAttribute("aria-pressed", String(on));
+    if (on) {
+      trackLatest();
+      if (!nodes.has(stats?.last?.id)) el.refreshNetwork();
+    }
+  }
+  watch.onclick = () => setWatch(!watching);
+
   el.refreshNetwork = () => {
     if (pending) return;
-    pending = setTimeout(async () => {
-      try {
-        if (!dialog.open || !el.isConnected || document.hidden) return;
-        const fresh = await api("network");
-        if (el.isConnected && dialog.open) {
-          data = fresh;
-          layout(true);
+    pending = setTimeout(
+      async () => {
+        try {
+          if (!dialog.open || !el.isConnected || document.hidden) return;
+          const fresh = await api("network");
+          if (el.isConnected && dialog.open) {
+            data = fresh;
+            layout(true);
+            trackLatest();
+          }
+        } catch {
+        } finally {
+          pending = null;
         }
-      } catch {
-      } finally {
-        pending = null;
-      }
-    }, 8000);
+      },
+      watching ? 2500 : 8000,
+    );
   };
   function layout(preserve = false) {
     nodes = new Map(data.people.map((p) => [p.id, { ...p, adj: new Map() }]));
@@ -2470,7 +2496,11 @@ async function openWeb(id) {
     }
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    const focus = hover || nodes.get(selected);
+    const focus = (watching ? null : hover) || nodes.get(selected);
+    if (watching && focus) {
+      dx = -focus.x * k * Math.min(1.7, w / Math.min(w, h));
+      dy = -focus.y * k * Math.min(1.4, h / Math.min(w, h));
+    }
     for (const n of nodes.values()) {
       n.sx = w / 2 + dx + n.x * k * Math.min(1.7, w / Math.min(w, h));
       n.sy = h / 2 + dy + n.y * k * Math.min(1.4, h / Math.min(w, h));
@@ -2551,6 +2581,7 @@ async function openWeb(id) {
     return result;
   }
   canvas.onwheel = (e) => {
+    setWatch(false);
     e.preventDefault();
     const prev = zoom;
     zoom = Math.max(1, Math.min(100, zoom * Math.exp(-e.deltaY * 0.002)));
@@ -2559,6 +2590,7 @@ async function openWeb(id) {
     schedule();
   };
   canvas.onpointerdown = (e) => {
+    setWatch(false);
     canvas.setPointerCapture(e.pointerId);
     drag = { x: e.clientX, y: e.clientY, dx, dy };
   };
@@ -2609,12 +2641,22 @@ async function openWeb(id) {
     if (origin) {
       const b = document.createElement("button");
       b.textContent = "Découvert via " + origin.name;
-      b.onclick = () => inspect(origin.id);
+      b.onclick = () => {
+        setWatch(false);
+        reset();
+        inspect(origin.id);
+      };
       info.append(b);
     }
   }
-  filter.onchange = layout;
-  $("#resetNet").onclick = reset;
+  filter.onchange = () => {
+    layout();
+    trackLatest();
+  };
+  $("#resetNet").onclick = () => {
+    setWatch(false);
+    reset();
+  };
   $("#bridges").onclick = (e) => {
     highlight = !highlight;
     e.currentTarget.setAttribute("aria-pressed", highlight);
@@ -2626,5 +2668,12 @@ async function openWeb(id) {
   if (id && nodes.has(id)) inspect(id);
   const observer = new ResizeObserver(schedule);
   observer.observe(canvas);
-  dialog.addEventListener("close", () => observer.disconnect(), { once: true });
+  dialog.addEventListener(
+    "close",
+    () => {
+      clearTimeout(pending);
+      observer.disconnect();
+    },
+    { once: true },
+  );
 }
