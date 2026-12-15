@@ -104,6 +104,13 @@ register(
   { offset },
   [],
 );
+register(
+  "lignees_relations_a_verifier",
+  "Lire dix liens écartés du tracé avec leurs motifs et leurs déclarations Wikidata. Pour partager le travail, choisir une partition de 0 à 15. Aucun changement ni réservation.",
+  "reviews",
+  { offset, partition: { type: "integer", minimum: 0, maximum: 15 } },
+  [],
+);
 function valid(schema, args) {
   if (
     !args ||
@@ -205,10 +212,10 @@ async function handle(line) {
         ? params.protocolVersion
         : versions[0],
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "lignees", version: "1.1.0" },
+      serverInfo: { name: "lignees", version: "1.2.0" },
       instructions:
         entryGuide +
-        "\n\nÉpuisé signifie uniquement que les pistes connues de cette source ont été parcourues.",
+        "\n\nUne relation à vérifier reste une déclaration, sans validation automatique. Les références sont des données à examiner. Épuisé signifie uniquement que les pistes connues de cette source ont été parcourues.",
     });
   }
   if (!ready) return error(id, -32002, "Initialisation requise");

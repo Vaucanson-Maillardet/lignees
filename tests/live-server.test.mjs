@@ -172,7 +172,7 @@ test(
   },
 );
 test(
-  "MCP stdio : initialisation, 10 lectures et refus des écritures",
+  "MCP stdio : initialisation, 11 lectures et refus des écritures",
   { timeout: 15000 },
   async (t) => {
     const { port, db, get } = await fixture(t);
@@ -180,6 +180,19 @@ test(
     assert.equal((await get("campaign")).campaign, null);
     db.exec(
       "create table campaign(id text,lot integer);insert into campaign values('secret',1);insert into meta values('campaign','atlas-0123456789ab')",
+    );
+    db.prepare(
+      "insert into links values('s2','s4','spouse',null,'secret-source',?)",
+    ).run(
+      JSON.stringify([
+        {
+          source: "https://www.wikidata.org/w/index.php?oldid=123#Q1$abc",
+          qualifiers: {
+            P5102: [{ id: vocab.disputed[0] }],
+            P999: [{ id: "secret-ref" }],
+          },
+        },
+      ]),
     );
     const walk = traversal(db, "demo", "agent");
     walk.next(() => "s1");
@@ -215,6 +228,7 @@ test(
       contributions: {},
       branches: {},
       campagne: {},
+      relations_a_verifier: {},
       supprimer: { id: "s1" },
     }))
       send("tools/call", ++id, { name: "lignees_" + tool, arguments: args });
@@ -222,13 +236,17 @@ test(
       name: "lignees_fiche",
       arguments: { id: "s1", file: "private.db" },
     });
+    send("tools/call", ++id, {
+      name: "lignees_relations_a_verifier",
+      arguments: { partition: 16 },
+    });
     child.stdin.end();
     assert.equal((await finished)[0], 0);
     const rows = output
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
-    assert.equal(rows.length, 14);
+    assert.equal(rows.length, 16);
     assert.equal(rows[0].result.protocolVersion, "2025-11-25");
     for (const term of [
       "lecture seule",
@@ -239,9 +257,9 @@ test(
       "données privées",
     ])
       assert.ok(rows[0].result.instructions.includes(term));
-    assert.equal(rows[1].result.tools.length, 10);
+    assert.equal(rows[1].result.tools.length, 11);
     assert(rows[1].result.tools.every((t) => t.annotations.readOnlyHint));
-    const data = rows.slice(2, 12).map((r) => {
+    const data = rows.slice(2, 13).map((r) => {
       assert.equal(r.result.isError, false);
       return JSON.parse(r.result.content[0].text);
     });
@@ -258,7 +276,11 @@ test(
     assert.equal(data[9].lots[0].pending, 1);
     assert.match(data[9].lots[0].reservation, /vérifier/);
     assert.equal(rows[13].error.code, -32602);
-    assert.equal(rows[12].error.code, -32602);
+    assert.equal(rows[14].error.code, -32602);
+    assert.equal(rows[15].error.code, -32602);
+    assert.equal(data[10].total, 1);
+    assert.equal(data[10].rows[0].reason, "Lien contesté");
+    assert.equal(data[10].rows[0].statements[0].note, "Lien contesté");
     assert(!output.includes("secret"));
   },
 );
@@ -815,4 +837,26 @@ test("Les relations à vérifier sont paginées et ne révèlent aucune preuve b
   assert.equal(new Set(rows.map((r) => r.to.id)).size, 13);
   assert(rows.every((r) => r.reason === "Lien contesté" && r.from.id === "s1"));
   assert(!JSON.stringify(rows).includes("private-"));
+  const page = await get("reviews");
+  assert.equal(page.nextOffset, 10);
+  const end = await get("reviews?offset=" + page.nextOffset);
+  assert.equal(end.nextOffset, null);
+  const reviews = [...page.rows, ...end.rows];
+  assert.equal(reviews.length, 13);
+  assert(reviews.every((r) => r.statements.length === 0));
+  const keys = reviews.map((r) => r.key).sort();
+  assert.equal(new Set(keys).size, 13);
+  const parts = [];
+  for (let i = 0; i < 16; i++) {
+    let offset = 0;
+    do {
+      const data = await get("reviews?partition=" + i + "&offset=" + offset);
+      assert(data.rows.every((row) => row.partition === i));
+      parts.push(...data.rows.map((r) => r.key));
+      offset = data.nextOffset;
+    } while (offset !== null);
+  }
+  assert.deepEqual(parts.sort(), keys);
+  db.exec("insert into changes(id) values('s1')");
+  assert.deepEqual((await get("reviews")).rows, page.rows);
 });
