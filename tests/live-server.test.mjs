@@ -172,7 +172,7 @@ test(
   },
 );
 test(
-  "MCP stdio : initialisation, 11 lectures et refus des écritures",
+  "MCP stdio : initialisation, 12 lectures et refus des écritures",
   { timeout: 15000 },
   async (t) => {
     const { port, db, get } = await fixture(t);
@@ -229,6 +229,7 @@ test(
       branches: {},
       campagne: {},
       relations_a_verifier: {},
+      dates_a_verifier: {},
       supprimer: { id: "s1" },
     }))
       send("tools/call", ++id, { name: "lignees_" + tool, arguments: args });
@@ -240,13 +241,17 @@ test(
       name: "lignees_relations_a_verifier",
       arguments: { partition: 16 },
     });
+    send("tools/call", ++id, {
+      name: "lignees_dates_a_verifier",
+      arguments: { after: "../private" },
+    });
     child.stdin.end();
     assert.equal((await finished)[0], 0);
     const rows = output
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
-    assert.equal(rows.length, 16);
+    assert.equal(rows.length, 18);
     assert.equal(rows[0].result.protocolVersion, "2025-11-25");
     for (const term of [
       "lecture seule",
@@ -257,9 +262,9 @@ test(
       "données privées",
     ])
       assert.ok(rows[0].result.instructions.includes(term));
-    assert.equal(rows[1].result.tools.length, 11);
+    assert.equal(rows[1].result.tools.length, 12);
     assert(rows[1].result.tools.every((t) => t.annotations.readOnlyHint));
-    const data = rows.slice(2, 13).map((r) => {
+    const data = rows.slice(2, 14).map((r) => {
       assert.equal(r.result.isError, false);
       return JSON.parse(r.result.content[0].text);
     });
@@ -275,7 +280,10 @@ test(
     assert.equal(data[9].campaign, "atlas-0123456789ab");
     assert.equal(data[9].lots[0].pending, 1);
     assert.match(data[9].lots[0].reservation, /vérifier/);
-    assert.equal(rows[13].error.code, -32602);
+    assert.deepEqual(data[11].rows, []);
+    assert.equal(data[11].nextAfter, null);
+    assert.equal(rows[16].error.code, -32602);
+    assert.equal(rows[17].error.code, -32602);
     assert.equal(rows[14].error.code, -32602);
     assert.equal(rows[15].error.code, -32602);
     assert.equal(data[10].total, 1);
@@ -1011,4 +1019,77 @@ test("Une mention GND suit le sens et les réserves du lien sans modifier la pre
   db.prepare("insert into review values(?,'identity','test')").run(target);
   db.exec("insert into changes(id) values ('s1')");
   assert.ok(!JSON.stringify(await get("person?id=s1")).includes(target));
+});
+
+test("Dates MCP · pagination bornée, partitions stables et preuves publiques uniquement", async (t) => {
+  const { db, get } = await fixture(t);
+  const put = db.prepare(
+    "insert into people(id,name,normalized,source,facts) values(?, 'Exemple','exemple','test',?)",
+  );
+  const cal = "http://www.wikidata.org/entity/Q1985727";
+  const facts = [
+    {
+      kind: "birth",
+      date: "1800",
+      time: { precision: 9, calendarmodel: cal },
+      source: "https://www.wikidata.org/w/index.php?oldid=123#Q1$abc",
+      refs: ["secret"],
+      qualifiers: { P1480: [{}] },
+    },
+    {
+      kind: "birth",
+      date: "1801",
+      time: { precision: 9, calendarmodel: cal },
+      source: "secret-source",
+    },
+    {
+      kind: "birth",
+      date: "1790",
+      time: { precision: 9, calendarmodel: cal },
+      rank: "deprecated",
+    },
+    { kind: "death", date: "1880", time: { precision: 9, calendarmodel: cal } },
+    {
+      kind: "death",
+      date: "1880-06",
+      time: { precision: 10, calendarmodel: cal },
+    },
+  ];
+  for (let i = 0; i < 130; i++) put.run("a" + i, "[]");
+  for (let i = 0; i < 13; i++) put.run("z" + i, JSON.stringify(facts));
+  for (const id of ["secret-a", "secret-b"]) put.run(id, JSON.stringify(facts));
+  db.exec(
+    "insert into protected_people values('secret-a','test');insert into review values('secret-b','identity','test')",
+  );
+  const page = await get("date-reviews");
+  assert.deepEqual(page.rows, []);
+  assert.ok(page.nextAfter);
+  const next = await get("date-reviews?after=" + page.nextAfter);
+  assert.equal(next.rows.length, 10);
+  const last = await get("date-reviews?after=" + next.nextAfter);
+  assert.equal(last.rows.length, 3);
+  assert.equal(last.nextAfter, null);
+  const result = [...next.rows, ...last.rows];
+  assert.doesNotMatch(JSON.stringify(result), /secret|1790|1880/);
+  const [event] = result[0].events;
+  assert.equal(event.statements.length, 2);
+  assert.equal(event.statements[0].calendar, "grégorien");
+  assert.equal(event.statements[0].note, "Date incertaine");
+  assert.equal(event.statements[0].source, facts[0].source);
+  assert.equal(event.statements[1].source, undefined);
+  const keys = [];
+  for (let i = 0; i < 16; i++) {
+    const data = await get(
+      "date-reviews?partition=" + i + "&after=" + page.nextAfter,
+    );
+    assert.ok(data.rows.every((row) => row.partition === i));
+    keys.push(...data.rows.map((r) => r.key));
+  }
+  assert.deepEqual(keys.sort(), result.map((r) => r.key).sort());
+  db.exec(
+    "update people set facts='[]' where id='z0';insert into changes(id) values('z0')",
+  );
+  const update = await get("date-reviews?after=" + page.nextAfter);
+  assert.ok(update.revision > next.revision);
+  assert.ok(!update.rows.some((r) => r.id === "z0"));
 });

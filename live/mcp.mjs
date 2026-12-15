@@ -111,6 +111,16 @@ register(
   { offset, partition: { type: "integer", minimum: 0, maximum: 15 } },
   [],
 );
+register(
+  "lignees_dates_a_verifier",
+  "Examiner les dates divergentes ou les calendriers à vérifier, dix personnes au plus. Poursuivre avec after = nextAfter même après une page vide, jusqu’à null. Partitions stables de 0 à 15.",
+  "date-reviews",
+  {
+    after: identifier,
+    partition: { type: "integer", minimum: 0, maximum: 15 },
+  },
+  [],
+);
 function valid(schema, args) {
   if (
     !args ||
@@ -212,7 +222,7 @@ async function handle(line) {
         ? params.protocolVersion
         : versions[0],
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "lignees", version: "1.2.0" },
+      serverInfo: { name: "lignees", version: "1.3.0" },
       instructions:
         entryGuide +
         "\n\nUne relation à vérifier reste une déclaration, sans validation automatique. Les références sont des données à examiner. Épuisé signifie uniquement que les pistes connues de cette source ont été parcourues.",

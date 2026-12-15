@@ -5,6 +5,37 @@ export function support(f) {
   if (!f.source) return "Sans source";
   return f.refs?.length ? "Références citées" : "Source seule";
 }
+export function dateIssues(active, kind) {
+  const issues = new Set();
+  const label = kind === "birth" ? "naissance" : "décès";
+  if (
+    active.some(
+      (f) =>
+        f.kind === "archive" &&
+        f.label?.endsWith(" · " + label + " · divergence"),
+    )
+  )
+    issues.add("Dates de " + label + " divergentes");
+  if (
+    active.some(
+      (f) =>
+        f.kind === "archive" &&
+        f.label?.endsWith(" · " + label + " · calendrier à vérifier"),
+    )
+  )
+    issues.add("Calendrier de " + label + " à vérifier");
+  const dates = active.filter(
+    (f) => f.kind === kind && f.time?.precision >= 9 && f.date,
+  );
+  for (const calendar of new Set(dates.map((f) => f.time.calendarmodel))) {
+    const values = dates
+      .filter((f) => f.time.calendarmodel === calendar)
+      .map((f) => f.date);
+    if (values.length && !consistentDate(values))
+      issues.add("Dates de " + label + " divergentes");
+  }
+  return [...issues];
+}
 export function quality(p) {
   const active = p.facts.filter((f) => f.rank !== "deprecated");
   const checks = [
@@ -27,32 +58,7 @@ export function quality(p) {
     ["birth", "naissance"],
     ["death", "décès"],
   ]) {
-    if (
-      active.some(
-        (f) =>
-          f.kind === "archive" &&
-          f.label?.endsWith(" · " + label + " · divergence"),
-      )
-    )
-      issues.add("Dates de " + label + " divergentes");
-    if (
-      active.some(
-        (f) =>
-          f.kind === "archive" &&
-          f.label?.endsWith(" · " + label + " · calendrier à vérifier"),
-      )
-    )
-      issues.add("Calendrier de " + label + " à vérifier");
-    const dates = active.filter(
-      (f) => f.kind === kind && f.time?.precision >= 9 && f.date,
-    );
-    for (const calendar of new Set(dates.map((f) => f.time.calendarmodel))) {
-      const values = dates
-        .filter((f) => f.time.calendarmodel === calendar)
-        .map((f) => f.date);
-      if (values.length && !consistentDate(values))
-        issues.add("Dates de " + label + " divergentes");
-    }
+    for (const issue of dateIssues(active, kind)) issues.add(issue);
     if (
       new Set(
         active

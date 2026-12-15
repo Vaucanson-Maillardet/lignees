@@ -2,6 +2,7 @@ import { gzipSync } from "node:zlib";
 import { branchPicks, branchRows } from "./branches.mjs";
 import {
   quality,
+  dateIssues,
   support,
   familyIndex,
   sourceNotes,
@@ -17,6 +18,7 @@ import {
   consistentDate,
   dateIndex,
   dateNote,
+  dateNotes,
   normalizeComparisons,
   calendarReview,
 } from "./date.mjs";
@@ -238,6 +240,102 @@ function reader(db, wasm, addresses) {
       nextOffset:
         start + rows.length < selected.length ? start + rows.length : null,
     };
+  }
+  // Keyset pagination bounds the work even for sparse partitions. Scan IDs
+  // first so we never parse unrelated biographies or hold a second index.
+  function dateReviews(q) {
+    const after = q.get("after") ?? "";
+    const partition = q.has("partition") ? Number(q.get("partition")) : null;
+    if (
+      (after && !/^[a-zA-Z0-9_-]{1,80}$/.test(after)) ||
+      (partition !== null &&
+        (!Number.isInteger(partition) || partition < 0 || partition > 15))
+    )
+      return null;
+    const scanLimit = partition === null ? 128 : 2048;
+    const ids = sql(
+      `select id from people p where id>? and not exists(select 1 from protected_people h where h.id=p.id) and not exists(select 1 from review r where r.id=p.id and reason='identity') order by id limit ?`,
+    ).all(after, scanLimit + 1);
+    const get = sql("select name,birth,death,facts from people where id=?");
+    const rows = [];
+    let nextAfter = null;
+    let examined = 0;
+    for (let i = 0; i < Math.min(scanLimit, ids.length); i++) {
+      const { id } = ids[i];
+      nextAfter = i + 1 < ids.length ? id : null;
+      const key = createHash("sha256")
+        .update("dates/" + id)
+        .digest("hex");
+      const part = parseInt(key[0], 16);
+      if (partition !== null && partition !== part) continue;
+      examined++;
+      const p = get.get(id);
+      const facts = JSON.parse(p.facts).filter((f) => f.rank !== "deprecated");
+      Object.assign(p, dateNotes(facts, p));
+      normalizeComparisons(facts, p);
+      calendarReview(facts, p);
+      const events = [];
+      for (const kind of ["birth", "death"]) {
+        const issues = dateIssues(facts, kind);
+        if (!issues.length) continue;
+        const label = kind === "birth" ? "naissance" : "décès";
+        const candidates = facts.filter(
+          (f) =>
+            (f.kind === kind ||
+              (f.kind === "archive" &&
+                f.label?.includes(" · " + label + " · "))) &&
+            typeof f.date === "string" &&
+            /^-?\d{4,6}(-\d\d){0,2}$/.test(f.date),
+        );
+        const statements = candidates.slice(0, 20).map((f) => {
+          const source =
+            typeof f.source === "string" &&
+            (isStatement(f.source) ||
+              /^https:\/\/(lobid\.org\/gnd\/[0-9X-]+\.json|data\.bnf\.fr\/ark:\/12148\/cb[0-9]{8}[0-9bcdfghjkmnpqrstvwxz])$/.test(
+                f.source,
+              ))
+              ? f.source
+              : undefined;
+          const calendar = f.time?.calendarmodel;
+          return {
+            date: f.date,
+            precision: Number.isInteger(f.time?.precision)
+              ? f.time.precision
+              : undefined,
+            calendar: calendar?.endsWith("/Q1985786")
+              ? "julien"
+              : calendar?.endsWith("/Q1985727")
+                ? "grégorien"
+                : undefined,
+            note:
+              dateNote(f) ??
+              (f.qualifiers?.P1480?.length ? "Date incertaine" : undefined),
+            source,
+            captured:
+              typeof f.captured === "string" &&
+              /^\d{4}-\d\d-\d\d$/.test(f.captured)
+                ? f.captured
+                : undefined,
+          };
+        });
+        events.push({
+          kind,
+          issues,
+          statements,
+          truncated: candidates.length > statements.length,
+        });
+      }
+      if (events.length)
+        rows.push({
+          id,
+          key,
+          partition: part,
+          name: frenchName(p.name),
+          events,
+        });
+      if (rows.length === 10 || examined === 128) break;
+    }
+    return { revision: revision(), partition, rows, nextAfter };
   }
   function drawable(links) {
     const current = lineage();
@@ -678,6 +776,8 @@ function reader(db, wasm, addresses) {
         return stats();
       case "/api/contributors":
         return contributors(db);
+      case "/api/date-reviews":
+        return dateReviews(q);
       case "/api/reviews":
         return reviewPage(q);
       case "/api/metrics": {
