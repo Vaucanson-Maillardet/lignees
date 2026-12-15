@@ -34,3 +34,57 @@ test("Une sauvegarde reprend la branche en cours sans copier le verrou du proces
     live.close();
   }
 });
+
+test("Le contrôle de reprise conserve la pile, y compris les entrées déjà traitées", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "lignees-probe-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const db = init(":memory:");
+  t.after(() => db.close());
+  const work = plan(db, "test");
+  const current = work.next();
+  work.advance(current, ["Q12", "Q13"]);
+  db.exec("insert into queue(id,state) values('Q12','done'),('Q13','pending')");
+  const file = join(dir, "resume.sqlite");
+  let report;
+  await saveSnapshot(db, file, (r) => (report = r));
+  assert.deepEqual(report, { mode: "tree", pending: true, depth: 1 });
+  const restored = init(file);
+  try {
+    assert.equal(restored.prepare("select count(*) n from leases").get().n, 0);
+    assert.deepEqual(
+      restored
+        .prepare("select id from frontier order by seq")
+        .all()
+        .map((r) => r.id),
+      ["Q13", "Q12"],
+    );
+    assert.equal(plan(restored).next().id, "Q13");
+    assert.equal(work.next().id, "Q13");
+  } finally {
+    restored.close();
+  }
+});
+test("Une pile orpheline ne valide pas une sauvegarde de reprise", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "lignees-orphan-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const db = init(":memory:");
+  t.after(() => db.close());
+  plan(db).next();
+  db.exec("delete from walks");
+  await assert.rejects(
+    saveSnapshot(db, join(dir, "invalid.sqlite")),
+    /Branche de reprise/,
+  );
+});
+test("Reprise des lots actifs sans créer de nouvelle exploration", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "lignees-lots-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const db = init(":memory:");
+  t.after(() => db.close());
+  db.exec(
+    "create table campaign(id text,lot integer,position integer);insert into queue(id,state) values('Q12','done'),('Q13','pending');insert into campaign values('Q12',1,1),('Q13',2,2)",
+  );
+  let report;
+  await saveSnapshot(db, join(dir, "lots.sqlite"), (r) => (report = r));
+  assert.deepEqual(report, { mode: "campaign", lots: 1 });
+});

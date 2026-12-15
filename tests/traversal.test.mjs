@@ -221,3 +221,21 @@ test("Reclassement des pistes anciennes sans perdre les preuves, la réservation
   walk.finish(task, []);
   assert.equal(walk.next(() => null).id, "Q4");
 });
+
+test("Cadence adaptative · accélération progressive et ralentissement immédiat", async () => {
+  const { adaptivePace, retryDelay } = await import("../live/collect.mjs");
+  const gb = 1024 ** 3;
+  const rate = adaptivePace(2000, true);
+  for (let i = 0; i < 4; i++) assert.equal(rate(0.05, 6 * gb, 16 * gb), 6000);
+  assert.equal(rate(0.05, 6 * gb, 16 * gb), 4800);
+  for (let i = 0; i < 50; i++) assert(rate(0.05, 6 * gb, 16 * gb) >= 2000);
+  assert.equal(rate(0.05, 6 * gb, 16 * gb), 2000);
+  assert.equal(rate(0.4, 6 * gb, 16 * gb), 6000);
+  assert.equal(rate(0.01, 2 * gb, 16 * gb), 12000);
+  assert.equal(rate(0.01, 6 * gb, 16 * gb, true), 12000);
+  assert.equal(adaptivePace(60000, true)(0.9, 6 * gb, 16 * gb), 60000);
+  assert.equal(adaptivePace(3000)(0.5, 6 * gb, 16 * gb), 3000);
+  assert.equal(retryDelay("90"), 90000);
+  assert.equal(retryDelay("Thu, 01 Jan 1970 00:01:30 GMT", 5000), 85000);
+  assert.equal(retryDelay("invalid"), 0);
+});

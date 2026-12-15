@@ -363,8 +363,47 @@ export function intervalMs(limit) {
     ? Math.ceil(60000 / n)
     : 12000;
 }
+// Increase slowly after sustained headroom. A single busy interval throttles
+// the following request. This never shortens a caller's minimum interval.
+export function adaptivePace(minimum, enabled = false) {
+  const baseline = Math.max(minimum, 6000);
+  let spacing = enabled ? baseline : minimum,
+    quiet = 0;
+  return (busy, available, total, failed = false) => {
+    if (!enabled) return minimum;
+    const free = available / total;
+    if (failed || busy >= 0.5 || free < 0.2 || available < 1.5 * 1024 ** 3) {
+      quiet = 0;
+      spacing = Math.max(baseline, Math.min(12000, spacing * 2));
+    } else if (busy >= 0.35 || free < 0.25) {
+      quiet = 0;
+      spacing = Math.max(spacing, baseline);
+    } else if (++quiet >= 5) {
+      quiet = 0;
+      spacing = Math.max(minimum, Math.ceil(spacing * 0.8));
+    }
+    return spacing;
+  };
+}
+export function retryDelay(value, now = Date.now()) {
+  if (!value) return 0;
+  const seconds = Number(value);
+  const ms = Number.isFinite(seconds)
+    ? seconds * 1000
+    : Date.parse(value) - now;
+  return Number.isFinite(ms) ? Math.max(0, ms) : 0;
+}
+async function cooldown(ms) {
+  while (ms > 0) {
+    const chunk = Math.min(ms, 3600000);
+    await wait(chunk);
+    ms -= chunk;
+  }
+}
 async function collect(file, lot, owner) {
-  const spacing = intervalMs(process.env.LIGNEES_PER_MINUTE);
+  const minimum = intervalMs(process.env.LIGNEES_PER_MINUTE);
+  const pace = adaptivePace(minimum, process.env.LIGNEES_ADAPTIVE === "1");
+  let nextRequest = 0;
   try {
     setPriority(0, constants.priority.PRIORITY_BELOW_NORMAL);
   } catch {}
@@ -402,17 +441,16 @@ async function collect(file, lot, owner) {
       const cur = cpu(),
         busy = 1 - (cur[0] - last[0]) / Math.max(1, cur[1] - last[1]);
       last = cur;
+      const available = freemem(),
+        total = totalmem();
+      const spacing = pace(busy, available, total);
       if (
-        overloaded(
-          busy,
-          freemem(),
-          totalmem(),
-          process.env.LIGNEES_BOOST === "1",
-        )
+        overloaded(busy, available, total, process.env.LIGNEES_BOOST === "1")
       ) {
         await wait(15000);
         continue;
       }
+      if (performance.now() < nextRequest) continue;
       db.exec("begin immediate");
       let task;
       try {
@@ -439,6 +477,7 @@ async function collect(file, lot, owner) {
           languages: "fr|en|de|es|it|ja|zh|ar|ru|pt|nl",
           maxlag: 5,
         });
+        nextRequest = performance.now() + minimum;
         const r = await fetch(url, {
           headers: {
             "User-Agent":
@@ -447,10 +486,7 @@ async function collect(file, lot, owner) {
           signal: AbortSignal.timeout(90000),
         });
         if (!r.ok) {
-          delay = Math.max(
-            delay,
-            1000 * Number(r.headers.get("retry-after") || 0) || 0,
-          );
+          delay = Math.max(delay, retryDelay(r.headers.get("retry-after")));
           throw Error(r.status);
         }
         const body = await r.json();
@@ -460,7 +496,8 @@ async function collect(file, lot, owner) {
       } catch (err) {
         console.error(err.message);
         meta(db, "status", "Nouvelle tentative Wikidata");
-        await wait(delay);
+        pace(busy, available, total, true);
+        await cooldown(Math.max(delay, minimum));
         delay = Math.min(300000, delay * 2);
         continue;
       }
