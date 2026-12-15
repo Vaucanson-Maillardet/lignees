@@ -90,3 +90,11 @@ Un registre fictif indique « Jeanne Marie Lorme, née à Val-des-Pins en mars 1
 Conserver la précision, le calendrier et les qualificatifs de chaque déclaration. Pour une date principale, si toutes les déclarations actives de même précision et valeur la qualifient d’incertaine, afficher la réserve sur la fiche et dans la chronologie. La carte compacte utilise le signe ≈. Le qualificatif [vers](https://www.wikidata.org/wiki/Q5727902) ne fixe aucun intervalle numérique. Ne pas en inventer. Une mention de calendrier seule ne rend pas la date approximative.
 
 Pour le GND, deux dates identiques concordent. Une année et une date plus détaillée dans cette même année sont compatibles. Une différence appelle une vérification des sources et des calendriers. La notice ne remplace jamais automatiquement la déclaration initiale. La normalisation élimine les répétitions identiques d’une même notice, en conservant les dates de consultation distinctes et les divergences.
+
+### Bibliothèque nationale de France
+
+Sur la base de collecte publique uniquement, lancer `node live/bnf.mjs CHEMIN_SQLITE` pour 40 fiches au maximum. Ajouter `--all` pour traiter les lots suivants avec une pause entre eux. La reprise saute les contrôles aboutis des 30 derniers jours. Une erreur réseau arrête la passe sans valider le lot. Respecter le délai de reprise indiqué par le fournisseur avant de relancer.
+
+Écarter les fiches protégées et les identités en révision avant toute requête. Vérifier l’identifiant BnF (P268) et la présence du même identifiant VIAF (P214) sur la notice BnF de personne. Si plusieurs codes BnF sont candidats ou si le code est partagé dans le lot, laisser le rapprochement en attente. Ne jamais déduire une parenté de ce rapprochement.
+
+Conserver chaque date exploitable avec sa précision, le lien ARK et la date de récupération. Une divergence appelle une vérification humaine. La date principale reste inchangée. Les métadonnées de la Bibliothèque nationale de France sont sous [Licence Ouverte](https://data.bnf.fr/licence). Conserver le fichier SOURCES.md de l’édition et les champs source et captured de chaque fait lors de la redistribution.

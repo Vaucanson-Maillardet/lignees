@@ -1,4 +1,4 @@
-import { mkdir, copyFile } from "node:fs/promises";
+import { mkdir, copyFile, readdir } from "node:fs/promises";
 import { join, resolve, dirname, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyEdition } from "./public.mjs";
@@ -14,7 +14,9 @@ if (
   throw Error("Indiquer une édition publique et un nouveau dossier hors dépôt");
 await verifyEdition(src, true);
 await mkdir(dest);
-for (const name of ["atlas.sqlite", "SHA256SUMS"]) {
+const names = ["atlas.sqlite", "SHA256SUMS"];
+if ((await readdir(src)).includes("SOURCES.md")) names.push("SOURCES.md");
+for (const name of names) {
   await mkdir(join(dest, "data"), { recursive: true });
   await copyFile(join(src, name), join(dest, "data", name));
 }

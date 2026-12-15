@@ -27,6 +27,14 @@ export function quality(p) {
     ["birth", "naissance"],
     ["death", "décès"],
   ]) {
+    if (
+      active.some(
+        (f) =>
+          f.kind === "archive" &&
+          f.label?.endsWith(" · " + label + " · divergence"),
+      )
+    )
+      issues.add("Dates de " + label + " divergentes");
     const dates = active.filter(
       (f) => f.kind === kind && f.time?.precision >= 9 && f.date,
     );

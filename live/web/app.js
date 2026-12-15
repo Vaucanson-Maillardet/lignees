@@ -780,7 +780,14 @@ function sourcesOf(items) {
   const links = new Map();
   for (const f of items) {
     if (f.source)
-      links.set(f.source, f.source.includes("lobid.org") ? "GND" : "Wikidata");
+      links.set(
+        f.source,
+        f.source.includes("lobid.org")
+          ? "GND"
+          : f.source.startsWith("https://data.bnf.fr/")
+            ? "BnF"
+            : "Wikidata",
+      );
     if (f.labelSource) links.set(f.labelSource, "Lieu ou libellé");
   }
   return [...links]
@@ -796,7 +803,12 @@ function proof(items) {
         f.target || norm(factText(f)),
         f.date,
         f.end,
-        f.time?.calendarmodel,
+        // Les dates modernes sans calendrier explicite peuvent être regroupées
+        // avec une date grégorienne identique. Garder les autres calendriers.
+        Number(f.date?.slice(0, 4)) >= 1583 &&
+        f.time?.calendarmodel?.endsWith("/Q1985727")
+          ? undefined
+          : f.time?.calendarmodel,
         f.place?.address,
         f.place?.lat,
         f.place?.lon,
@@ -816,7 +828,14 @@ function proof(items) {
       )
         notes.add("Libellé original · " + f.value);
       for (const v of group) {
-        if (v.support) notes.add(v.support);
+        if (
+          v.support &&
+          !(
+            v.support === "Source seule" &&
+            group.some((x) => x.source && x.source !== v.source)
+          )
+        )
+          notes.add(v.support);
         else if (v.rank === "deprecated") notes.add("Contesté");
         if (v.rank === "preferred") notes.add("Préféré par la source");
         if (v.kind === "archive") notes.add(v.label);

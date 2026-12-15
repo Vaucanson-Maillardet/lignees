@@ -70,6 +70,41 @@ try {
         "04/05/66 ap. J.-C.",
         "21/04/1926",
       ]);
+      expect(
+        await page.evaluate(() => {
+          const f = {
+            kind: "birth",
+            date: "1926-04-21",
+            value: "1926-04-21",
+            source: "https://www.wikidata.org/wiki/Q1",
+          };
+          const a = {
+            ...f,
+            kind: "archive",
+            label: "BnF · naissance · concordance",
+            source: "https://data.bnf.fr/ark:/12148/cb12345678b",
+            support: "Source seule",
+          };
+          return ["Q1985727", "Q1985786"].map((id) => {
+            const el = document.createElement("div");
+            el.innerHTML = proof([
+              {
+                ...f,
+                time: { calendarmodel: "http://www.wikidata.org/entity/" + id },
+              },
+              a,
+            ]);
+            return [
+              el.querySelectorAll(".evidence").length,
+              el.querySelectorAll("a").length,
+              el.textContent.includes("Source seule"),
+            ];
+          });
+        }),
+      ).toEqual([
+        [1, 2, false],
+        [2, 2, true],
+      ]);
       const source = "https://example.invalid/";
       for (const p of demo.places)
         db.prepare("INSERT INTO labels VALUES(?,?,?,?,?)").run(

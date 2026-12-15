@@ -11,7 +11,7 @@ export async function verifyEdition(dir, source = false) {
     (f) => !source || f !== "pistes.csv",
   );
   if (
-    files.length !== 2 ||
+    files.length !== (files.includes("SOURCES.md") ? 3 : 2) ||
     !files.includes("atlas.sqlite") ||
     !files.includes("SHA256SUMS")
   )
@@ -20,6 +20,13 @@ export async function verifyEdition(dir, source = false) {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(file)) hash.update(chunk);
   const manifest = await readFile(join(dir, "SHA256SUMS"), "utf8");
+  if (files.includes("SOURCES.md") || manifest.includes("  SOURCES.md")) {
+    const digest = createHash("sha256")
+      .update(await readFile(join(dir, "SOURCES.md")))
+      .digest("hex");
+    if (!manifest.split(/\r?\n/).includes(digest + "  SOURCES.md"))
+      throw Error("Attribution invalide");
+  }
   if (!manifest.split(/\r?\n/).includes(hash.digest("hex") + "  atlas.sqlite"))
     throw Error("Empreinte de publication invalide");
   const db = new DatabaseSync(file, { readOnly: true });

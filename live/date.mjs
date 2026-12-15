@@ -79,7 +79,7 @@ export function dateIndex(db) {
     },
   };
 }
-export function comparisonLabel(field, ref, date) {
+export function comparisonLabel(field, ref, date, archive = "GND") {
   const status = !ref
     ? "à comparer"
     : ref === date
@@ -88,9 +88,16 @@ export function comparisonLabel(field, ref, date) {
         ? "compatible"
         : "divergence";
   return (
-    "GND · " + (field === "birth" ? "naissance" : "décès") + " · " + status
+    archive +
+    " · " +
+    (field === "birth" ? "naissance" : "décès") +
+    " · " +
+    status
   );
 }
+const isAuthority = (s) =>
+  s?.startsWith("https://lobid.org/gnd/") ||
+  s?.startsWith("https://data.bnf.fr/ark:/12148/cb");
 export function normalizeComparisons(facts, row) {
   let changed = 0;
   for (const f of facts) {
@@ -98,16 +105,21 @@ export function normalizeComparisons(facts, row) {
       f.kind !== "archive" ||
       !f.date ||
       f.value !== f.date ||
-      !f.source?.startsWith("https://lobid.org/gnd/")
+      !isAuthority(f.source)
     )
       continue;
     const match =
-      /^GND · (naissance|décès) · (?:à comparer|compatible|concordance|divergence)$/.exec(
+      /^(?:GND|BnF) · (naissance|décès) · (?:à comparer|compatible|concordance|divergence)$/.exec(
         f.label,
       );
     if (!match) continue;
     const key = match[1] === "naissance" ? "birth" : "death";
-    const label = comparisonLabel(key, row[key], f.date);
+    const label = comparisonLabel(
+      key,
+      row[key],
+      f.date,
+      f.source.includes("data.bnf.fr") ? "BnF" : "GND",
+    );
     if (label !== f.label) {
       f.label = label;
       changed++;
@@ -117,8 +129,7 @@ export function normalizeComparisons(facts, row) {
   const seen = new Set();
   for (let i = 0; i < facts.length; i++) {
     const f = facts[i];
-    if (f.kind !== "archive" || !f.source?.startsWith("https://lobid.org/gnd/"))
-      continue;
+    if (f.kind !== "archive" || !isAuthority(f.source)) continue;
     const key = JSON.stringify(f);
     if (seen.has(key)) {
       facts.splice(i--, 1);

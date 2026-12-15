@@ -11,6 +11,8 @@ const qid = /^Q[1-9][0-9]*$/;
 const revision = /^https:\/\/www\.wikidata\.org\/w\/index\.php\?oldid=\d+$/;
 const statement =
   /^https:\/\/www\.wikidata\.org\/w\/index\.php\?oldid=\d+#[qQ]\d+\$[\w-]+$/;
+const bnf =
+  /^https:\/\/data\.bnf\.fr\/ark:\/12148\/cb[0-9]{8}[0-9bcdfghjkmnpqrstvwxz]$/;
 const gnd = /^https:\/\/lobid\.org\/gnd\/[0-9X-]+\.json$/;
 function requireSafe(ok) {
   if (!ok) throw Error("Contrôle de publication refusé");
@@ -90,7 +92,10 @@ export function snapshot(src, out) {
         qualifiers,
       } = raw;
       requireSafe(
-        statement.test(source) || (kind === "archive" && gnd.test(source)),
+        statement.test(source) ||
+          (kind === "archive" &&
+            (gnd.test(source) ||
+              (bnf.test(source) && /^\d{4}-\d{2}-\d{2}$/.test(captured)))),
       );
       if (target && !safe(target)) continue;
       if (target) {
@@ -219,6 +224,10 @@ if (
           .map((r) => [r.lot, r.position, r.id].join(",")),
       ].join("\n") + "\n";
     writeFileSync(join(dir, "pistes.csv"), csv);
+    writeFileSync(
+      join(dir, "SOURCES.md"),
+      "# Sources de Lignées\n\nWikidata et GND (CC0).\n\nLes métadonnées de la Bibliothèque nationale de France (BnF) sont réutilisées sous [Licence Ouverte](https://data.bnf.fr/licence). Conserver le lien vers chaque notice (source) et la date de récupération (captured) lors de toute réutilisation.\n",
+    );
     console.log(counts);
   } finally {
     src.close();
@@ -226,7 +235,7 @@ if (
   }
   writeFileSync(
     join(dir, "SHA256SUMS"),
-    ["atlas.sqlite", "pistes.csv"]
+    ["atlas.sqlite", "pistes.csv", "SOURCES.md"]
       .map(
         (f) =>
           createHash("sha256")
