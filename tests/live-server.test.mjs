@@ -361,6 +361,45 @@ test("Le graphique distingue les reclassements, les identités à revoir et les 
   assert.ok(events.every((e) => e.id === null));
   assert.doesNotMatch(JSON.stringify(events), /secret|prive|system:legacy/);
 });
+test("Périodes de vie dans la chronologie, localisation indépendante et correction en direct", async (t) => {
+  const { db, get } = await fixture(t);
+  const facts = [
+    { kind: "birth", date: "-0150", time: { precision: 7 } },
+    { kind: "death", date: "-0095", time: { precision: 8 } },
+    { kind: "deathPlace", target: "place", source: "sourceA" },
+  ];
+  function update() {
+    db.prepare("update people set facts=? where id='s3'").run(
+      JSON.stringify(facts),
+    );
+    db.exec("insert into changes(id) values('s3')");
+  }
+  update();
+  for (const suffix of ["", "?id=s3"]) {
+    const history = (await get("history" + suffix)).filter(
+      (e) => e.id === "s3",
+    );
+    const map = (await get("map" + suffix)).filter((e) => e.id === "s3");
+    assert.equal(history.length, 2);
+    assert.equal(map.length, 1);
+    assert.deepEqual(history[0].period, {
+      label: "2e siècle av. J.-C.",
+      start: -200,
+      end: -101,
+    });
+    assert.deepEqual(map[0].period, {
+      label: "Années 90 av. J.-C.",
+      start: -99,
+      end: -90,
+    });
+    assert.deepEqual(history[1].period, map[0].period);
+    assert.ok([...history, ...map].every((e) => e.date === null));
+  }
+  facts.push({ kind: "death", date: "-0080", time: { precision: 8 } });
+  update();
+  assert.equal((await get("map")).find((e) => e.id === "s3").period, undefined);
+  assert.equal((await get("history?id=s3"))[1].period, undefined);
+});
 test("Période commune sur les cartes, retrait lors d’une contradiction", async (t) => {
   const { db, get } = await fixture(t);
   const edit = (...dates) => {

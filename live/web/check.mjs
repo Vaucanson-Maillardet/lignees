@@ -72,6 +72,28 @@ try {
       ).toBe(true);
       await $("#close").click();
       expect(
+        await page.evaluate(() =>
+          [
+            { date: null },
+            { date: "0001" },
+            { date: "-0150" },
+            {
+              date: null,
+              period: { label: "2e siècle av. J.-C.", start: -200, end: -101 },
+            },
+            { date: "-0220" },
+          ]
+            .sort(dated)
+            .map(eventDate),
+        ),
+      ).toEqual([
+        "220 av. J.-C.",
+        "2e siècle av. J.-C.",
+        "150 av. J.-C.",
+        "1 ap. J.-C.",
+        "",
+      ]);
+      expect(
         await page.evaluate(() => [
           life({ birth: "-0006", death: "0030" }),
           life({ birthPeriod: "12e siècle", deathPeriod: "12e siècle" }),

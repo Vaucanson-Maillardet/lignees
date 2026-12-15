@@ -20,6 +20,7 @@ import {
   dateIndex,
   dateNote,
   dateNotes,
+  sharedPeriod,
   normalizeComparisons,
   calendarReview,
 } from "./date.mjs";
@@ -630,14 +631,14 @@ function reader(db, wasm, addresses) {
     for (const row of rows) {
       const facts = JSON.parse(row.facts);
       const { name, id: personId, birth, death } = resolveDates(row, facts);
-      function add(kind, date, f) {
+      function add(kind, date, f, period) {
         let place = f?.place;
         if (f?.target) {
           if (!labels.has(f.target)) labels.set(f.target, lookup.get(f.target));
           place = labels.get(f.target);
         }
         if (geographic && (!f?.target || !located(place))) return;
-        if (!geographic && !date && !place?.label) return;
+        if (!geographic && !date && !period && !place?.label) return;
         const item = {
           id: personId,
           name,
@@ -645,6 +646,7 @@ function reader(db, wasm, addresses) {
           date: date || null,
           label: place?.label ? location(f?.target, place.label) : "",
         };
+        if (period) item.period = period;
         if (f?.multiple) item.multiple = true;
         if (geographic)
           Object.assign(item, {
@@ -662,7 +664,10 @@ function reader(db, wasm, addresses) {
         ["deathPlace", death],
       ]) {
         const f = principalPlace(facts, kind);
-        add(kind, date || f?.date, f);
+        const key = kind === "birthPlace" ? "birth" : "death";
+        const period =
+          !date && row[key + "Period"] ? sharedPeriod(facts, key) : undefined;
+        add(kind, period ? null : date || f?.date, f, period);
       }
       for (const f of facts)
         if (
