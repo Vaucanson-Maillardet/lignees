@@ -38,6 +38,55 @@ const normalize = (s) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
+export function discovery(db, id) {
+  const center = db
+    .prepare("select id,name,source from people where id=?")
+    .get(id);
+  if (!center) return null;
+  const nodes = new Map();
+  function add(a, b, property, source, first = false) {
+    const key = a + "-" + b;
+    if (!nodes.has(key))
+      nodes.set(key, { a, b, first, properties: [], source });
+    const n = nodes.get(key);
+    if (property && !n.properties.includes(property))
+      n.properties.push(property);
+  }
+  for (const r of db
+    .prepare("select origin,id from queue where origin=? or id=?")
+    .all(id, id))
+    if (r.origin && r.origin !== r.id) add(r.origin, r.id, null, null, true);
+  for (const r of db
+    .prepare(
+      "select a,b,source,evidence from edges where a=? or b=? union all select a,b,source,evidence from links where a=? or b=?",
+    )
+    .all(id, id, id, id)) {
+    for (const { property, source } of [JSON.parse(r.evidence)].flat()) {
+      const from = (source || r.source)
+        .split("#")[1]
+        ?.split("$")[0]
+        ?.toUpperCase();
+      if (from === r.a || from === r.b)
+        add(from, from === r.a ? r.b : r.a, property, source);
+    }
+  }
+  const lookup = db.prepare("select name,source from people where id=?");
+  const result = { center, incoming: [], outgoing: [] };
+  for (const n of nodes.values()) {
+    const incoming = n.b === id,
+      other = incoming ? n.a : n.b;
+    const person = lookup.get(other);
+    if (!person) continue;
+    result[incoming ? "incoming" : "outgoing"].push({
+      ...n,
+      id: other,
+      name: person.name,
+      source: n.source || (incoming ? person.source : center.source),
+    });
+  }
+  return result;
+}
+
 function reader(db, wasm, addresses) {
   function location(target, label) {
     const data = addresses[target] || {};
@@ -223,6 +272,8 @@ function reader(db, wasm, addresses) {
     const bounded = (key, max, n) =>
       Math.max(1, Math.min(max, Number.parseInt(q.get(key), 10) || n));
     switch (route) {
+      case "/api/web":
+        return discovery(db, id);
       case "/api/stats":
         return stats();
       case "/api/queue-history": {

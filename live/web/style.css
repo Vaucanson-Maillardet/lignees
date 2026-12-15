@@ -1313,3 +1313,66 @@ dialog:has(#queuePlot) {
     font-size: 15px;
   }
 }
+#discovery {
+  width: 100%;
+  margin-top: 8px;
+  color: #17574b;
+}
+dialog:has(#wikinet) {
+  width: min(94vw, 1050px);
+}
+#wikinet {
+  display: grid;
+  grid-template-columns: 1fr 0.8fr 1fr;
+  gap: 32px;
+  align-items: center;
+  text-align: center;
+}
+#wikinet section {
+  max-height: 62vh;
+  overflow: auto;
+}
+#wikinet article,
+#wikinet > div {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid #bdd4cb;
+  background: #f5f9f6;
+  border-radius: 12px;
+  margin: 9px 0;
+}
+#wikinet a {
+  font-size: 12px;
+  color: #16604d;
+}
+#wikinet > div {
+  position: relative;
+  background: #e1f1ea;
+}
+#wikinet > div:before,
+#wikinet > div:after {
+  content: "→";
+  position: absolute;
+  top: 45%;
+  right: calc(100% + 8px);
+}
+#wikinet > div:after {
+  right: auto;
+  left: calc(100% + 8px);
+}
+@media (max-width: 680px) {
+  #wikinet {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  #wikinet > div {
+    order: -1;
+  }
+  #wikinet > div:before,
+  #wikinet > div:after {
+    display: none;
+  }
+}

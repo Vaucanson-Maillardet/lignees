@@ -122,3 +122,19 @@ test("Identité sans décès, visibilité et dates inconnues", async () => {
   );
   db.close();
 });
+
+import { discovery } from "../live/server.mjs";
+test("Réseau documentaire public distinct des liens familiaux", () => {
+  const db = init(":memory:");
+  db.exec(
+    "delete from queue; insert into people(id,name,normalized,source,facts) values('Q1','A','a','s','[]'),('Q2','B','b','s','[]');insert into queue(id,origin) values('Q2','Q1'),('Q3','Q1')",
+  );
+  assert.deepEqual(
+    discovery(db, "Q1").outgoing.map((x) => x.id),
+    ["Q2"],
+  );
+  assert.equal(discovery(db, "Q2").incoming[0].first, true);
+  assert.equal(discovery(db, "Q3"), null);
+  assert.equal(db.prepare("select count(*) n from links").get().n, 0);
+  db.close();
+});

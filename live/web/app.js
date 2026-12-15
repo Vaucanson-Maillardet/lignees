@@ -1213,6 +1213,7 @@ function profile(p) {
     "Comparer</button>" +
     source(p.source || "https://www.wikidata.org/wiki/" + p.id, "Wikidata") +
     "</div>" +
+    '<button id="discovery">Réseau Wikidata ↗</button>' +
     (identity ? '<div class="identityList">' + identity + "</div>" : "") +
     (lives || resting
       ? '<div class="milestones">' + lives + resting + "</div>"
@@ -1238,6 +1239,7 @@ function profile(p) {
   });
   detail.scrollTop = prev;
   $("#dismiss").onclick = () => panel(false);
+  $("#discovery").onclick = () => openWeb(p.id);
   $("#compare").onclick = () => search(true);
   bindPortrait(p);
 }
@@ -2206,3 +2208,61 @@ async function checkUI() {
 }
 const watchUI = setInterval(checkUI, 3500);
 checkUI();
+
+async function openWeb(id) {
+  modal("Réseau Wikidata", '<section id="wikinet">Chargement…</section>');
+  const el = $("#wikinet");
+  try {
+    const data = await api("web", { id });
+    if (!el.isConnected) return;
+    const labels = {
+      P22: "Père",
+      P25: "Mère",
+      P40: "Enfant",
+      P26: "Conjoint",
+      P3373: "Fratrie",
+    };
+    const side = (title, rows) =>
+      "<section><h3>" +
+      title +
+      "</h3>" +
+      (rows
+        .map(
+          (r) =>
+            '<article><button data-web="' +
+            esc(r.id) +
+            '">' +
+            esc(r.name) +
+            "</button><small>" +
+            [
+              r.first ? "Première piste" : "",
+              ...r.properties.map((p) => labels[p] || p),
+            ]
+              .filter(Boolean)
+              .map((x) => esc(x))
+              .join(" · ") +
+            "</small>" +
+            source(r.source, "Source") +
+            "</article>",
+        )
+        .join("") || "<small>Aucune fiche publique reliée</small>") +
+      "</section>";
+    el.innerHTML =
+      side("Fiches qui la citent", data.incoming) +
+      "<div><strong>" +
+      esc(data.center.name) +
+      "</strong>" +
+      source("https://www.wikidata.org/wiki/" + id, "Wikidata") +
+      '<button id="showWebPerson">Voir la fiche</button></div>' +
+      side("Fiches citées", data.outgoing);
+    el.querySelectorAll("[data-web]").forEach(
+      (b) => (b.onclick = () => openWeb(b.dataset.web)),
+    );
+    $("#showWebPerson").onclick = () => {
+      dialog.close();
+      select(id);
+    };
+  } catch {
+    el.textContent = "Réseau indisponible";
+  }
+}
