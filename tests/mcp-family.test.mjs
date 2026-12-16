@@ -114,44 +114,71 @@ test(
         raw: r,
       };
     };
+    const source = {
+      source_reference: "Registre fictif de Val-des-Pins",
+      source_cote: "Cote fictive 1 E 2, vue 3",
+      source_passage: "Le registre fictif cite Gamma Fictif.",
+      source_consulte: "2026-12-16",
+    };
+    // Without the protocol source, the tool call is refused.
+    const bare = await call("lignees_famille_ajouter_personne", {
+      prenoms: "Gamma",
+      nom: "Fictif",
+    });
+    assert.ok(bare.raw.error || bare.error);
     const added = await call("lignees_famille_ajouter_personne", {
       prenoms: "Gamma",
       nom: "Fictif",
       naissance: "1888-07-15",
       lieu_naissance: "Ville fictive",
+      ...source,
     });
     assert.equal(added.error, false, added.data);
     assert.equal(JSON.parse(added.data).index, 2);
+    const twin = await call("lignees_famille_ajouter_personne", {
+      prenoms: "Gamma",
+      nom: "Fictif",
+      ...source,
+    });
+    assert.equal(twin.error, true);
+    assert.match(twin.data, /Homonyme probable/);
     const noSource = await call("lignees_famille_ajouter_lien", {
       de: 2,
       vers: 1,
       relation: "parent",
-      source: " ",
+      ...source,
+      source_passage: " ",
     });
     assert.ok(noSource.raw.error || noSource.error);
     const link = await call("lignees_famille_ajouter_lien", {
       de: 2,
       vers: 1,
       relation: "parent",
-      source: "Acte fictif n° 6",
+      ...source,
     });
     assert.equal(link.error, false, link.data);
-    const source = await call("lignees_famille_ajouter_source", {
+    const sourceCall = await call("lignees_famille_ajouter_source", {
       index: 2,
       titre: "Mariage fictif",
-      detail: "Le registre fictif cite Gamma.",
-      lien: "https://example.org/acte",
+      ...source,
+      source_lien: "https://example.org/acte",
     });
-    assert.equal(source.error, false, source.data);
+    assert.equal(sourceCall.error, false, sourceCall.data);
     const edit = await call("lignees_famille_modifier_personne", {
       index: 2,
       profession: "Plâtrier",
       lieu_naissance: "",
+      ...source,
     });
     assert.equal(edit.error, false, edit.data);
     const list = JSON.parse((await call("lignees_famille_lister", {})).data);
     assert.equal(list.personnes.length, 3);
-    assert.equal(list.personnes[2].a_verifier, true);
+    assert.deepEqual(list.personnes[2].a_verifier, [
+      "person",
+      "source",
+      "place",
+      "occupation",
+    ]);
     assert.deepEqual(list.liens.at(-1), {
       de: 2,
       vers: 1,
@@ -162,10 +189,16 @@ test(
       de: 0,
       vers: 2,
       relation: "parent",
-      source: "Hypothèse fictive",
+      ...source,
     });
     assert.equal(loop.error, true);
     assert.match(loop.data, /boucle/);
+    const journal = fs
+      .readFileSync(file + ".family.enc.journal", "utf8")
+      .trim()
+      .split("\n");
+    assert.equal(journal.length, 4);
+    assert.equal(JSON.parse(journal[0]).agent, "test");
     const sealed = fs.readFileSync(file + ".family.enc", "utf8");
     assert.ok(!sealed.includes("Gamma"));
     assert.equal(JSON.parse(sealed).count, 3);

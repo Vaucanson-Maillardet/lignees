@@ -6,9 +6,23 @@ import crypto from "node:crypto";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyEdit } from "../live/family-edit.mjs";
+import {
+  applyAgentEdit,
+  applyVerdict,
+  homonyms,
+  protocolSource,
+} from "../live/family-edit.mjs";
 import { localAccounts } from "../live/accounts.mjs";
 
+// Synthetic family only.
+const NOW = Date.UTC(2026, 11, 17);
+const src = (extra = {}) => ({
+  ref: "Registre fictif de Val-des-Pins",
+  cote: "Cote fictive 1 E 2, vue 3",
+  passage: "Le registre fictif cite Gamma Test.",
+  consulted: "2026-12-16",
+  ...extra,
+});
 const base = () => ({
   rows: [
     { name: "Alpha Test", label: "", note: "", tasks: [] },
@@ -16,42 +30,114 @@ const base = () => ({
   ],
   links: [[1, 0, 0]],
 });
+const agent = (state, change) =>
+  applyAgentEdit(state, { source: src(), ...change }, NOW, "agent-test");
 
-test("adds a person with partial dates and keeps the input immutable", () => {
-  const state = base();
-  const r = applyEdit(
-    state,
-    {
-      op: "person",
-      fields: {
-        given: "Gamma",
-        family: "Test",
-        birth: "1888-07",
-        place: "Ville",
-      },
-    },
-    42,
+test("the protocol source is mandatory and complete", () => {
+  for (const missing of ["ref", "cote", "passage", "consulted"])
+    assert.throws(
+      () => protocolSource(src({ [missing]: "" }), NOW),
+      /requis/,
+      missing,
+    );
+  assert.throws(() => protocolSource(undefined, NOW), /Source requise/);
+  assert.throws(
+    () => protocolSource(src({ consulted: "2026-12" }), NOW),
+    /AAAA-MM-JJ/,
   );
+  assert.throws(
+    () => protocolSource(src({ consulted: "2027-01-01" }), NOW),
+    /futur/,
+  );
+  assert.throws(
+    () => protocolSource(src({ url: "http://exemple.test" }), NOW),
+    /HTTPS/,
+  );
+  assert.throws(
+    () =>
+      applyAgentEdit(
+        base(),
+        { op: "person", fields: { name: "Gamma Test" } },
+        NOW,
+      ),
+    /Source requise/,
+  );
+});
+
+test("an agent proposes a person with its source, partial dates kept", () => {
+  const state = base();
+  const r = agent(state, {
+    op: "person",
+    fields: {
+      given: "Gamma",
+      family: "Test",
+      birth: "1888-07",
+      place: "Ville",
+    },
+  });
+  const row = r.rows[2];
   assert.equal(r.index, 2);
-  assert.equal(r.rows[2].name, "Gamma Test");
-  assert.equal(r.rows[2].birth, "1888-07");
-  assert.equal(r.rows[2].addedAt, 42);
+  assert.equal(row.name, "Gamma Test");
+  assert.equal(row.birth, "1888-07");
+  assert.equal(row.addedByAgent, true);
+  assert.equal(row.proposals.length, 1);
+  assert.equal(row.proposals[0].type, "person");
+  assert.equal(row.proposals[0].agent, "agent-test");
+  assert.equal(row.proposals[0].source.cote, "Cote fictive 1 E 2, vue 3");
+  assert.match(row.research[0].ref, /consulté le 2026-12-16/);
   assert.equal(state.rows.length, 2);
 });
 
-test("rejects invalid dates, empty names and impossible chronology", () => {
+test("a probable homonym is refused without an identifier", () => {
+  assert.deepEqual(homonyms(base().rows, { name: "alpha  test" }), [0]);
+  assert.throws(
+    () => agent(base(), { op: "person", fields: { name: "Alphà Test" } }),
+    /Homonyme probable · fiche 0/,
+  );
+  // A fiche without birth year cannot be told apart.
   assert.throws(
     () =>
-      applyEdit(base(), { op: "person", fields: { name: "X", birth: "88" } }),
+      agent(base(), {
+        op: "person",
+        fields: { name: "Beta Test", birth: "1990" },
+      }),
+    /Homonyme/,
+  );
+  const s = agent(base(), {
+    op: "person",
+    fields: { name: "Gamma Test", birth: "1990" },
+  });
+  assert.throws(
+    () =>
+      agent(s, {
+        op: "person",
+        fields: { name: "Gamma Test", birth: "1990-05" },
+      }),
+    /Homonyme/,
+  );
+  // A different birth year tells them apart.
+  assert.equal(
+    agent(s, { op: "person", fields: { name: "Gamma Test", birth: "1991" } })
+      .rows.length,
+    4,
+  );
+  const ok = agent(s, {
+    op: "person",
+    fields: { name: "Gamma Test", birth: "1990" },
+    identifier: "Acte fictif n° 12",
+  });
+  assert.equal(ok.rows.at(-1).identifier, "Acte fictif n° 12");
+});
+
+test("dates, names and chronology are checked", () => {
+  assert.throws(
+    () => agent(base(), { op: "person", fields: { name: "X", birth: "88" } }),
     /Date/,
   );
-  assert.throws(
-    () => applyEdit(base(), { op: "person", fields: {} }),
-    /requis/,
-  );
+  assert.throws(() => agent(base(), { op: "person", fields: {} }), /requis/);
   assert.throws(
     () =>
-      applyEdit(base(), {
+      agent(base(), {
         op: "person",
         fields: { name: "X", birth: "1900", death: "1899" },
       }),
@@ -59,118 +145,119 @@ test("rejects invalid dates, empty names and impossible chronology", () => {
   );
 });
 
-test("updates and clears fields of an existing person", () => {
-  const r = applyEdit(base(), {
+test("facts on an existing fiche become one proposal each", () => {
+  const r = agent(base(), {
     op: "person",
     index: 0,
-    fields: { occupation: "Plâtrier", note: "" },
+    fields: { occupation: "Plâtrier", birth: "1914-10" },
   });
+  const props = r.rows[0].proposals;
+  assert.deepEqual(props.map((p) => p.field).sort(), ["birth", "occupation"]);
   assert.equal(r.rows[0].occupation, "Plâtrier");
-  assert.equal(r.rows[0].name, "Alpha Test");
+  assert.throws(
+    () =>
+      agent(r, { op: "person", index: 0, fields: { occupation: "Plâtrier" } }),
+    /Aucun fait nouveau/,
+  );
+  // Dismissing the fact restores the previous value.
+  const birth = props.find((p) => p.field === "birth");
+  const back = applyVerdict(r, {
+    index: 0,
+    proposal: birth.id,
+    decision: "reject",
+  });
+  assert.equal(back.rows[0].birth, undefined);
+  assert.equal(back.rows[0].occupation, "Plâtrier");
 });
 
-test("links: parent proof, duplicates, loops and two-parent limit", () => {
-  let s = applyEdit(base(), { op: "person", fields: { name: "Grand" } });
-  s = applyEdit(s, {
-    op: "link",
-    action: "add",
-    from: 2,
-    to: 1,
-    kind: "parent",
-    proof: "Acte fictif n° 6",
-  });
+test("links stay to be checked: loops, duplicates and two-parent limit", () => {
+  let s = agent(base(), { op: "person", fields: { name: "Grand" } });
+  s = agent(s, { op: "link", from: 2, to: 1, kind: "parent" });
   assert.deepEqual(s.links.at(-1), [2, 1, 0]);
-  assert.equal(s.rows[1].proofByPerson[2], "Acte fictif n° 6");
+  assert.match(s.rows[1].proofByPerson[2], /^À vérifier · /);
+  assert.equal(s.rows[1].proposals[0].type, "link");
   assert.throws(
-    () =>
-      applyEdit(s, {
-        op: "link",
-        action: "add",
-        from: 2,
-        to: 1,
-        kind: "parent",
-      }),
-    /existe/,
+    () => agent(s, { op: "link", from: 2, to: 1, kind: "parent" }),
+    /existe déjà/,
   );
   assert.throws(
-    () =>
-      applyEdit(s, {
-        op: "link",
-        action: "add",
-        from: 0,
-        to: 2,
-        kind: "parent",
-      }),
+    () => agent(s, { op: "link", from: 0, to: 2, kind: "parent" }),
     /boucle/,
   );
   assert.throws(
     () =>
-      applyEdit(s, {
+      agent(s, {
         op: "link",
-        action: "add",
-        from: 0,
-        to: 0,
-        kind: "sibling",
-      }),
-    /différentes/,
-  );
-  const sib = applyEdit(s, {
-    op: "link",
-    action: "add",
-    from: 0,
-    to: 2,
-    kind: "spouse",
-  });
-  assert.throws(
-    () =>
-      applyEdit(sib, {
-        op: "link",
-        action: "add",
         from: 2,
-        to: 0,
-        kind: "spouse",
+        to: 1,
+        kind: "parent",
+        action: "remove",
       }),
-    /existe/,
+    /seulement proposer/,
   );
-  const removed = applyEdit(s, {
-    op: "link",
-    action: "remove",
-    from: 2,
-    to: 1,
-    kind: "parent",
-  });
-  assert.equal(removed.links.length, 1);
-  assert.equal(removed.rows[1].proofByPerson[2], undefined);
+  let t = agent(s, { op: "person", fields: { name: "Autre" } });
+  t = agent(t, { op: "link", from: 3, to: 1, kind: "parent" });
+  t = agent(t, { op: "person", fields: { name: "Troisième" } });
+  assert.throws(
+    () => agent(t, { op: "link", from: 4, to: 1, kind: "parent" }),
+    /deux parents/,
+  );
+  // The owner confirms: the mark goes, the source stays.
+  const id = s.rows[1].proposals[0].id;
+  const ok = applyVerdict(s, { index: 1, proposal: id, decision: "confirm" });
+  assert.equal(ok.rows[1].proposals, undefined);
+  assert.doesNotMatch(ok.rows[1].proofByPerson[2], /À vérifier/);
+  assert.deepEqual(ok.links.at(-1), [2, 1, 0]);
+  // Or dismisses: the link and its proof go.
+  const no = applyVerdict(s, { index: 1, proposal: id, decision: "reject" });
+  assert.equal(no.links.length, 1);
+  assert.equal(no.rows[1].proofByPerson[2], undefined);
 });
 
-test("sources require a title, a detail and an https link", () => {
-  const r = applyEdit(base(), {
-    op: "source",
+test("a dismissed fiche is removed and every index shifts", () => {
+  let s = agent(base(), { op: "person", fields: { name: "Grand" } }); // 2
+  s = agent(s, { op: "person", fields: { name: "Cousin" } }); // 3
+  s = agent(s, { op: "link", from: 3, to: 0, kind: "sibling" });
+  const id = s.rows[2].proposals[0].id;
+  const r = applyVerdict(s, { index: 2, proposal: id, decision: "reject" });
+  assert.equal(r.rows.length, 3);
+  assert.equal(r.rows[2].name, "Cousin");
+  assert.deepEqual(r.links, [
+    [1, 0, 0],
+    [2, 0, 1],
+  ]);
+  assert.equal(r.rows[0].proposals[0].from, 2);
+  assert.ok(r.rows[0].proofByPerson[2]);
+});
+
+test("sources need a title and the protocol fields", () => {
+  const r = agent(base(), { op: "source", index: 0, title: "Mariage fictif" });
+  const item = r.rows[0].research.at(-1);
+  assert.equal(item.title, "Mariage fictif");
+  assert.equal(item.detail, "Le registre fictif cite Gamma Test.");
+  assert.throws(() => agent(base(), { op: "source", index: 0 }), /titre/);
+  const gone = applyVerdict(r, {
     index: 0,
-    source: {
-      title: "Mariage",
-      detail: "Acte fictif",
-      ref: "Registre",
-      url: "https://example.org/a",
-    },
+    proposal: r.rows[0].proposals[0].id,
+    decision: "reject",
   });
-  assert.equal(r.rows[0].research[0].ref, "Registre");
+  assert.equal(gone.rows[0].research.length, 0);
   assert.throws(
-    () => applyEdit(base(), { op: "source", index: 0, source: { title: "x" } }),
-    /requis/,
+    () => applyVerdict(r, { index: 0, proposal: "x", decision: "confirm" }),
+    /introuvable/,
   );
   assert.throws(
     () =>
-      applyEdit(base(), {
-        op: "source",
+      applyVerdict(r, {
         index: 0,
-        source: { title: "x", detail: "y", url: "http://a" },
+        proposal: r.rows[0].proposals[0].id,
+        decision: "edit",
       }),
-    /HTTPS/,
+    /Décision/,
   );
 });
 
-test("owner edits are sealed on disk, versioned and refused to visitors", async () => {
+test("only the local agent writes; the owner only confirms or dismisses", async () => {
   const dir = fs.mkdtempSync(join(tmpdir(), "lignees-edit-")),
     file = join(dir, "base.db.family.enc"),
     key = crypto.randomBytes(32);
@@ -193,6 +280,7 @@ test("owner edits are sealed on disk, versioned and refused to visitors", async 
   };
   fs.writeFileSync(file, seal(base().rows, base().links));
   const accounts = localAccounts(dir, file);
+  const token = fs.readFileSync(join(dir, "agent.jeton"), "utf8").trim();
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://" + req.headers.host);
     accounts.handle(
@@ -210,13 +298,15 @@ test("owner edits are sealed on disk, versioned and refused to visitors", async 
   await once(server, "listening");
   const host = "127.0.0.1:" + server.address().port;
   let cookie = "";
-  const call = async (action, body) => {
+  const call = async (action, body, asAgent = false) => {
     const r = await fetch("http://" + host + "/api/account/" + action, {
       method: body ? "POST" : "GET",
       headers: {
         Origin: "http://" + host,
         "Content-Type": "application/json",
-        Cookie: cookie,
+        ...(asAgent
+          ? { "X-Lignees-Agent": token, "X-Lignees-Agent-Name": "agent-test" }
+          : { Cookie: cookie }),
       },
       body: body && JSON.stringify(body),
     });
@@ -234,44 +324,103 @@ test("owner edits are sealed on disk, versioned and refused to visitors", async 
     assert.equal(reg.status, 200);
     const first = await call("family");
     assert.equal(first.status, 200);
-    assert.equal(first.data.rows.length, 2);
-    const add = await call("edit", {
+    // The owner session cannot type data into the tree.
+    const manual = await call("edit", {
       rev: first.data.rev,
-      change: { op: "person", fields: { name: "Gamma Test", birth: "1912" } },
-    });
-    assert.equal(add.status, 200);
-    assert.equal(add.data.index, 2);
-    const stale = await call("edit", {
-      rev: first.data.rev,
-      change: { op: "person", fields: { name: "Delta" } },
-    });
-    assert.equal(stale.status, 409);
-    const link = await call("edit", {
-      rev: add.data.rev,
       change: {
-        op: "link",
-        action: "add",
-        from: 2,
-        to: 1,
-        kind: "parent",
-        proof: "Acte fictif",
+        op: "person",
+        fields: { name: "Gamma Test" },
+        source: src(),
       },
     });
+    assert.equal(manual.status, 403);
+    // The local agent proposes, with the protocol source.
+    const add = await call(
+      "edit",
+      {
+        rev: first.data.rev,
+        tool: "famille_add",
+        change: {
+          op: "person",
+          fields: { name: "Gamma Test", birth: "1912" },
+          source: src(),
+        },
+      },
+      true,
+    );
+    assert.equal(add.status, 200, JSON.stringify(add.data));
+    assert.equal(add.data.index, 2);
+    const noSource = await call(
+      "edit",
+      {
+        rev: add.data.rev,
+        change: { op: "person", fields: { name: "Delta" } },
+      },
+      true,
+    );
+    assert.equal(noSource.status, 400);
+    const stale = await call(
+      "edit",
+      {
+        rev: first.data.rev,
+        change: { op: "person", fields: { name: "Delta" }, source: src() },
+      },
+      true,
+    );
+    assert.equal(stale.status, 409);
+    const link = await call(
+      "edit",
+      {
+        rev: add.data.rev,
+        change: { op: "link", from: 2, to: 1, kind: "parent", source: src() },
+      },
+      true,
+    );
     assert.equal(link.status, 200);
     const sealed = JSON.parse(fs.readFileSync(file, "utf8"));
     assert.equal(sealed.count, 3);
     assert.deepEqual(sealed.links.at(-1), [2, 1, 0]);
     assert.ok(!fs.readFileSync(file, "utf8").includes("Gamma"));
     assert.ok(fs.existsSync(file + ".precedent"));
-    const again = await call("family");
-    assert.equal(again.data.rows[2].name, "Gamma Test");
-    assert.equal(again.data.rows[1].proofByPerson[2], "Acte fictif");
+    // Every write is logged: agent, tool, source.
+    const log = fs
+      .readFileSync(file + ".journal", "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    assert.equal(log.length, 2);
+    assert.equal(log[0].by, "agent");
+    assert.equal(log[0].agent, "agent-test");
+    assert.equal(log[0].tool, "famille_add");
+    assert.match(log[0].source, /Cote fictive/);
+    // The agent cannot decide; the owner can.
+    const state = await call("family");
+    const proposal = state.data.rows[1].proposals[0].id;
+    const self = await call(
+      "verdict",
+      { rev: state.data.rev, index: 1, proposal, decision: "confirm" },
+      true,
+    );
+    assert.equal(self.status, 403);
+    const verdict = await call("verdict", {
+      rev: state.data.rev,
+      index: 1,
+      proposal,
+      decision: "confirm",
+    });
+    assert.equal(verdict.status, 200, JSON.stringify(verdict.data));
+    const after = await call("family");
+    assert.equal(after.data.rows[1].proposals, undefined);
+    assert.equal(after.data.rows[2].proposals.length, 1);
+    assert.match(fs.readFileSync(file + ".journal", "utf8"), /confirmer/);
     cookie = "";
     assert.equal(
       (
-        await call("edit", {
-          rev: link.data.rev,
-          change: { op: "person", fields: { name: "X" } },
+        await call("verdict", {
+          rev: verdict.data.rev,
+          index: 2,
+          proposal: after.data.rows[2].proposals[0].id,
+          decision: "reject",
         })
       ).status,
       403,

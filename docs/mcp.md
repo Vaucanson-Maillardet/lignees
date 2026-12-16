@@ -71,17 +71,23 @@ Le connecteur interroge uniquement la boucle locale avec des requêtes GET préd
 
 ## Écrire dans la famille privée depuis Claude
 
-Ces outils écrivent dans la famille privée de ce poste, jamais dans l’atlas public. Ils ne s’affichent que si `LIGNEES_FAMILY_WRITE=1`. Le serveur MCP passe par le lecteur local lancé avec la famille chiffrée. Celui-ci crée au démarrage un jeton d’agent `agent.jeton` à côté de la clé propriétaire, dans le répertoire des comptes. Le jeton n’autorise que la lecture de la famille et les modifications ci-dessous, depuis 127.0.0.1. La clé reste sur le poste et n’est jamais transmise à l’agent.
+Seuls les agents écrivent dans la famille privée, en suivant le [guide de saisie](saisie.md). Aucune session humaine ne peut saisir de données : le propriétaire confirme ou écarte chaque proposition dans le lecteur, sans rien taper. Ces outils écrivent dans la famille privée de ce poste, jamais dans l’atlas public. Ils ne s’affichent que si `LIGNEES_FAMILY_WRITE=1`. Le serveur MCP passe par le lecteur local lancé avec la famille chiffrée. Celui-ci crée au démarrage un jeton d’agent `agent.jeton` à côté de la clé propriétaire, dans le répertoire des comptes. Le jeton n’autorise que la lecture de la famille et les propositions ci-dessous, depuis 127.0.0.1. La clé reste sur le poste et n’est jamais transmise à l’agent.
+
+Chaque écriture exige une source complète : `source_reference`, `source_cote` (cote ou vue), `source_passage` (passage utile recopié) et `source_consulte` (date de consultation `AAAA-MM-JJ`, jamais future). `source_lien` HTTPS est facultatif. Le serveur refuse toute écriture sans ces quatre champs.
 
 | Outil | Effet |
 | --- | --- |
-| `lignees_famille_lister` | Index, noms, dates, place dans la famille et liens, avec la marque `a_verifier` |
-| `lignees_famille_ajouter_personne` | Nouvelle fiche, avec une tâche « Vérifier cette fiche ajoutée par un agent » |
-| `lignees_famille_modifier_personne` | Champ absent inchangé, chaîne vide effacée |
-| `lignees_famille_ajouter_lien` | `de` est `parent`, `enfant`, `mariage`, `union`, `fratrie` ou `jumeaux` de `vers`. Source obligatoire |
-| `lignees_famille_ajouter_source` | Titre, détail, référence d’archives et lien HTTPS facultatif |
+| `lignees_famille_lister` | Index, noms, dates, place dans la famille et liens. `a_verifier` liste les propositions en attente. À appeler avant toute écriture |
+| `lignees_famille_ajouter_personne` | Propose une fiche. Refuse un homonyme probable (même nom, année de naissance compatible) sans `identifiant` qui distingue les deux personnes |
+| `lignees_famille_modifier_personne` | Propose des faits. Champ absent inchangé, chaîne vide proposée à l’effacement. Chaque fait changé devient une proposition distincte |
+| `lignees_famille_ajouter_lien` | `de` est `parent`, `enfant`, `mariage`, `union`, `fratrie` ou `jumeaux` de `vers`. Le lien reste « à vérifier » |
+| `lignees_famille_ajouter_source` | Rattache une source titrée à une fiche |
 
-Chaque écriture relit la famille, vérifie qu’elle n’a pas changé, applique les mêmes contrôles que l’éditeur propriétaire (dates partielles, deux parents au plus, pas de boucle d’ascendance, pas de doublon) puis rechiffre `<base>.family.enc` en AES-256-GCM avec `[count, links]` comme données associées. La version précédente est conservée dans `<base>.family.enc.precedent`, l’écriture passe par un fichier temporaire renommé. Un lien ajouté par un agent porte la mention « Ajouté par un agent · à vérifier » dans le lecteur. Le propriétaire le confirme en ajoutant le même lien depuis sa session.
+Chaque écriture relit la famille, vérifie qu’elle n’a pas changé, contrôle les dates partielles (précision conservée : `AAAA`, `AAAA-MM` ou `AAAA-MM-JJ`), deux parents au plus, l’absence de boucle d’ascendance et de doublon, puis rechiffre `<base>.family.enc` en AES-256-GCM avec `[count, links]` comme données associées. La version précédente est conservée dans `<base>.family.enc.precedent`, l’écriture passe par un fichier temporaire renommé. Aucune filiation n’est validée automatiquement : un lien proposé par un agent porte la mention « Proposé par un agent · à vérifier » dans le lecteur.
+
+Chaque écriture et chaque décision sont ajoutées au journal local `<base>.family.enc.journal`, une ligne JSON par événement : date, auteur (`agent` avec le nom du client MCP, ou `proprietaire`), outil, fiche, référence de la source ou décision. Le journal reste sur le poste, hors Git.
+
+En session propriétaire, la fiche concernée affiche le bloc « À vérifier » : la proposition, sa source, le passage cité et deux boutons, « Confirmer » et « Écarter ». Confirmer retire la marque et garde la source. Écarter retire le lien ou la source, restaure la valeur précédente d’un fait, ou supprime la fiche proposée avec ses liens.
 
 ### Brancher dans l’application Claude sur Windows
 

@@ -156,6 +156,7 @@ function installFamily(rows) {
       familyLabel: row?.label,
       familyNote: row?.note,
       research: row?.research,
+      proposals: row?.proposals || [],
       tasks: row?.tasks || [],
       addedAt: row?.addedAt,
       facts: [...(row?.place
@@ -179,8 +180,8 @@ function installFamily(rows) {
     familyProof: rows ? rows[b].proofByPerson?.[a] || "Témoignage familial" : undefined,
     kind: k===0 && rows?.[b]?.adoptiveFrom?.includes(a) ? "adoptive" :
       ["parent", "sibling", "partner", "spouse", "twin", "grandparent"][k],
-    ...(rows?.[b]?.agentLinks?.some(x=>x.from===a && x.kind===["parent","sibling","partner","spouse","twin"][k])
-      ? {warning:"Ajouté par un agent · à vérifier"} : {}),
+    ...(rows?.[b]?.proposals?.some(x=>x.type==="link" && x.from===a && x.kind===["parent","sibling","partner","spouse","twin"][k])
+      ? {warning:"Proposé par un agent · à vérifier"} : {}),
   }));
   rows?.forEach((row,b)=>{
     for (const a of new Set(row.godfathers || [])) {
@@ -635,137 +636,70 @@ async function accountPanel(mode = account.name ? "home" : "login") {
   }
 }
 
-// Owner editing · every change is validated and sealed again on this PC.
-const OWNER_KINDS = {
-  parent: "Parent de",
-  child: "Enfant de",
-  spouse: "Mariage avec",
-  partner: "Union avec",
-  sibling: "Frère ou sœur de",
-  twin: "Jumeau ou jumelle de",
-};
+// Owner review · agents propose, the owner only confirms or dismisses.
 const ownerIndex = (id) => Number(String(id).slice(4));
-async function ownerSave(change, reselect) {
-  const state = await accountCall("family");
-  const done = await accountCall("edit", { rev: state.rev, change });
-  sessionStorage.setItem(
-    "lignees-reselect",
-    reselect ?? familyId(done.index),
-  );
-  location.reload();
-}
-function ownerField(id, label, value = "", attrs = "") {
-  return (
-    '<label for="' + id + '">' + label +
-    '<input id="' + id + '" value="' + esc(value || "") + '" ' + attrs + "></label>"
-  );
-}
-function ownerEditor(kind, id) {
-  const p = id ? familyMember(id) : null;
-  const row = p
-    ? Object.fromEntries(p.facts.map((f) => [f.kind, f.value]))
-    : {};
-  const date = 'pattern="\\d{4}(-\\d{2}(-\\d{2})?)?" inputmode="numeric" placeholder="AAAA, AAAA-MM ou AAAA-MM-JJ"';
-  let body = "", title = "";
-  if (kind === "person") {
-    title = p ? "Modifier · " + p.name : "Ajouter une personne";
-    const label = p?.familyLabel || "", note = p?.familyNote || "";
-    body =
-      '<div class="ownerGrid">' +
-      ownerField("oGiven", "Prénoms", row.given, 'autocomplete="off" maxlength="120"') +
-      ownerField("oFamily", "Nom de famille", row.family, 'autocomplete="off" maxlength="120"') +
-      ownerField("oMaiden", "Nom de naissance", row.maiden, 'maxlength="120"') +
-      ownerField("oName", "Nom affiché", p?.name, 'maxlength="120" placeholder="Déduit des prénoms et du nom"') +
-      ownerField("oBirth", "Naissance", p?.birth, date) +
-      ownerField("oPlace", "Lieu de naissance", row.birthPlace, 'maxlength="200"') +
-      ownerField("oDeath", "Décès", p?.death, date) +
-      ownerField("oDeathPlace", "Lieu de décès", row.deathPlace, 'maxlength="200"') +
-      ownerField("oJob", "Profession", row.occupation, 'maxlength="200"') +
-      '<label for="oRole">Rôle de parent<select id="oRole"><option value="">Non précisé</option><option value="father"' +
-      (p?.familyRole === "father" ? " selected" : "") + '>Père</option><option value="mother"' +
-      (p?.familyRole === "mother" ? " selected" : "") + ">Mère</option></select></label>" +
-      "</div>" +
-      ownerField("oLabel", "Place dans la famille", label, 'maxlength="160" placeholder="Arrière-grand-père paternel"') +
-      '<label for="oNote">Note<textarea id="oNote" rows="3" maxlength="2000">' + esc(note) + "</textarea></label>" +
-      "<small>Laissez vide ce qui est inconnu. Une date partielle garde sa précision.</small>";
-  } else if (kind === "link") {
-    title = "Ajouter un lien · " + p.name;
-    const others = familyPeople
-      .filter((x) => x.id !== id && !x.masked)
-      .map((x) => '<option value="' + x.id + '">' + esc(x.name) + (x.birth ? " · " + esc(x.birth.slice(0, 4)) : "") + "</option>")
-      .join("");
-    body =
-      '<p class="ownerLead">' + esc(p.name) + " est…</p>" +
-      '<label for="oKind">Relation<select id="oKind">' +
-      Object.entries(OWNER_KINDS).map(([k, v]) => '<option value="' + k + '">' + v + "</option>").join("") +
-      "</select></label>" +
-      '<label for="oOther">Autre personne<select id="oOther" required><option value="">Choisir une fiche</option>' + others + "</select></label>" +
-      '<label for="oProof">Source du lien<textarea id="oProof" rows="3" maxlength="500" placeholder="Acte, cote, témoignage…"></textarea></label>' +
-      "<small>Un lien sans acte reste une hypothèse. Indiquez-le dans la source.</small>";
-  } else {
-    title = "Ajouter une source · " + p.name;
-    body =
-      ownerField("oTitle", "Titre", "", 'required maxlength="160" placeholder="Mariage · acte n° 6"') +
-      '<label for="oDetail">Ce que dit la source<textarea id="oDetail" rows="4" required maxlength="2000"></textarea></label>' +
-      ownerField("oRef", "Référence", "", 'maxlength="200" placeholder="Archives, cote, vue"') +
-      ownerField("oUrl", "Lien", "", 'type="url" pattern="https://.*" maxlength="600" placeholder="https://"');
+const REVIEW_FIELDS = {
+  name: "Nom affiché", given: "Prénoms", family: "Nom de famille",
+  maiden: "Nom de naissance", birth: "Naissance", place: "Lieu de naissance",
+  death: "Décès", deathPlace: "Lieu de décès", occupation: "Profession",
+  role: "Rôle de parent", label: "Place dans la famille", note: "Note",
+};
+const REVIEW_KINDS = {
+  parent: "Parent de cette fiche", sibling: "Frère ou sœur",
+  partner: "Union", spouse: "Mariage", twin: "Jumeau ou jumelle",
+};
+function reviewTitle(x) {
+  if (x.type === "person") return "Nouvelle fiche";
+  if (x.type === "source") return "Source · " + x.title;
+  if (x.type === "link") {
+    const other = familyPeople[x.from];
+    return (REVIEW_KINDS[x.kind] || "Lien") + (other ? " · " + other.name : "");
   }
-  modal(
-    title,
-    '<form class="ownerForm" novalidate>' + body +
-      '<p class="ownerError" role="alert" tabindex="-1"></p>' +
-      '<div class="ownerButtons"><button type="button" class="ghost" data-cancel>Annuler</button>' +
-      '<button type="submit" class="primary">Enregistrer</button></div></form>',
+  const label = REVIEW_FIELDS[x.field] || x.field;
+  return label + " · " + (x.value === undefined ? "effacer" : x.value);
+}
+function reviewPanel(p) {
+  if (!account.owner || !p.proposals?.length) return "";
+  return (
+    '<section class="review" aria-labelledby="reviewTitle"><h3 id="reviewTitle">À vérifier · ' +
+    p.proposals.length + " proposition" + (p.proposals.length > 1 ? "s" : "") +
+    " d’agent</h3>" +
+    p.proposals.map((x) =>
+      '<article class="reviewItem"><p class="reviewWhat">' + esc(reviewTitle(x)) + "</p>" +
+      '<p class="reviewSource">' + esc(x.source.ref) + " · " + esc(x.source.cote) +
+      (x.source.url ? ' · <a href="' + esc(x.source.url) + '" target="_blank" rel="noopener noreferrer">document</a>' : "") +
+      "</p><blockquote>" + esc(x.source.passage) + "</blockquote>" +
+      '<p class="reviewMeta">Proposé par ' + esc(x.agent) + " · consulté le " + esc(x.source.consulted) + "</p>" +
+      '<div class="reviewButtons"><button type="button" class="reviewReject" data-verdict="reject" data-id="' + p.id + '" data-proposal="' + esc(x.id) + '">Écarter</button>' +
+      '<button type="button" class="reviewConfirm" data-verdict="confirm" data-id="' + p.id + '" data-proposal="' + esc(x.id) + '">Confirmer</button></div></article>'
+    ).join("") +
+    "</section>"
   );
-  const form = $(".ownerForm"),
-    error = form.querySelector(".ownerError"),
-    v = (x) => form.querySelector("#" + x)?.value ?? "";
-  form.querySelector("[data-cancel]").onclick = () => dialog.close();
-  form.querySelector("input,select,textarea")?.focus();
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    error.textContent = "";
-    const bad = [...form.elements].find((el) => el.willValidate && !el.checkValidity());
-    if (bad) {
-      error.textContent = (bad.labels?.[0]?.firstChild?.textContent || "Champ") + " · " + bad.validationMessage;
-      bad.focus();
-      return;
+}
+async function ownerVerdict(button) {
+  const item = button.closest(".reviewItem");
+  item.querySelectorAll("button").forEach((b) => (b.disabled = true));
+  try {
+    const state = await accountCall("family");
+    await accountCall("verdict", {
+      rev: state.rev,
+      index: ownerIndex(button.dataset.id),
+      proposal: button.dataset.proposal,
+      decision: button.dataset.verdict,
+    });
+    sessionStorage.setItem("lignees-reselect", button.dataset.id);
+    location.reload();
+  } catch (err) {
+    item.querySelectorAll("button").forEach((b) => (b.disabled = false));
+    let out = item.querySelector(".reviewError");
+    if (!out) {
+      out = document.createElement("p");
+      out.className = "reviewError";
+      out.setAttribute("role", "alert");
+      item.append(out);
     }
-    const submit = form.querySelector("[type=submit]");
-    submit.disabled = true;
-    submit.textContent = "Enregistrement…";
-    try {
-      if (kind === "person")
-        await ownerSave({
-          op: "person",
-          index: p ? ownerIndex(id) : undefined,
-          fields: {
-            given: v("oGiven"), family: v("oFamily"), maiden: v("oMaiden"),
-            name: v("oName"), birth: v("oBirth"), place: v("oPlace"),
-            death: v("oDeath"), deathPlace: v("oDeathPlace"), occupation: v("oJob"),
-            role: v("oRole"), label: v("oLabel"), note: v("oNote"),
-          },
-        });
-      else if (kind === "link") {
-        const k = v("oKind"), me = ownerIndex(id), other = ownerIndex(v("oOther"));
-        const [from, to] = k === "parent" ? [me, other] : k === "child" ? [other, me] : [me, other];
-        await ownerSave(
-          { op: "link", action: "add", from, to, kind: k === "child" ? "parent" : k, proof: v("oProof") },
-          id,
-        );
-      } else
-        await ownerSave({
-          op: "source",
-          index: ownerIndex(id),
-          source: { title: v("oTitle"), detail: v("oDetail"), ref: v("oRef"), url: v("oUrl") },
-        });
-    } catch (err) {
-      error.textContent = err.message;
-      error.focus();
-      submit.disabled = false;
-      submit.textContent = "Enregistrer";
-    }
-  };
+    out.textContent = err.message;
+  }
 }
 function familyControls() {
   const controls = document.createElement("div");
@@ -784,16 +718,9 @@ function familyControls() {
     $("#accessFamily").title="Aperçu familial local actif";
   }
   $("#accessFamily").textContent = account.name ? "Mon compte" : "Connexion";
-  if (account.owner) {
-    const add = document.createElement("button");
-    add.id = "ownerAdd";
-    add.textContent = "Ajouter une personne";
-    add.onclick = () => ownerEditor("person");
-    controls.append(add);
-  }
   document.addEventListener("click", (e) => {
-    const b = e.target.closest("[data-owner]");
-    if (b && account.owner) ownerEditor(b.dataset.owner, b.dataset.id);
+    const b = e.target.closest("[data-verdict]");
+    if (b && account.owner) ownerVerdict(b);
   }, { signal: lifecycle.signal });
   $("#accessFamily").onclick = () => accountPanel();
   accountChannel = new BroadcastChannel("lignees-account");
@@ -2409,11 +2336,7 @@ function profile(p) {
         ? source("https://www.wikidata.org/wiki/" + p.id, "Wikidata")
         : "") +
     "</div>" +
-    (account.owner && familyMember(p.id)
-      ? '<div class="ownerActions" role="group" aria-label="Modifier l’arbre"><button type="button" class="ownerAction" data-owner="person" data-id="' + p.id + '">Modifier la fiche</button>' +
-        '<button type="button" class="ownerAction" data-owner="link" data-id="' + p.id + '">Ajouter un lien</button>' +
-        '<button type="button" class="ownerAction" data-owner="source" data-id="' + p.id + '">Ajouter une source</button></div>'
-      : "") +
+    (familyMember(p.id) ? reviewPanel(familyMember(p.id)) : "") +
     '<button id="discovery">Réseau Wikidata ↗</button>' +
     (identity ? '<div class="identityList">' + identity + "</div>" : "") +
     (lives || resting

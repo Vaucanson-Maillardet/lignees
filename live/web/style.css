@@ -1627,25 +1627,22 @@ html.accessOpen{overflow:hidden}
 @media (prefers-reduced-motion:no-preference){#accessScreen .accessBody{animation:accessIn .28s cubic-bezier(.22,.74,.28,1)}}
 @keyframes accessIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 
-/* Owner editing */
-#ownerAdd{background:var(--pine);color:#fff;border-color:var(--pine)}
-.ownerActions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px}
-.ownerAction{flex:1 1 auto;white-space:nowrap;font-size:13px;border:1px solid #b9c8bf;background:#fff;color:var(--pine);border-radius:999px;min-height:40px;padding:8px 14px;font-weight:600;cursor:pointer}
-.ownerAction:hover{background:var(--green)}
-dialog:has(.ownerForm){width:min(620px,94vw)}
-.ownerForm{display:grid;gap:14px;padding:6px 0 4px;width:100%;min-width:0}
-.ownerForm label{min-width:0}
-.ownerForm label{display:grid;gap:6px;font-weight:600;font-size:14px;color:var(--ink)}
-.ownerForm :is(input,select,textarea){font:inherit;font-weight:400;min-height:44px;padding:10px 12px;border:1px solid #b9c8bf;border-radius:10px;background:#fff;width:100%}
-.ownerForm :is(input,select,textarea):focus-visible{outline:3px solid #9cc9b5;border-color:var(--pine)}
-.ownerGrid{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px}
-.ownerForm small{color:var(--muted)}
-.ownerLead{margin:0;font:600 18px Georgia,serif}
-.ownerError{margin:0;color:#a3361b;font-weight:600}
-.ownerError:empty{display:none}
-.ownerButtons{display:flex;justify-content:flex-end;gap:10px}
-.ownerButtons button{min-height:46px;padding:10px 20px;border-radius:999px;font-weight:650;cursor:pointer}
-.ownerButtons .primary{background:var(--pine);color:#fff;border:1px solid var(--pine)}
-.ownerButtons .primary:disabled{opacity:.6;cursor:progress}
-.ownerButtons .ghost{background:#fff;color:var(--ink);border:1px solid #b9c8bf}
-@media (max-width:600px){.ownerGrid{grid-template-columns:1fr}.ownerButtons{flex-direction:column-reverse}.ownerButtons button{width:100%}}
+/* Owner review · agents propose, the owner confirms or dismisses */
+.review{margin:12px 0 6px;padding:14px;border:1px solid #e6c9a8;border-radius:12px;background:#fff8ef}
+.review h3{margin:0 0 10px;font:600 16px Georgia,serif;color:#874400;text-transform:none;letter-spacing:0}
+.reviewItem{display:grid;gap:6px;padding:12px 0;border-top:1px solid #f0dcc4}
+.reviewItem:first-of-type{border-top:0;padding-top:0}
+.reviewItem p{margin:0}
+.reviewWhat{font-weight:650;color:var(--ink)}
+.reviewSource,.reviewMeta{font-size:13px;color:var(--muted)}
+.reviewSource a{color:var(--pine)}
+.reviewItem blockquote{margin:0;padding:6px 10px;border-left:3px solid #e6c9a8;background:#fff;font-size:14px;color:var(--ink)}
+.reviewButtons{display:flex;gap:8px;margin-top:4px}
+.reviewButtons button{flex:1 1 0;min-height:44px;padding:8px 14px;border-radius:999px;font-weight:650;font-size:14px;cursor:pointer;transition:background .18s}
+.reviewConfirm{background:var(--pine);color:#fff;border:1px solid var(--pine)}
+.reviewConfirm:hover{background:var(--ink)}
+.reviewReject{background:#fff;color:var(--ink);border:1px solid #b9c8bf}
+.reviewReject:hover{background:var(--green)}
+.reviewButtons button:disabled{opacity:.6;cursor:progress}
+.reviewButtons button:focus-visible{outline:3px solid #9cc9b5;outline-offset:2px}
+.reviewError{color:#a3361b;font-weight:600}

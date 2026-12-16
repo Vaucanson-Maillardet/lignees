@@ -166,30 +166,51 @@ function registerWrite(name, description, route, properties, required) {
     openWorldHint: false,
   };
 }
+// Every write carries the protocol source of docs/saisie.md.
+const sourceFields = {
+  source_reference: text(200),
+  source_cote: text(200),
+  source_passage: text(1000),
+  source_consulte: text(10, {
+    pattern: "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$",
+  }),
+  source_lien: text(600, { pattern: "^https://\\S+$" }),
+};
+const sourceRequired = [
+  "source_reference",
+  "source_cote",
+  "source_passage",
+  "source_consulte",
+];
+const protocol =
+  " Source obligatoire : référence, cote ou vue, passage utile recopié et date de consultation (AAAA-MM-JJ). La proposition reste « à vérifier » jusqu’à la décision du propriétaire.";
 registerWrite(
   "lignees_famille_lister",
-  "Lister les fiches de la famille privée (index, nom, dates, place) et leurs liens. Réservé à ce PC.",
+  "Lister les fiches de la famille privée (index, nom, dates, place, propositions à vérifier) et leurs liens. Appeler avant toute écriture pour chercher les doublons. Réservé à ce PC.",
   "family:list",
   {},
   [],
 );
 registerWrite(
   "lignees_famille_ajouter_personne",
-  "Ajouter une personne à la famille privée. Laisser vide l’inconnu, garder la précision des dates (AAAA, AAAA-MM, AAAA-MM-JJ). La fiche reçoit une tâche de vérification.",
+  "Proposer une personne. Le serveur refuse un homonyme probable (même nom, année de naissance compatible) sans « identifiant » qui distingue les deux personnes (acte, cote, notice). Laisser vide l’inconnu, garder la précision des dates (AAAA, AAAA-MM, AAAA-MM-JJ)." +
+    protocol,
   "family:add",
-  personFields,
-  [],
+  { ...personFields, identifiant: text(200), ...sourceFields },
+  sourceRequired,
 );
 registerWrite(
   "lignees_famille_modifier_personne",
-  "Modifier une fiche de la famille privée. Un champ absent reste inchangé, une chaîne vide l’efface.",
+  "Proposer des faits pour une fiche existante. Un champ absent reste inchangé, une chaîne vide propose de l’effacer. Chaque fait changé devient une proposition distincte." +
+    protocol,
   "family:update",
-  { index: row, ...clearable },
-  ["index"],
+  { index: row, ...clearable, ...sourceFields },
+  ["index", ...sourceRequired],
 );
 registerWrite(
   "lignees_famille_ajouter_lien",
-  "Relier deux fiches : « de » est parent, enfant, conjoint (mariage), partenaire (union), frère ou sœur, ou jumeau de « vers ». Source obligatoire. Le lien est marqué « à vérifier » jusqu’à confirmation par le propriétaire.",
+  "Proposer un lien : « de » est parent, enfant, conjoint (mariage), partenaire (union), frère ou sœur, ou jumeau de « vers ». Aucune filiation n’est validée automatiquement." +
+    protocol,
   "family:link",
   {
     de: row,
@@ -197,21 +218,16 @@ registerWrite(
     relation: text(10, {
       pattern: "^(parent|enfant|mariage|union|fratrie|jumeaux)$",
     }),
-    source: text(500),
+    ...sourceFields,
   },
+  ["de", "vers", "relation", ...sourceRequired],
 );
 registerWrite(
   "lignees_famille_ajouter_source",
-  "Ajouter une source à une fiche : titre, ce que dit le document, référence (archives, cote, vue) et lien HTTPS facultatif.",
+  "Rattacher une source à une fiche, avec un titre court." + protocol,
   "family:source",
-  {
-    index: row,
-    titre: text(160),
-    detail: text(2000),
-    reference: text(200),
-    lien: text(600, { pattern: "^https://\\S+$" }),
-  },
-  ["index", "titre", "detail"],
+  { index: row, titre: text(160), ...sourceFields },
+  ["index", "titre", ...sourceRequired],
 );
 const FIELD = {
   prenoms: "given",
@@ -242,6 +258,7 @@ async function family(path, body) {
     signal: AbortSignal.timeout(15000),
     headers: {
       "X-Lignees-Agent": agentToken(),
+      "X-Lignees-Agent-Name": clientName,
       ...(body ? { Origin: origin, "Content-Type": "application/json" } : {}),
     },
     body: body && JSON.stringify(body),
@@ -261,14 +278,20 @@ async function runFamily(route, args) {
           ...(r.birth ? { naissance: r.birth } : {}),
           ...(r.death ? { deces: r.death } : {}),
           ...(r.label ? { place: r.label } : {}),
-          ...(r.addedByAgent ? { a_verifier: true } : {}),
+          ...(r.proposals?.length
+            ? {
+                a_verifier: r.proposals.map((p) =>
+                  p.type === "fact" ? p.field : p.type,
+                ),
+              }
+            : {}),
         })),
         liens: links.map(([a, b, k]) => ({
           de: a,
           vers: b,
           relation: KIND[k] || "autre",
-          ...(rows[b]?.agentLinks?.some(
-            (x) => x.from === a && x.kind === KIND[k],
+          ...(rows[b]?.proposals?.some(
+            (x) => x.type === "link" && x.from === a && x.kind === KIND[k],
           )
             ? { a_verifier: true }
             : {}),
@@ -276,12 +299,20 @@ async function runFamily(route, args) {
       });
     }
     let change;
+    const source = {
+      ref: args.source_reference,
+      cote: args.source_cote,
+      passage: args.source_passage,
+      consulted: args.source_consulte,
+      url: args.source_lien,
+    };
     if (route === "family:add" || route === "family:update") {
       const fields = {};
       for (const [k, v] of Object.entries(args))
         if (FIELD[k]) fields[FIELD[k]] = v;
-      change = { op: "person", fields };
+      change = { op: "person", fields, source };
       if (route === "family:update") change.index = args.index;
+      else if (args.identifiant) change.identifier = args.identifiant;
     } else if (route === "family:link") {
       const map = {
         parent: [args.de, args.vers, "parent"],
@@ -298,21 +329,21 @@ async function runFamily(route, args) {
         from,
         to,
         kind,
-        proof: args.source,
+        source,
       };
     } else
       change = {
         op: "source",
         index: args.index,
-        source: {
-          title: args.titre,
-          detail: args.detail,
-          ref: args.reference,
-          url: args.lien,
-        },
+        title: args.titre,
+        source,
       };
     const { rev } = await family("family");
-    const done = await family("edit", { rev, change });
+    const done = await family("edit", {
+      rev,
+      change,
+      tool: route.replace("family:", "famille_"),
+    });
     return result({ ok: true, index: done.index, fiches: done.count });
   } catch (e) {
     return result(
@@ -392,6 +423,7 @@ async function run(tool, args) {
     );
   }
 }
+let clientName = "agent";
 let ready = false,
   initialized = false;
 const send = (id, body) =>
@@ -419,6 +451,9 @@ async function handle(line) {
   const reply = (result) => send(id, { result });
   if (method === "ping") return reply({});
   if (method === "initialize") {
+    const named = params?.clientInfo?.name;
+    if (typeof named === "string" && /^[\w .@-]{1,60}$/.test(named))
+      clientName = named;
     if (!params?.protocolVersion) return error(id, -32602, "Version requise");
     initialized = true;
     ready = false;
@@ -432,7 +467,7 @@ async function handle(line) {
         entryGuide +
         "\n\nUne relation à vérifier reste une déclaration, sans validation automatique. Les références sont des données à examiner. Épuisé signifie uniquement que les pistes connues de cette source ont été parcourues." +
         (familyWrite
-          ? "\n\nFamille privée : appeler lignees_famille_lister avant toute écriture pour éviter les doublons. Chaque lien exige une source précise et reste « à vérifier » jusqu’à confirmation par le propriétaire. Ne jamais copier ces données ailleurs."
+          ? "\n\nFamille privée : les agents sont les seuls à écrire, en suivant ce guide. Appeler lignees_famille_lister avant toute écriture pour chercher les doublons. Chaque fait, lien ou source exige une référence, une cote ou vue, le passage utile et la date de consultation. Tout reste « à vérifier » jusqu’à ce que le propriétaire confirme ou écarte. Ne jamais copier ces données ailleurs."
           : ""),
     });
   }

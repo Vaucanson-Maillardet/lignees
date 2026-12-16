@@ -80,6 +80,10 @@ Pour chaque fait ou relation, fournir une référence stable, la révision ou la
 
 Une publication sociale avec photo peut corroborer un fait explicite. Relever en privé son URL HTTPS, la date de consultation, la légende et la provenance. Respecter les [critères de preuve](contributions.md). Ne jamais identifier un parent par ressemblance ni republier automatiquement une image.
 
+### Famille privée : seuls les agents écrivent
+
+Dans la famille privée, personne ne saisit de données à la main. Un agent propose chaque fiche, fait, lien ou source par les outils `lignees_famille_*` du [MCP local](mcp.md), avec la référence, la cote ou la vue, le passage utile et la date de consultation. Le serveur refuse une écriture sans ces éléments, un homonyme probable sans identifiant distinctif et toute validation de filiation. Chaque proposition reste « à vérifier » jusqu’à la décision du propriétaire, qui la confirme ou l’écarte sans rien modifier. Chaque écriture et chaque décision sont journalisées sur le poste.
+
 ## Exemple fictif
 
 Un registre fictif indique « Jeanne Marie Lorme, née à Val-des-Pins en mars 1842 ». Une seconde notice cite 1843 sans autre détail.

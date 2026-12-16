@@ -8,8 +8,14 @@ import {
   createCipheriv,
 } from "node:crypto";
 import { promisify } from "node:util";
-import { readFile, writeFile, rename, copyFile } from "node:fs/promises";
-import { applyEdit } from "./family-edit.mjs";
+import {
+  readFile,
+  writeFile,
+  rename,
+  copyFile,
+  appendFile,
+} from "node:fs/promises";
+import { applyAgentEdit, applyVerdict } from "./family-edit.mjs";
 import { join } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
 const token = () => randomBytes(32).toString("base64url");
@@ -353,7 +359,15 @@ export function localAccounts(dir, file, preview = false) {
         busy = false;
       }
     }
-    if (action === "edit" && (owner || agent)) {
+    // Writes follow docs/saisie.md: only a local agent proposes, the owner
+    // confirms or dismisses. No human session can type data into the tree.
+    const journal = (entry) =>
+      appendFile(
+        file + ".journal",
+        JSON.stringify({ at: new Date().toISOString(), ...entry }) + "\n",
+        { mode: 0o600 },
+      );
+    const write = async (apply, entry) => {
       if (editing) return fail("Modification en cours, réessayez.", 429);
       editing = true;
       try {
@@ -362,15 +376,44 @@ export function localAccounts(dir, file, preview = false) {
           return fail("L’arbre a changé entre-temps. Rechargez la fiche.", 409);
         let next;
         try {
-          next = applyEdit(state, b.change, Date.now(), { agent });
+          next = apply(state);
         } catch (e) {
           return fail(e.message, 400);
         }
         const rev = await saveFamily(next.rows, next.links);
+        await journal({ ...entry, index: next.index });
         return ok({ rev, index: next.index, count: next.rows.length });
       } finally {
         editing = false;
       }
+    };
+    if (action === "edit") {
+      if (!agent)
+        return fail("Seul un agent local peut proposer une modification.");
+      const name =
+        String(req.headers["x-lignees-agent-name"] || "agent").slice(0, 60);
+      return write(
+        (state) => applyAgentEdit(state, b.change, Date.now(), name),
+        {
+          by: "agent",
+          agent: name,
+          tool: String(b.tool || b.change?.op || "").slice(0, 60),
+          source: b.change?.source
+            ? [b.change.source.ref, b.change.source.cote, b.change.source.consulted]
+                .map((v) => String(v || "").slice(0, 200))
+                .join(" · ")
+            : "",
+        },
+      );
+    }
+    if (action === "verdict") {
+      if (!owner || agent)
+        return fail("Seul le propriétaire confirme ou écarte une proposition.");
+      return write((state) => applyVerdict(state, b), {
+        by: "proprietaire",
+        decision: b.decision === "confirm" ? "confirmer" : "écarter",
+        proposal: String(b.proposal || "").slice(0, 40),
+      });
     }
     if (!user) return fail();
     if (action === "unlink" && owner) {
