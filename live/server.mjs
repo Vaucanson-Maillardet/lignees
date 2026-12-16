@@ -1,4 +1,8 @@
 import { gzipSync } from "node:zlib";
+import { localAccounts } from "./accounts.mjs";
+import { homedir } from "node:os";
+import { visibilityTotals } from "./eligibility.mjs";
+import { identityDetails, tradition } from "./identity.mjs";
 import { branchPicks, branchRows } from "./branches.mjs";
 import {
   quality,
@@ -165,7 +169,14 @@ function reader(db, wasm, addresses, module) {
     return cache.get(query);
   }
   const notes = dateIndex(db);
+  function treeCard(row) {
+    resolveDates(row);
+    delete row.description;
+    return row;
+  }
   function resolveDates(row, parsed) {
+    const warning = tradition(row?.description);
+    if (warning) row.tradition = warning;
     notes.apply(row);
     if (!row || (row.birth && row.death)) return row;
     const facts = parsed
@@ -437,6 +448,38 @@ function reader(db, wasm, addresses, module) {
     sql("SELECT coalesce(max(seq),0) n FROM changes").get().n;
   const count = (query) => sql("SELECT count(*) n FROM " + query).get().n;
   const epoch = randomUUID();
+  let progressVersion, progress;
+  function orderedProgress(source) {
+    if (!source) return;
+    const stamp = sql("pragma data_version").get().data_version;
+    if (progressVersion === stamp) return progress;
+    const active = sql(
+      "select root from walks where source=? and state='active' limit 1",
+    ).get(source);
+    const current =
+      active &&
+      sql(
+        `select
+        (select count(*) from visited where source=? and root=?) visits,
+        (select count(distinct f.id) from frontier f where f.source=? and f.root=?
+          and not exists(select 1 from visited v where v.source=f.source and v.id=f.id)) pending`,
+      ).get(source, active.root, source, active.root);
+    const hasRegistry = sql(
+      "select 1 from sqlite_master where type='table' and name='visibility_proofs'",
+    ).get();
+    const { rootVisible, ...totals } = hasRegistry
+      ? visibilityTotals(db, active?.root)
+      : {};
+    const root =
+      rootVisible && sql("select name from people where id=?").get(active.root);
+    progress = {
+      ...current,
+      ...(root ? { family: frenchName(root.name) } : {}),
+      ...totals,
+    };
+    progressVersion = stamp;
+    return progress;
+  }
   function stats() {
     const meta = Object.fromEntries(
       sql("SELECT key,value FROM meta")
@@ -446,14 +489,19 @@ function reader(db, wasm, addresses, module) {
     const people = count("people");
     return {
       people,
+      progress: orderedProgress(meta.orderedSource),
       protectedCount: supportsLocks ? count("protected_people") : 0,
       links: count("links"),
       sources: people + count("labels") + Number(meta.extraSources || 0),
       duplicates: Number(meta.duplicates || 0),
       queue: count("queue WHERE state='pending'"),
       last:
-        sql("SELECT id,name FROM people ORDER BY rowid DESC LIMIT 1").get() ??
-        null,
+        (meta.orderedSource &&
+          sql(
+            "SELECT p.id,p.name FROM visited v JOIN people p ON p.id=v.id WHERE v.source=? ORDER BY v.rowid DESC LIMIT 1",
+          ).get(meta.orderedSource)) ||
+        (sql("SELECT id,name FROM people ORDER BY rowid DESC LIMIT 1").get() ??
+          null),
       rate: count("people WHERE created>unixepoch()-60"),
       queueRevision: sql(
         "SELECT 1 FROM sqlite_master WHERE name='queue_events'",
@@ -463,9 +511,12 @@ function reader(db, wasm, addresses, module) {
       revision: revision(),
       epoch,
       status:
-        ["Exploration Wikidata", "Nouvelle tentative Wikidata"].includes(
-          meta.status,
-        ) &&
+        [
+          "Exploration Wikidata",
+          "Nouvelle tentative Wikidata",
+          "Pause · mémoire",
+          "Pause · processeur",
+        ].includes(meta.status) &&
         sql("SELECT 1 FROM sqlite_master WHERE name='leases'").get() &&
         !sql(
           "SELECT 1 FROM leases WHERE source='wikidata' AND expires>unixepoch()",
@@ -530,6 +581,7 @@ function reader(db, wasm, addresses, module) {
             "occupation",
             "country",
             "language",
+            "religion",
             "cause",
             "education",
             "workPlace",
@@ -545,6 +597,7 @@ function reader(db, wasm, addresses, module) {
           };
       } else f.value = person(f.target)?.name || f.value;
     }
+    identityDetails(row, facts);
     if (
       needsFrench(row.descriptionFr) &&
       !/^monarch of /i.test(row.descriptionFr)
@@ -702,17 +755,28 @@ function reader(db, wasm, addresses, module) {
   const supportsLocks = !!sql(
     "select 1 from sqlite_master where type='table' and name='protected_people'",
   ).get();
+  // Only public neighbours are considered here. This changes an anonymous
+  // caption, never eligibility, traversal, or the contents of the card.
+  const pendingIdentity = `exists(select 1 from review r where r.id=h.id and r.reason='identity')
+    or exists(select 1 from edges ed
+      join people ref on ref.id=case when ed.a=h.id then ed.b else ed.a end
+      where (ed.a=h.id or ed.b=h.id) and ed.a<>ed.b
+        and ed.kind in ('parent','spouse','divorce','sibling')
+        and (ref.birth<'1700' or ref.death<'1800')
+        and not exists(select 1 from protected_people other where other.id=ref.id))`;
   const tokens = new Map();
   function withLocks(data, catalog, partial = false) {
     if (!supportsLocks) return data;
     const people = catalog ? data : data.people;
     const visible = new Set(people.map((p) => p.id));
     const hidden = new Map();
-    for (const { id } of sql(
-      "select id from protected_people where id not in (select id from people)",
+    const pending = new Set();
+    for (const { id, ambiguous } of sql(
+      `select h.id,(${pendingIdentity}) ambiguous from protected_people h where h.id not in (select id from people)`,
     ).all()) {
       if (!tokens.has(id)) tokens.set(id, "lock-" + randomUUID());
       hidden.set(id, tokens.get(id));
+      if (ambiguous) pending.add(tokens.get(id));
     }
     if (!hidden.size) return data;
     const isPublic = (id) =>
@@ -743,7 +807,9 @@ function reader(db, wasm, addresses, module) {
     const cards = Array.from(hidden.values(), (id) => ({
       id,
       masked: true,
-      name: "Fiche privée",
+      ...(pending.has(id)
+        ? { name: "Identité à vérifier", pendingIdentity: true }
+        : { name: "Fiche privée" }),
       isolated: !linked.has(id),
     }));
     cards.sort((a, b) => a.id.localeCompare(b.id));
@@ -754,6 +820,10 @@ function reader(db, wasm, addresses, module) {
   function local(row) {
     notes.apply(row);
     if (!row?.name) return row;
+    if (row.description && !row.tradition) {
+      const warning = tradition(row.description);
+      if (warning) row.tradition = warning;
+    }
     if (!displayNames.has(row.name)) {
       if (displayNames.size > 20000) displayNames.clear();
       displayNames.set(row.name, frenchName(row.name));
@@ -794,10 +864,10 @@ function reader(db, wasm, addresses, module) {
     const people =
       valid && ids.length <= 128
         ? sql(
-            "SELECT id,name,birth,death FROM people WHERE id IN (SELECT value FROM json_each(?)) ORDER BY rowid",
+            "SELECT id,name,birth,death,description FROM people WHERE id IN (SELECT value FROM json_each(?)) ORDER BY rowid",
           )
             .all(json)
-            .map((row) => resolveDates(row))
+            .map(treeCard)
             .map(local)
         : [];
     const reset = !valid || people.length !== ids.length;
@@ -1009,8 +1079,9 @@ function reader(db, wasm, addresses, module) {
          CASE WHEN e.actor='system:legacy' THEN 'Pistes reclassées'
          WHEN e.actor IS NULL THEN 'Ajout sans origine renseignée'
          WHEN p.id IS NOT NULL THEN NULL
-         ${supportsLocks ? "WHEN EXISTS(SELECT 1 FROM protected_people WHERE id=e.actor) THEN 'Fiche privée'" : ""}
          WHEN EXISTS(SELECT 1 FROM review WHERE id=e.actor AND reason='identity') THEN 'Identité à vérifier'
+         ${supportsLocks ? `WHEN EXISTS(SELECT 1 FROM protected_people h WHERE h.id=e.actor AND (${pendingIdentity})) THEN 'Identité à vérifier'
+         WHEN EXISTS(SELECT 1 FROM protected_people WHERE id=e.actor) THEN 'Fiche privée'` : ""}
          WHEN EXISTS(SELECT 1 FROM queue WHERE id=e.actor AND state='unresolved') THEN 'Référence non résolue'
          ELSE 'Référence sans fiche' END AS reason
          FROM queue_events e LEFT JOIN people p ON p.id=e.actor
@@ -1051,7 +1122,10 @@ function reader(db, wasm, addresses, module) {
           return { initialized, trees: [], totals: [], nextOffset: null };
         const offset = Math.max(0, Number.parseInt(q.get("offset"), 10) || 0);
         const trees = sql(`SELECT w.source,w.root,w.state,w.updated,
-        EXISTS(SELECT 1 FROM leases l WHERE l.source=w.source AND l.expires>unixepoch() AND w.state='active') AS reserved
+        EXISTS(SELECT 1 FROM leases l WHERE l.expires>unixepoch() AND w.state='active'
+          AND w.source=CASE WHEN l.source='wikidata'
+            THEN coalesce((SELECT value FROM meta WHERE key='orderedSource'),l.source)
+            ELSE l.source END) AS reserved
         FROM walks w ORDER BY w.state='active' DESC,w.updated DESC,w.source,w.root LIMIT 21 OFFSET ?`).all(
           offset,
         );
@@ -1068,9 +1142,9 @@ function reader(db, wasm, addresses, module) {
         return eventsFor(id, false);
       case "/api/forest":
         return {
-          people: sql("SELECT id,name,birth,death FROM people ORDER BY rowid")
+          people: sql("SELECT id,name,birth,death,description FROM people ORDER BY rowid")
             .all()
-            .map((row) => resolveDates(row)),
+            .map(treeCard),
           links: drawable(
             sql('SELECT a as "from",b as "to",kind,role FROM links').all(),
           ),
@@ -1186,7 +1260,7 @@ function acceptsGzip(header = "") {
 export async function liveServer(
   filename,
   interval = 900,
-  { edition = false } = {},
+  { edition = false, accountDir = null, localPreview = false } = {},
 ) {
   const saved = new Map();
   let stamp;
@@ -1258,6 +1332,7 @@ export async function liveServer(
     ["/app.js", "text/javascript"],
     ["/style.css", "text/css"],
   ]);
+  const accounts = !edition && accountDir && localAccounts(accountDir, filename+".family.enc", localPreview);
   const server = createServer(async (req, res) => {
     const send = (code, data = "", type = "application/json") => {
       res.writeHead(code, { "Content-Type": type + "; charset=utf-8" });
@@ -1274,12 +1349,31 @@ export async function liveServer(
         (req.headers.origin && req.headers.origin !== "http://" + host)
       )
         return send(403);
+      res.setHeader("X-Frame-Options","DENY");
+      if(accounts && req.url.startsWith("/api/account/")){
+        if(req.headers["sec-fetch-site"]==="cross-site"&&!req.url.startsWith("/api/account/callback?"))return send(403);
+        return await accounts.handle(req,res,send,new URL(req.url,"http://"+host),host);
+      }
       if (req.method !== "GET") return send(405);
       const { pathname: route, searchParams: q } = new URL(
         req.url,
         "http://" + host,
       );
       const key = edition && editionKey(route, q, stamp);
+      if (route === "/api/family") {
+        if (edition) return send(200, "null");
+        const family = await readFile(filename + ".family.enc", "utf8")
+          .catch(e => { if (e.code !== "ENOENT") throw e; });
+        if (!family) return send(200, "null");
+        const { count, links, iv, box } = JSON.parse(family);
+        if (!Number.isInteger(count) || count < 1 || count > 10000 ||
+            !Array.isArray(links) || links.some(edge => !Array.isArray(edge) ||
+              edge.length !== 3 || edge.some(n => !Number.isInteger(n) || n < 0) ||
+              edge[0] >= count || edge[1] >= count || edge[2] > 5) ||
+            ![iv,box].every(v => typeof v === "string" && /^[A-Za-z0-9+/]+=*$/.test(v)))
+          return send(500, "null");
+        return send(200, JSON.stringify({ count, links }));
+      }
       if (route === "/layout.wasm") {
         const bytes = layout;
         res.writeHead(200, {
@@ -1327,9 +1421,10 @@ export async function liveServer(
           "./web/gpu.js",
         ].map((p) => new URL(p, import.meta.url));
         if (route === "/api/ui") {
+          if (accounts) files.push(filename + ".family.enc");
           const version = (await Promise.all(files.map((f) => stat(f))))
             .map((s) => s.mtimeMs)
-            .join("-");
+            .join("-") + (accounts && localPreview ? "-preview" : "");
           return send(200, JSON.stringify({ version }));
         }
         const scripts = await Promise.all(
@@ -1405,6 +1500,7 @@ export async function liveServer(
     }
   });
   server.once("close", () => {
+    if (accounts) accounts.close();
     clearInterval(timer);
     db.close();
   });
@@ -1417,7 +1513,12 @@ if (
 ) {
   if (!process.argv[2])
     throw Error("Usage : node live/server.mjs chemin-base-publique");
-  const server = await liveServer(process.argv[2]);
+  const localDir = process.env.LIGNEES_ACCOUNT_DIR || resolve(homedir(),"Documents","Lignees-personnel");
+  const configured = await readFile(process.argv[2]+".family.enc").then(()=>true,()=>false);
+  const server = await liveServer(process.argv[2],900,{
+    accountDir: configured ? localDir : null,
+    localPreview: process.argv.includes("--local-family-preview")
+  });
   server.listen(43873, "127.0.0.1", () =>
     console.log("http://127.0.0.1:43873/"),
   );

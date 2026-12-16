@@ -1,6 +1,11 @@
 import { track } from "./journal.mjs";
+import { consistentHistory, historicalBasis, oldest } from "./historical.mjs";
+import { publicGoal } from "./eligibility.mjs";
 import { lotPlan, reservation, edition } from "./campaign.mjs";
 import { traversal, familyOrder } from "./traversal.mjs";
+import { orderedPlan, familyGroups } from "./ordered.mjs";
+import { profileWork, religionFacts } from "./profile.mjs";
+import { existsSync, statfsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { cpus, freemem, totalmem, setPriority, constants } from "node:os";
 import { consistentDate } from "./date.mjs";
@@ -42,6 +47,7 @@ const active = (c) => c.rank !== "deprecated";
 const claim = (c) => val(c.mainsnak);
 const name = (e) =>
   e.labels?.fr?.value ||
+  e.labels?.mul?.value ||
   e.labels?.en?.value ||
   Object.values(e.labels || {})[0]?.value;
 const iso = (v) =>
@@ -127,7 +133,7 @@ export function visibilityProof(e) {
         !c.qualifiers?.P1480,
     );
   if (knownDead) return "P570";
-  if (historic) return historic;
+  if (historic && consistentHistory(e)) return historic;
   return wikipediaArticle(e)?.url ?? null;
 }
 function isHuman(e) {
@@ -142,7 +148,7 @@ export function familyReferences(e) {
       .filter((x) => /^Q[1-9]\d*$/.test(x) && x !== e.id),
   );
 }
-export function ingest(db, e) {
+export function ingest(db, e, { recheck = false } = {}) {
   const id = e.id,
     cs = e.claims || {},
     source = "https://www.wikidata.org/w/index.php?oldid=" + e.lastrevid;
@@ -179,7 +185,7 @@ export function ingest(db, e) {
           ),
         );
     }
-  for (const [q, p] of refs) add(db, q, p, id);
+  if (!recheck) for (const [q, p] of refs) add(db, q, p, id);
   const dates = (p) => [
     ...new Set(
       values(p)
@@ -208,7 +214,7 @@ export function ingest(db, e) {
     run("insert or ignore into review values(?,'identity',?)", id, source);
     return;
   }
-  const proofOfVisibility = visibilityProof(e);
+  const proofOfVisibility = visibilityProof(e) || historicalBasis(db, e);
   if (!proofOfVisibility) {
     run(
       "insert or replace into protected_people(id,source) values(?,?)",
@@ -219,8 +225,53 @@ export function ingest(db, e) {
     return;
   }
   run("delete from protected_people where id=?", id);
-  const recent = proofOfVisibility.startsWith("https://");
-  const facts = [];
+  const inferred = /^(age|child|ancient|kin):/.test(proofOfVisibility);
+  const kin = proofOfVisibility.match(/^kin:(P\d+):(P569|P570):(\d+):(.+)$/);
+  const recent = proofOfVisibility.startsWith("https://") || inferred;
+  const facts = religionFacts(e, proofOfVisibility);
+  for (const { target } of facts) {
+    run("insert or ignore into uses values(?,?)", target, id);
+    run(
+      "insert or ignore into needs select ?,0 where not exists(select 1 from labels where id=?)",
+      target,
+      target,
+    );
+  }
+  if (inferred)
+    facts.push({
+      kind: "archive",
+      label: "Visibilité",
+      value: kin
+        ? "Décès présumé · " +
+          (kin[1] === "P26"
+            ? "conjoint"
+            : kin[1] === "P40"
+              ? "parent"
+              : kin[1] === "P3373"
+                ? "membre de la fratrie"
+                : "enfant") +
+          (kin[2] === "P570" ? " décédé en " : " né en ") +
+          kin[3]
+        : proofOfVisibility.startsWith("ancient:article:")
+          ? "Décès présumé · notice biographique antérieure à 1900"
+          : /^ancient:(period|activity):/.test(proofOfVisibility)
+            ? "Décès présumé · époque antique documentée"
+            : proofOfVisibility.startsWith("ancient:")
+              ? "Décès présumé · lien familial direct avec une personne de l’Antiquité"
+              : proofOfVisibility.startsWith("child:")
+                ? "Décès présumé · naissance d’un enfant antérieure au " +
+                  oldest.birth
+                : "Décès présumé · naissance antérieure au " + oldest.birth,
+      source: kin
+        ? kin[4]
+        : proofOfVisibility.startsWith("ancient:article:")
+          ? proofOfVisibility.slice("ancient:article:".length)
+          : proofOfVisibility.startsWith("ancient:")
+            ? source
+            : oldest.source,
+      rank: "normal",
+      inferred: true,
+    });
   for (const [p, arr] of Object.entries(cs)) {
     if (!fields[p] && !family[p]) continue;
     if (recent && ["P551", "P937"].includes(p)) continue;
@@ -445,14 +496,26 @@ export function retryDelay(value, now = Date.now()) {
     : Date.parse(value) - now;
   return Number.isFinite(ms) ? Math.max(0, ms) : 0;
 }
-async function cooldown(ms) {
+async function cooldown(ms, heartbeat) {
   while (ms > 0) {
-    const chunk = Math.min(ms, 3600000);
+    const chunk = Math.min(ms, heartbeat ? 15000 : 3600000);
     await wait(chunk);
+    if (heartbeat && !heartbeat()) return;
     ms -= chunk;
   }
 }
+export function guardOrderedResume(db, work) {
+  const saved = db
+    .prepare("select value from meta where key='orderedSource'")
+    .get()?.value;
+  if (saved && saved !== work?.source)
+    throw Error("Reprendre avec --ordered et le plan de la campagne en cours");
+}
 async function collect(file, lot, owner) {
+  const ordered = lot === "--ordered" && !!owner;
+  if (lot === "--ordered" && !ordered) throw Error("Plan ordonné requis");
+  if (ordered && existsSync(owner + ".pause")) return;
+  const route = ordered ? JSON.parse(readFileSync(owner, "utf8")) : null;
   const minimum = intervalMs(process.env.LIGNEES_PER_MINUTE);
   const pace = adaptivePace(minimum, process.env.LIGNEES_ADAPTIVE === "1");
   let nextRequest = 0;
@@ -460,14 +523,29 @@ async function collect(file, lot, owner) {
     setPriority(0, constants.priority.PRIORITY_BELOW_NORMAL);
   } catch {}
   const db = init(file);
-  track(db, owner ? "agent:" + owner.replace(/^@/, "") : "agent:wikidata");
-  const count = () => db.prepare("select count(*) n from people").get().n;
+  track(
+    db,
+    owner && !ordered ? "agent:" + owner.replace(/^@/, "") : "agent:wikidata",
+  );
+  const total = db.prepare("select count(*) n from people");
+  const count = () => total.get().n;
+  const verified = lot === "--public-goal" && owner === undefined;
   const distributed = db
     .prepare(
       "select 1 from sqlite_master where type='table' and name='campaign'",
     )
     .get();
-  if (distributed || lot !== undefined) {
+  if ((verified || ordered) && !distributed) {
+    if (!count()) initVisibility(db);
+    if (
+      !db
+        .prepare(
+          "select 1 from sqlite_master where type='table' and name='visibility_proofs'",
+        )
+        .get()
+    )
+      throw Error("Contrôler le registre de visibilité avant de reprendre");
+  } else if (distributed || lot !== undefined) {
     const claim = distributed && reservation(lot, edition(db));
     if (
       !distributed ||
@@ -478,13 +556,39 @@ async function collect(file, lot, owner) {
       throw Error("Une réservation active sur cette édition est nécessaire");
   }
   const worker = distributed ? null : randomUUID();
-  const work = distributed ? lotPlan(db, Number(lot)) : plan(db, worker);
+  if (!ordered) guardOrderedResume(db);
+  let work = ordered
+    ? orderedPlan(db, worker, route.roots, route.later)
+    : distributed
+      ? lotPlan(db, Number(lot))
+      : plan(db, worker);
+  if (ordered) guardOrderedResume(db, work);
   const report = reportLoad(db, worker);
+  const reached = ordered
+    ? () => false
+    : verified
+      ? publicGoal(db)
+      : () => count() >= 10000;
   let delay = 15000,
     last = cpu();
+  let profiles,
+    nextProfile = 0,
+    batchLimit = 10;
   try {
-    while (count() < 10000) {
+    while (!reached()) {
+      if (ordered) {
+        work.reserve();
+        const disk = statfsSync(file);
+        if (
+          existsSync(owner + ".pause") ||
+          disk.bavail * disk.bsize < 2 ** 31
+        ) {
+          meta(db, "status", "Pause · collecte arrêtée");
+          return;
+        }
+      }
       if (
+        !ordered &&
         count() &&
         !db.prepare("select 1 from meta where key='seeds'").get()
       ) {
@@ -510,10 +614,27 @@ async function collect(file, lot, owner) {
         continue;
       }
       if (performance.now() < nextRequest) continue;
+      if (ordered && existsSync(owner + ".pause")) continue;
+      if (ordered && process.env.LIGNEES_PROFILES === "1")
+        profiles ??= profileWork(db, work.source);
       db.exec("begin immediate");
-      let task;
+      let task, supplement;
       try {
         task = work.next();
+        if (ordered) {
+          db.prepare(
+            "insert into meta(key,value) values('orderedSource',?) on conflict(key) do update set value=excluded.value where meta.value<>excluded.value",
+          ).run(work.source);
+        } else db.prepare("delete from meta where key='orderedSource'").run();
+        if (ordered && task === null) {
+          const updated = JSON.parse(readFileSync(owner, "utf8"));
+          if (JSON.stringify(updated.roots) !== JSON.stringify(route.roots))
+            throw Error("Les racines de la campagne ont changé");
+          work = orderedPlan(db, worker, route.roots, updated.later);
+          task = work.next();
+        }
+        if (profiles && task !== false && (!task || nextProfile <= 0))
+          supplement = profiles.next();
         report("");
         db.exec("commit");
       } catch (e) {
@@ -521,20 +642,46 @@ async function collect(file, lot, owner) {
         throw e;
       }
       if (task === false) continue;
-      if (!task) {
-        meta(db, "status", distributed ? "Lot parcouru" : "File parcourue");
+      if (!task && !supplement) {
+        const review =
+          ordered &&
+          db
+            .prepare(
+              "select 1 from walks where source=? and state='review' limit 1",
+            )
+            .get(work.source);
+        meta(
+          db,
+          "status",
+          ordered
+            ? review
+              ? "Parcours à vérifier"
+              : "Racines parcourues"
+            : distributed
+              ? "Lot parcouru"
+              : "File parcourue",
+        );
         return;
       }
-      const ids = [task.id];
-      let entities;
+      if (supplement?.type === "claims")
+        supplement.ids = supplement.ids.slice(0, batchLimit);
+      const ids = supplement ? supplement.ids : [task.id];
+      let entities, redirects;
       try {
         const url = new URL("https://www.wikidata.org/w/api.php");
         url.search = new URLSearchParams({
           action: "wbgetentities",
           format: "json",
-          props: "info|labels|descriptions|claims|sitelinks|sitelinks/urls",
+          props:
+            supplement?.type === "historical"
+              ? "info|labels|descriptions|claims"
+              : supplement
+                ? "info|" + supplement.type
+                : "info|labels|descriptions|claims|sitelinks|sitelinks/urls",
           ids: ids.join("|"),
-          languages: "fr|en|de|es|it|ja|zh|ar|ru|pt|nl",
+          ...(supplement?.type === "labels"
+            ? {}
+            : { languages: "fr|mul|en|de|es|it|ja|zh|ar|ru|pt|nl" }),
           maxlag: 5,
         });
         nextRequest = performance.now() + minimum;
@@ -549,45 +696,124 @@ async function collect(file, lot, owner) {
           delay = Math.max(delay, retryDelay(r.headers.get("retry-after")));
           throw Error(r.status);
         }
-        const body = await r.json();
+        let body;
+        if (supplement && ids.length > 1) {
+          const parts = [];
+          let bytes = 0;
+          for await (const chunk of r.body) {
+            if ((bytes += chunk.length) > 6 * 1024 ** 2) {
+              batchLimit = Math.max(1, Math.floor(ids.length / 2));
+              throw Error("Taille du complément réduite");
+            }
+            parts.push(chunk);
+          }
+          body = JSON.parse(Buffer.concat(parts).toString("utf8"));
+        } else body = await r.json();
         if (!body.entities) throw Error(body.error?.code);
+        if (
+          supplement?.type === "claims" &&
+          !ids.some((id) => body.entities[id] !== undefined) &&
+          !Object.values(body.entities).some((e) => e.missing !== undefined)
+        )
+          throw Error("Réponse de complément incomplète");
+        if (
+          ordered &&
+          !supplement &&
+          !body.entities[task.id] &&
+          !Object.values(body.entities).some((e) => e.missing !== undefined)
+        )
+          throw Error("Réponse incomplète");
         entities = body.entities;
+        redirects = body.redirects;
         delay = 15000;
       } catch (err) {
-        console.error(err.message);
+        console.error(
+          supplement ? "Complément à reprendre" : "Lecture à reprendre",
+          /^(?:[45]\d\d|maxlag|ratelimited|Réponse (?:de complément )?incomplète|Taille du complément réduite)$/.test(
+            err.message,
+          )
+            ? err.message
+            : err.name,
+        );
+        if (supplement) nextProfile = 3;
         meta(db, "status", "Nouvelle tentative Wikidata");
         pace(busy, available, total, true);
-        await cooldown(Math.max(delay, minimum));
+        await cooldown(
+          Math.max(delay, minimum),
+          ordered &&
+            (() => {
+              work.reserve();
+              return !existsSync(owner + ".pause");
+            }),
+        );
         delay = Math.min(300000, delay * 2);
         continue;
       }
       db.exec("begin immediate");
       try {
         let n = count();
-        for (const id of ids) {
-          if (n >= 10000) break;
+        if (supplement) {
+          work.reserve();
+          if (supplement.type === "historical") {
+            profiles.recheck(supplement, entities[ids[0]], ingest);
+            n = count();
+          } else profiles.apply(supplement, entities, redirects);
+          nextProfile = supplement.type === "labels" ? 1 : 3;
+          if (supplement.type === "claims")
+            batchLimit = Math.min(10, batchLimit + 1);
+        } else {
+          nextProfile--;
+        }
+        for (const id of supplement ? [] : ids) {
+          if (reached()) break;
           const e = entities[id];
           if (!e || e.id !== id) {
             if (e?.id) add(db, e.id, 1, id);
             db.prepare("update queue set state='unresolved' where id=?").run(
               id,
             );
-            work.advance(task, e?.id ? [e.id] : []);
+            if (ordered) work.advance(task, e?.id ? [[e.id]] : [], true);
+            else work.advance(task, e?.id ? [e.id] : []);
             continue;
           }
-          if (ingest(db, e)) n++;
-          work.advance(task, familyReferences(e));
+          if (ordered && ("missing" in e || !e.lastrevid)) {
+            db.prepare("update queue set state='unresolved' where id=?").run(
+              id,
+            );
+            work.advance(task, [], true);
+            continue;
+          }
+          if (ingest(db, e)) {
+            n++;
+            profiles?.register(id);
+          }
+          if (ordered)
+            work.advance(task, familyGroups(e), !isHuman(e) || !name(e));
+          else work.advance(task, familyReferences(e));
         }
         meta(db, "status", "Exploration Wikidata");
         db.exec("commit");
-        console.log(n);
+        if (
+          !ordered ||
+          !work.logged ||
+          performance.now() - work.logged > 60000
+        ) {
+          console.log(n);
+          if (ordered) work.logged = performance.now();
+        }
       } catch (e) {
         db.exec("rollback");
         throw e;
       }
       await wait(spacing - 1000 + 25);
     }
-    meta(db, "status", "Seuil de 10 000 fiches à vérifier");
+    meta(
+      db,
+      "status",
+      verified
+        ? "10 000 fiches avec justificatif de visibilité · export à contrôler"
+        : "Seuil de 10 000 fiches à vérifier",
+    );
   } finally {
     work.release();
     db.close();

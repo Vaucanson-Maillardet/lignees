@@ -9,6 +9,8 @@ const strokes = {
   locate:
     "M12 2v3M12 19v3M2 12h3M19 12h3M12 4a8 8 0 1 1 0 16 8 8 0 1 1 0-16M12 8a2 2 0 1 1 0 4 2 2 0 0 1 0-4M8 16q4-6 8 0",
   book: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
+  religion:
+    "M12 2c0 3-3 4-3 6a3 3 0 0 0 6 0c0-2-1-4-3-6ZM8 21v-8h8v8M5 21h14M5 5l1 1m12 0 1-1",
   compare:
     "M5 10a3 3 0 1 0 0-6 3 3 0 1 0 0 6M19 10a3 3 0 1 0 0-6 3 3 0 1 0 0 6M1 19v-2a4 4 0 0 1 8 0v2m6 0v-2a4 4 0 0 1 8 0v2M10 8h4",
   catalog: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
@@ -77,6 +79,8 @@ function life(p) {
   }
   if (birth) return "° " + birth;
   if (death) return "† " + death;
+  if(p.reportedDeath)return "Décès signalé";
+  if(p.suggestedName)return "Nom à confirmer";
   return "Années non précisées";
 }
 function cardYears(p) {
@@ -132,12 +136,506 @@ const source = (url, label = "") =>
       icon("out", 15) +
       "</a>"
     : "";
+let vault, familyPeople = [], familyLinks = [], familyOpen = false;
+const familyId = i => "fam-" + i;
+const familyMember = id => familyPeople.find(p => p.id === id);
+function installFamily(rows) {
+  familyOpen = !!rows;
+  familyPeople = Array.from({ length: vault.count }, (_, i) => {
+    const row = rows?.[i];
+    return {
+      id: familyId(i),
+      name: row?.name || "Fiche privée",
+      familyRole: row?.role,
+      suggestedName: !!row?.suggestedName,
+      reportedDeath: !!row?.reportedDeath,
+      masked: !row,
+      birth: row?.birth,
+      death: row?.death,
+      description: row ? row.label + " · " + row.note : "Identité protégée",
+      research: row?.research,
+      tasks: row?.tasks || [],
+      addedAt: row?.addedAt,
+      facts: [...(row?.place
+        ? [
+            {
+              kind: "birthPlace",
+              value: row.place,
+              label: "Lieu de naissance",
+            },
+          ]
+        : []), ...(row?.birth?[{kind:"birth",value:row.birth,date:row.birth,label:"Naissance"}]:[]),
+        ...(row?.death?[{kind:"death",value:row.death,date:row.death,label:"Décès"}]:[]),
+        ...(row?.deathPlace?[{kind:"deathPlace",value:row.deathPlace,label:"Lieu de décès"}]:[]),
+        ...["given","family","maiden","office","occupation"].filter(kind=>row?.[kind]).map(kind=>({kind,value:row[kind]}))],
+    };
+  });
+  familyLinks = vault.links.map(([a, b, k]) => ({
+    from: familyId(a),
+    to: familyId(b),
+    role: k===0 ? rows?.[a]?.role : undefined,
+    familyProof: rows ? rows[b].proofByPerson?.[a] || "Témoignage familial" : undefined,
+    kind: k===0 && rows?.[b]?.adoptiveFrom?.includes(a) ? "adoptive" :
+      ["parent", "sibling", "partner", "spouse", "twin", "grandparent"][k],
+  }));
+  rows?.forEach((row,b)=>{
+    for (const a of new Set(row.godfathers || [])) {
+      if (!Number.isInteger(a) || !rows[a] || a === b) continue;
+      familyLinks.push({
+        from: familyId(a), to: familyId(b), kind: "godfather",
+        familyProof: row.proofByPerson?.[a] || "Parrainage indiqué par la famille.",
+      });
+    }
+    for (const a of row.cousins || []) {
+      if(rows[a] && a!==b)familyLinks.push({from:familyId(a),to:familyId(b),kind:"cousin",familyProof:"Cousinage indiqué par la famille. Ascendance commune à établir."});
+    }
+    for (const a of row.divorcedFrom || []) {
+      if(rows[a] && a!==b)familyLinks.push({from:familyId(a),to:familyId(b),kind:"divorce",familyProof:"Divorce indiqué par la famille. Date non précisée."});
+    }
+    for (const {from:a,kind,reason} of row.deductions || []) {
+      if (!rows[a] || a===b || !["parent","sibling","spouse"].includes(kind)) continue;
+      if(familyLinks.some(l=>l.kind===kind && l.from===familyId(a) && l.to===familyId(b)))continue;
+      familyLinks.push({from:familyId(a),to:familyId(b),kind,
+        role:kind==="parent"?rows[a].role:undefined,
+        inferred:true, familyProof:reason,warning:"Lien déduit · à confirmer"});
+    }
+  });
+}
+function familyEvents(view, id) {
+  if (view !== "history") return [];
+  return familyPeople
+    .filter((p) => !id || p.id === id)
+    .flatMap((p) => ["birth","death"].filter(k=>p[k]).map(k=>({
+      id: p.id,
+      name: p.name,
+      date: p[k],
+      kind: k+"Place",
+      label: p.facts.find(f=>f.kind===k+"Place")?.value||"",
+    })))
+    .sort(dated);
+}
+function familyProfile(p) {
+  return {
+    ...p,
+    links: familyLinks
+      .filter((e) => e.from === p.id || e.to === p.id)
+      .map((e) => ({
+        ...e,
+        other: familyMember(e.from === p.id ? e.to : e.from),
+      })),
+  };
+}
+function familyPath(a, b) {
+  if (!familyMember(a) || !familyMember(b)) return { people: [], links: [] };
+  // A reported cousinship is a useful fallback, but hides the actual generations.
+  const adjacent = new Map(familyPeople.map(p => [p.id, []]));
+  for (const edge of familyLinks) {
+    adjacent.get(edge.from).push([edge.to, edge]);
+    adjacent.get(edge.to).push([edge.from, edge]);
+  }
+  const kin = new Set(["parent", "adoptive", "sibling", "twin", "grandparent"]);
+  const direct = adjacent.get(a).find(([id]) => id === b)?.[1];
+  if (direct && direct.kind !== "cousin")
+    return {people:[familyMember(a), familyMember(b)], links:[direct]};
+  for (const mode of ["documented", "possible", "family", "any"]) {
+    // Ascend, cross a sibship, then descend. A shared child does not prove common ancestry.
+    const lineage = mode === "documented" || mode === "possible";
+    if (!lineage && direct) return {people:[familyMember(a), familyMember(b)], links:[direct]};
+    const queue = [{id:a,phase:0}], seen = new Set([a + "/0"]);
+    for (const step of queue) {
+      const {id,phase} = step;
+      if (id === b) {
+        const people = [], links = [];
+        for (let item = step; item; item = item.previous) {
+          people.push(familyMember(item.id));
+          if (item.edge) links.push(item.edge);
+        }
+        return { people: people.reverse(), links: links.reverse() };
+      }
+      for (const [next, edge] of adjacent.get(id)) {
+        if (mode === "documented" && edge.inferred) continue;
+        if (mode === "family" && ["cousin","godfather"].includes(edge.kind)) continue;
+        let nextPhase = 0;
+        if (lineage) {
+          if (!kin.has(edge.kind)) continue;
+          nextPhase = ["sibling","twin"].includes(edge.kind) ? 1 : edge.from === id ? 2 : 0;
+          if (nextPhase < phase) continue;
+        } else if (step.edge && isParent(step.edge) && step.edge.to === id && isParent(edge) && edge.to === id) {
+          continue;
+        }
+        const key = next + "/" + nextPhase;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        queue.push({id:next,phase:nextPhase,previous:step,edge});
+      }
+    }
+  }
+  return { people: [], links: [] };
+}
+function familyTour() {
+  $('[data-tab="tree"]').click();
+  panel(true);
+  follow(true);
+  select(familyPeople[0].id, true);
+}
+function familyPosition(id) {
+  if (!$("#myFamily")) return;
+  if(stats) renderStats(stats,id);
+  const i = familyPeople.findIndex((p) => p.id === id);
+  $("#myFamily").textContent =
+    i < 0
+      ? "Ma famille"
+      : "Ma famille · " + (i + 1) + "/" + familyPeople.length;
+}
+let account = {},
+  accountChannel;
+async function accountCall(action, body) {
+  const res = await fetch("/api/account/" + action, {
+    cache: "no-store",
+    headers: {"X-Lignees-Reader":"1"},
+    ...(body
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      : {}),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw Error(data?.error || "Service indisponible.");
+  return data;
+}
+function restartAccount() {
+  document.body.style.visibility = "hidden";
+  accountChannel?.postMessage("refresh");
+  location.reload();
+}
+async function accountPanel(mode = account.name ? "home" : "login") {
+  const owner = account.owner;
+  const btn = (action, title) =>
+    '<button type="button" data-action="' + action + '">' + title + "</button>";
+  const google = account.google
+    ? btn(
+        "google",
+        owner ? "Associer mon compte Google" : "Continuer avec Google",
+      )
+    : "<small>Connexion Google non configurée sur ce serveur.</small>";
+  const password = (id, label) =>
+    "<label>" +
+    label +
+    '<input id="' +
+    id +
+    '" type="password" minlength="12" maxlength="256" autocomplete="' +
+    (mode === "login" || id === "current" ? "current" : "new") +
+    '-password" required></label>';
+  const titles = {
+    home: "Mon compte",
+    login: "Connexion",
+    register: "Créer un compte",
+    setup: "Activer mon compte propriétaire",
+    recover: "Récupération du propriétaire",
+    password: "Changer mon mot de passe",
+    submit: "Demander un rattachement",
+    claims: owner ? "Demandes de rattachement" : "Mes demandes",
+  };
+  let content = "";
+  if (mode === "home") {
+    content =
+      "<p>" +
+      esc(account.name) +
+      " · " +
+      (owner ? "Propriétaire" : "Compte personnel") +
+      "</p>" +
+      btn("claims", titles.claims) +
+      (owner ? "" : btn("submit", titles.submit)) +
+      (owner || !account.external ? btn("password", titles.password) : "") +
+      (owner
+        ? account.external
+          ? btn("unlink", "Dissocier Google")
+          : google
+        : "") +
+      btn("logout", "Déconnexion");
+  } else if (mode === "claims") {
+    content = '<div id="requests">Chargement…</div>' + btn("home", "Retour");
+  } else if (mode === "submit") {
+    content =
+      '<p>Arbre familial privé · Seul le propriétaire examine votre demande. Une validation ne dévoile aucune autre identité.</p><label>Votre identité, le lien et sa source<textarea id="proofText" required minlength="10" maxlength="3000" rows="4"></textarea></label><label>Justificatif facultatif · PDF, JPEG ou PNG, 2 Mo maximum<input type="file" id="proofFile" accept="image/png,image/jpeg,application/pdf"></label><small>Masquez les informations inutiles et les données de tiers. Le justificatif sera retiré après décision ou retrait.</small><button>Envoyer au propriétaire</button>' +
+      btn("home", "Retour");
+  } else {
+    const own = ["setup", "recover"].includes(mode);
+    content =
+      (mode === "password"
+        ? password("current", "Mot de passe actuel")
+        : own
+          ? '<p>Identifiant réservé · <b>victor</b></p><label>Clé dans Documents / Lignees-personnel / Acces-Lignees.cle<input type="file" accept=".cle" required id="keyFile"></label>'
+          : '<label>Identifiant<input id="accountName" required autocomplete="username" minlength="3" maxlength="48" pattern="[A-Za-z0-9._\\-]+"></label>') +
+      password(
+        "pass",
+        mode === "login"
+          ? "Mot de passe"
+          : "Nouveau mot de passe · 12 caractères minimum",
+      ) +
+      (mode === "login"
+        ? ""
+        : password("confirmPass", "Confirmer le mot de passe")) +
+      "<button>" +
+      (mode === "login" ? "Se connecter" : titles[mode]) +
+      "</button>" +
+      (mode === "login"
+        ? google +
+          btn("register", titles.register) +
+          btn(
+            account.setup ? "setup" : "recover",
+            account.setup ? titles.setup : titles.recover,
+          )
+        : btn(account.name ? "home" : "login", "Retour"));
+  }
+  modal(
+    titles[mode],
+    '<form class="accountForm">' +
+      content +
+      '<output role="alert"></output></form>',
+  );
+  const form = $(".accountForm"),
+    error = form.querySelector("output");
+  let working = false;
+  async function run(fn) {
+    if (working) return;
+    working = true;
+    error.textContent = "";
+    try {
+      await fn();
+    } catch (e) {
+      error.textContent = e.message;
+    } finally {
+      working = false;
+    }
+  }
+  form.onclick = (e) => {
+    const a = e.target.closest("[data-action]")?.dataset.action;
+    if (!a) return;
+    run(async () => {
+      if (["logout", "unlink", "withdraw"].includes(a)) {
+        await accountCall(a, {});
+        return a === "withdraw" ? accountPanel("claims") : restartAccount();
+      }
+      if (a === "google") {
+        location.assign((await accountCall(a, { link: owner })).url);
+        return;
+      }
+      await accountPanel(a);
+    });
+  };
+  const encode = (blob) =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(Error("Fichier illisible."));
+      reader.readAsDataURL(blob);
+    });
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    run(async () => {
+      if (mode === "submit") {
+        const file = $("#proofFile").files[0];
+        if (file?.size > 2000000) throw Error("Fichier trop volumineux.");
+        await accountCall("submit", {
+          text: $("#proofText").value,
+          attachment: file ? await encode(file) : "",
+        });
+        return accountPanel("claims");
+      }
+      const pass = $("#pass").value;
+      if ($("#confirmPass") && $("#confirmPass").value !== pass)
+        throw Error("Les mots de passe diffèrent.");
+      const key = $("#keyFile")?.files[0];
+      if (key && key.size !== 32) throw Error("Clé incorrecte.");
+      await accountCall(mode === "setup" ? "register" : mode, {
+        name: $("#accountName")?.value || "victor",
+        current: $("#current")?.value,
+        password: pass,
+        key: key ? (await encode(key)).split(",")[1] : undefined,
+      });
+      if (mode === "setup") history.replaceState(null, "", "/#famille");
+      restartAccount();
+    });
+  };
+  if (mode !== "claims") return;
+  const requests = $("#requests");
+  try {
+    const list = await accountCall("list", {});
+    requests.textContent = list.length ? "" : "Aucune demande.";
+    for (const c of list) {
+      const item = document.createElement("section");
+      requests.append(item);
+      const status = {
+        pending: "À examiner",
+        approved: "Acceptée",
+        rejected: "Refusée",
+        revoked: "Rattachement retiré",
+      }[c.state];
+      item.textContent =
+        c.name +
+        " · " +
+        new Date(c.created).toLocaleDateString("fr") +
+        " · " +
+        status;
+      function action(label, fn) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = label;
+        b.onclick = () => run(fn);
+        item.append(b);
+        return b;
+      }
+      const review = async (state, person) => {
+        await accountCall("review", { id: c.id, state, person });
+        await accountPanel("claims");
+      };
+      if (c.state === "approved" && owner) {
+        item.append(" · " + familyPeople[c.person].name);
+        action("Révoquer", () => review("revoked"));
+      }
+      if (c.state !== "pending") continue;
+      if (!owner) {
+        item.insertAdjacentHTML(
+          "beforeend",
+          btn("withdraw", "Retirer ma demande"),
+        );
+        continue;
+      }
+      const inspect = action("Examiner", async () => {
+        const proof = await accountCall("proof", { id: c.id });
+        inspect.remove();
+        const text = document.createElement("p");
+        text.textContent = proof.text;
+        item.append(text);
+        if (proof.attachment) {
+          const a = document.createElement("a");
+          a.textContent = "Télécharger la pièce";
+          a.download =
+            "justificatif." +
+            {
+              "application/pdf": "pdf",
+              "image/jpeg": "jpg",
+              "image/png": "png",
+            }[proof.attachment.slice(5, proof.attachment.indexOf(";"))];
+          a.href = proof.attachment;
+          item.append(a);
+        }
+        const pick = document.createElement("select");
+        pick.add(new Option("Sélectionner la fiche", ""));
+        familyPeople
+          .slice(1)
+          .forEach((p, i) =>
+            pick.add(
+              new Option(p.name + " · " + p.description.split(" · ")[0], i + 1),
+            ),
+          );
+        item.append(pick);
+        action("Accepter", () => review("approved", Number(pick.value)));
+        action("Refuser", () => review("rejected"));
+      });
+    }
+  } catch (e) {
+    error.textContent = e.message;
+  }
+}
+function familyControls() {
+  const controls = document.createElement("div");
+  controls.className = "familyAccess";
+  controls.innerHTML =
+    '<button id="myFamily">Ma famille</button><button id="accessFamily"></button>';
+  $(".brand").after(controls);
+  $("#myFamily").onclick = () => {
+    familyTour();
+  };
+  window.addEventListener("hashchange",()=>{
+    if(location.hash==="#famille") familyTour();
+  },{signal:lifecycle.signal});
+  if(account.localPreview){
+    $("#myFamily").title="Aperçu local · noms visibles sans connexion sur ce PC";
+    $("#accessFamily").title="Aperçu familial local actif";
+  }
+  $("#accessFamily").textContent = account.name ? "Mon compte" : "Connexion";
+  $("#accessFamily").onclick = () => accountPanel();
+  accountChannel = new BroadcastChannel("lignees-account");
+  accountChannel.onmessage = () => location.reload();
+  const expiry = account.name
+    ? setTimeout(restartAccount, Math.max(0, account.until - Date.now()))
+    : null;
+  const verify = async () => {
+    if (!account.name && !account.localPreview) return;
+    try {
+      const a = await accountCall("session");
+      if (a.name !== account.name || a.owner !== account.owner || a.localPreview !== account.localPreview)
+        location.reload();
+    } catch {
+      if (familyOpen) location.reload();
+    }
+  };
+  const poll = setInterval(verify, 15000);
+  const rateTimer=setInterval(()=>{if(stats && familyMember(selected)) familyRate()},3000);
+  window.addEventListener("focus", verify, { signal: lifecycle.signal });
+  lifecycle.signal.addEventListener("abort", () => {
+    clearInterval(poll);
+    clearInterval(rateTimer);
+    clearTimeout(expiry);
+    accountChannel.close();
+  });
+  const timer = setInterval(() => {
+    if (
+      !spectator ||
+      document.hidden ||
+      dialog.open ||
+      loading ||
+      !familyMember(selected)
+    )
+      return;
+    select(
+      familyPeople[
+        (familyPeople.findIndex((p) => p.id === selected) + 1) %
+          familyPeople.length
+      ].id,
+      true,
+    );
+  }, 6500);
+  lifecycle.signal.addEventListener("abort", () => clearInterval(timer));
+  window.addEventListener(
+    "pageshow",
+    (e) => {
+      if (e.persisted && familyOpen) location.reload();
+    },
+    { signal: lifecycle.signal },
+  );
+}
 async function api(name, params = {}) {
+  const member=familyMember(params.id);
+  if(member && name==="person")return familyProfile(member);
+  if(member && ["history","map"].includes(name))return familyEvents(name,member.id);
+  if(member && name==="web")return null;
+  if(name==="path" && (familyMember(params.a)||familyMember(params.b)))return familyPath(params.a,params.b);
+  if(familyOpen && name==="search"){
+    const norm=s=>s.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase();
+    return (graph?.people||familyPeople).filter(p=>!p.masked&&norm(p.name).includes(norm(params.q))).slice(0,60);
+  }
   const res = await fetch("/api/" + name + "?" + new URLSearchParams(params), {
     cache: "no-store",
   });
   if (!res.ok) throw Error("HTTP " + res.status);
-  return res.json();
+  const data=await res.json();
+  if(vault && name==="sync"){
+    if(data.reset || !data.sameLocks){
+      data.people.push(...familyPeople);
+      data.links.push(...familyLinks);
+    }
+    if(data.fullEvents && params.view==="history")data.events.push(...familyEvents("history"));
+  }
+  if(vault && name==="network" && !params.since){
+    data.people.push(...familyPeople);
+    data.links.push(...familyLinks.map(e=>({a:e.from,b:e.to,kind:e.kind})));
+  }
+  return data;
 }
 function row(p, sub) {
   return (
@@ -147,6 +645,7 @@ function row(p, sub) {
     portrait(p) +
     '<span class="info">' +
     esc(p.name) +
+    (p.tradition ? '<small class="traditionLabel">⚠ Figure ' + esc(p.tradition) + '</small>' : '') +
     "<small>" +
     esc(sub ?? (life(p) || p.description || p.id)) +
     "</small></span>" +
@@ -193,7 +692,10 @@ function reset() {
 }
 function follow(enabled) {
   spectator = enabled;
+  if(stats && familyMember(selected))renderStats(stats,selected);
   $("#spectate").setAttribute("aria-pressed", String(enabled));
+  $("#spectate").title = enabled ? "Mettre le parcours en pause" : vault ? "Parcourir la famille ou suivre le direct" : "Suivre les nouvelles personnes";
+  $("#spectate").innerHTML=icon("spectate")+(enabled?"Pause":"Spectateur");
 }
 function select(id, automatic = false) {
   if (String(id).startsWith("lock-")) return;
@@ -202,6 +704,7 @@ function select(id, automatic = false) {
     follow(false);
     panel(true);
   }
+  familyPosition(id);
   zoomToSelection = true;
   if (tab === "circle" && id === selected) {
     pos = { x: 0, y: 0, k: Math.max(pos.k, 2.8) };
@@ -265,12 +768,43 @@ document.addEventListener(
   },
   { signal: lifecycle.signal },
 );
+function progressDetails(p, fmt) {
+  const branch =
+    p.visits == null
+      ? ""
+      : "<p><strong>" +
+        esc(p.family || "Famille en cours") +
+        "</strong> · " +
+        fmt(p.visits) +
+        (p.visits === 1 ? " visite" : " visites") +
+        " · " +
+        fmt(p.pending) +
+        (p.pending === 1
+          ? " piste familiale distincte"
+          : " pistes familiales distinctes") +
+        "</p>";
+  if (p.supported == null) return branch;
+  return (
+    branch +
+    '<p class="visibilitySummary"><strong>' +
+    fmt(p.supported) +
+    " fiches avec justificatif de visibilité</strong><br>" +
+    fmt(p.documentedDeath) +
+    " décès déclarés · " +
+    fmt(p.historical) +
+    " naissances ou activités anciennes · " +
+    fmt(p.article) +
+    " articles Wikipédia<br>Les doublons et les liens familiaux restent à contrôler.</p>"
+  );
+}
 function update(counts) {
   const old = stats;
   stats = counts;
   if (
     dialog.open &&
-    (old?.people !== counts.people || old?.links !== counts.links)
+    (old?.people !== counts.people ||
+      old?.links !== counts.links ||
+      JSON.stringify(old?.progress) !== JSON.stringify(counts.progress))
   )
     $("#metrics")?.refresh?.();
   if (
@@ -286,6 +820,42 @@ function update(counts) {
     old?.queueRevision !== counts.queueRevision
   )
     queueSeries(0, !!Number(plot.dataset.all));
+  renderStats(counts,selected);
+  if (spectator && !familyMember(selected) && old && counts.last?.id && old.last?.id !== counts.last.id) {
+    select(counts.last.id, true);
+    return;
+  }
+  if (!counts.people) {
+    empty("En attente de la première fiche publique…");
+    return;
+  }
+  if (!graph || old?.epoch !== counts.epoch || old?.revision !== counts.revision || counts.changed?.length)
+    liveRefresh();
+}
+function familyRate(){
+  const now=Date.now();
+  $("#speed").textContent=familyOpen?familyPeople.filter(p=>p.addedAt>now-60000&&p.addedAt<=now).length:"—";
+  $("#speed").title="Nouvelles personnes enregistrées dans la famille sur les 60 dernières secondes";
+}
+function familyList(type){
+  if(!familyMember(selected))return false;
+  const rows=type==="people"?familyPeople.map(p=>row(p)):
+    type==="links"?familyLinks.map(l=>row(familyMember(l.to),relation(l,l.to)+" · "+familyMember(l.from).name+(l.inferred?" · déduit":""))):
+    familyPeople.flatMap(p=>p.tasks.map(t=>row(p,t)));
+  modal({people:"Personnes de la famille",links:"Relations familiales",pending:"Pistes à explorer"}[type],
+    '<div class="results">'+(rows.join("")||"Aucune piste accessible.")+'</div>');
+  return true;
+}
+function renderStats(counts,id){
+  const member=familyMember(id);
+  const step=familyPeople.indexOf(member)+1;
+  if(member){
+    setStatus(spectator?"Spectateur · famille":"Famille · en pause",spectator);
+    counts={people:familyPeople.length,links:familyLinks.length,queue:familyPeople.reduce((n,p)=>n+p.tasks.length,0),
+      last:familyPeople.at(-1),target:familyPeople.length};
+  }
+  $(".stats").setAttribute("aria-label",member?"Arbre familial":"Exploration en direct");
+  $("#queueHistory").setAttribute("aria-label",member?"Pistes familiales à explorer":"Évolution des références à explorer");
   const states = {
     paused: "Collecte en pause",
     active: "Exploration en cours",
@@ -298,13 +868,13 @@ function update(counts) {
     review: "À vérifier",
     exhausted: "Pistes épuisées",
   };
-  setStatus(
+  if(!member)setStatus(
     states[String(counts.status).toLowerCase()] || counts.status || "En direct",
     !String(counts.status).startsWith("Pause ·") && counts.status !== "paused",
   );
   $("#totalStats").title = counts.protectedCount
     ? format.format(counts.protectedCount) +
-      " fiches privées en plus des fiches publiques"
+      " fiches protégées en plus des fiches visibles"
     : "Statistiques des fiches";
   for (const [selectId, key] of Object.entries({
     total: "people",
@@ -317,29 +887,34 @@ function update(counts) {
   $("#latest").textContent = counts.last?.name || "—";
   $("#latest").disabled = !counts.last?.id;
   $("#latest").title = counts.last?.name || "";
-  $(".meter i").style.width =
-    Math.min(100, ((counts.people || 0) / (counts.target || 10000)) * 100) +
-    "%";
-  $(".meter").setAttribute("aria-valuenow", String(counts.people || 0));
-  if (spectator && old && counts.last?.id && old.last?.id !== counts.last.id) {
-    select(counts.last.id, true);
-    return;
-  }
-  if (!counts.people) {
-    empty("En attente de la première fiche publique…");
-    return;
-  }
-  if (
-    !graph ||
-    old?.epoch !== counts.epoch ||
-    old?.revision !== counts.revision ||
-    counts.changed?.length
-  )
-    liveRefresh();
+  const meter = $(".meter");
+  const target = counts.target || 10000;
+  const supported = counts.progress?.supported;
+  if(member){
+    familyRate();
+    if(!familyOpen)$("#pending").textContent="—";
+  }else $("#speed").removeAttribute("title");
+  const value = member?step:supported ?? (counts.people || 0);
+  const label = member?"Parcours familial":
+    supported == null
+      ? "Fiches visibles"
+      : "Fiches avec justificatif de visibilité";
+  meter.title =
+    label + " · " + format.format(value) + " / " + format.format(target);
+  meter.setAttribute("aria-label", label);
+  meter.setAttribute("aria-valuemax", String(target));
+  meter.setAttribute("aria-valuenow", String(Math.min(value, target)));
+  meter.setAttribute("aria-valuetext", meter.title);
+  $(".meter i").style.width = Math.min(100, (value / target) * 100) + "%";
 }
 $("#spectate").onclick = () => {
+  if(!spectator && familyPeople.length && !familyMember(selected) &&
+      (account.localPreview || /pause|arrêt|stopped|done|idle/i.test(stats?.status || ""))){
+    familyTour();
+    return;
+  }
   follow(!spectator);
-  if (spectator && stats?.last) select(stats.last.id, true);
+  if (spectator && stats?.last && !familyMember(selected)) select(stats.last.id, true);
 };
 let queueRequest = 0;
 function openQueue() {
@@ -588,8 +1163,8 @@ async function queueSeries(before = 0, all = false) {
       el.textContent = "Historique momentanément indisponible.";
   }
 }
-$("#queueHistory").onclick = openQueue;
-$("#latest").onclick = () => select(stats?.last?.id);
+$("#queueHistory").onclick = () => familyList("pending")||openQueue();
+$("#latest").onclick = () => select(familyMember(selected)?familyPeople.at(-1).id:stats?.last?.id);
 function isParent(l) {
   return ["parent", "adoptive"].includes(l.kind);
 }
@@ -612,6 +1187,9 @@ function relation(l, id) {
   return qualifiedTitle(l, relationType(l, id));
 }
 function relationType(l, id) {
+  if (l.kind === "godfather") return l.from === id ? "Filleul ou filleule" : "Parrain";
+  if(l.kind==="cousin")return "Cousinage déclaré";
+  if(l.kind==="grandparent")return l.from===id?"Petit-enfant":"Grand-parent";
   return isParent(l)
     ? (l.from === id ? "Enfant" : "Parent") +
         (l.kind === "adoptive" ? " · adoption" : "")
@@ -638,6 +1216,8 @@ const titles = {
   country: "Citoyenneté",
   gender: "Genre",
   language: "Langues",
+  religion: "Religion ou conviction",
+  maiden: "Nom de jeune fille",
   occupation: "Professions",
   office: "Fonctions",
   workPlace: "Lieux de travail",
@@ -807,14 +1387,19 @@ function factText(f) {
   if (periodLabel(f)) return periodLabel(f);
   if (f.kind === "archive" && f.date && f.value === f.date) return euro(f.date);
   const value = tidy(f.place?.label || f.valueFr || f.value || f.date);
-  if (/^Q\d+$/.test(value)) return "Libellé à préciser";
+  if (/^Q\d+$/.test(value))
+    return (titles[f.kind] || "Référence") + " · libellé en attente";
   return ["birth", "death"].includes(f.kind)
     ? qualifiedDate(value, f.dateNote)
-    : ["given", "family", "birthName", "alias", "commons"].includes(f.kind)
+    : ["given", "family", "maiden", "birthName", "alias", "commons"].includes(
+          f.kind,
+        )
       ? capital(value)
       : french(value);
 }
 function duration(f) {
+  if (f.kind === "religion" && f.date && f.end)
+    return euro(f.date) + " – " + euro(f.end);
   if (f.date && !f.end) return "À partir de " + euro(f.date);
   if (!f.date && f.end) return "Jusqu’à " + euro(f.end);
   return [f.date ? "Du " + euro(f.date) : "", f.end ? "au " + euro(f.end) : ""]
@@ -823,18 +1408,30 @@ function duration(f) {
     .replace(/^Du (\S+)$/, "À partir du $1")
     .replace(/^au /, "Jusqu’au ");
 }
+function sourceName(url) {
+  if (url?.startsWith("https://jbc.bj.uj.edu.pl/Content/"))
+    return "Bibliothèque numérique Jagellonne";
+  if (url?.startsWith("https://www.genealogieonline.nl/"))
+    return "Genealogie Online";
+  if (url?.startsWith("https://www.wikitree.com/")) return "WikiTree";
+  if (url?.startsWith("https://www.guinnessworldrecords.com/"))
+    return "Guinness World Records";
+  if (!url) return "Source";
+  if (url.includes("lobid.org")) return "GND";
+  if (url.startsWith("https://data.bnf.fr/")) return "BnF";
+  if (/^https:\/\/(?:www\.)?wikidata\.org\//.test(url)) return "Wikidata";
+  if (/^https:\/\/[a-z-]+\.wikipedia\.org\//.test(url)) return "Wikipédia";
+  if (url.startsWith("https://www.geneastar.org/")) return "Geneastar";
+  if (url.startsWith("https://archivesdepartementales."))
+    return "Archives départementales";
+  if (url.startsWith("https://www.shpf.fr/")) return "SHPF";
+  return "Source";
+}
 function sourcesOf(items) {
   const links = new Map();
   for (const f of items) {
-    if (f.source)
-      links.set(
-        f.source,
-        f.source.includes("lobid.org")
-          ? "GND"
-          : f.source.startsWith("https://data.bnf.fr/")
-            ? "BnF"
-            : "Wikidata",
-      );
+    if (f.source) links.set(f.source, sourceName(f.source));
+    if (f.birthNameSource) links.set(f.birthNameSource, "Nom de naissance");
     if (f.labelSource) links.set(f.labelSource, "Lieu ou libellé");
   }
   return [...links]
@@ -891,6 +1488,7 @@ function proof(items) {
           notes.add(v.support);
         else if (v.rank === "deprecated") notes.add("Contesté");
         if (v.rank === "preferred") notes.add("Préféré par la source");
+        if (v.fromTitle) notes.add("Mention « née » dans le nom d’origine");
         if (v.kind === "archive") notes.add(v.label);
         if (v.time?.calendarmodel?.endsWith("Q1985786"))
           notes.add("Calendrier julien");
@@ -911,7 +1509,7 @@ function proof(items) {
             )
           : "";
       const period =
-        f.date &&
+        (f.date || f.end) &&
         f.kind !== "archive" &&
         f.kind !== "birth" &&
         f.kind !== "death"
@@ -960,9 +1558,26 @@ function eventLine(kind, title, items, date, noteDate, gregorian, julian) {
       !f.alternative,
   );
   const location = place ? factText(place) : "";
-  const conflict = items.some(
-    (f) => f.kind === "archive" && /divergence|à comparer/.test(f.label),
-  );
+  const alternatives = !date
+    ? [
+        ...new Set(
+          items
+            .filter(
+              (f) =>
+                f.kind === kind &&
+                f.rank !== "deprecated" &&
+                f.time?.precision >= 9 &&
+                f.date,
+            )
+            .map((f) => qualifiedDate(f.date, f.dateNote)),
+        ),
+      ]
+    : [];
+  const conflict =
+    alternatives.length > 1 ||
+    items.some(
+      (f) => f.kind === "archive" && /divergence|à comparer/.test(f.label),
+    );
   const note = [
     conflict
       ? "Sources à comparer"
@@ -987,6 +1602,7 @@ function eventLine(kind, title, items, date, noteDate, gregorian, julian) {
     "</b><time>" +
     esc(
       qualifiedDate(date, noteDate) ||
+        (alternatives.length > 1 ? alternatives.join(" ou ") : "") ||
         [
           ...new Set(
             items
@@ -1138,14 +1754,34 @@ function languageMark(f) {
     "</span>"
   );
 }
+function religionMark(f) {
+  return (
+    '<span class="belief">' +
+    icon("religion", 17) +
+    "<span>" +
+    esc(factText(f)) +
+    (f.date || f.end ? "<small>" + esc(duration(f)) + "</small>" : "") +
+    "</span></span>"
+  );
+}
 function compactField(key, title, items, render) {
   if (!items.length) return "";
   const grouped = [
-    ...groupBy(items, (f) => f.target || norm(factText(f))).values(),
+    ...groupBy(items, (f) =>
+      key === "religion"
+        ? JSON.stringify([f.target || f.value, f.date, f.end])
+        : f.target || norm(factText(f)),
+    ).values(),
   ];
   const summary = grouped
     .map((group) => (render ? render(group[0]) : esc(factText(group[0]))))
-    .join(key === "given" ? " " : key === "language" ? " " : " · ");
+    .join(
+      key === "religion"
+        ? ""
+        : key === "given" || key === "language"
+          ? " "
+          : " · ",
+    );
   return (
     '<details class="compactField" data-fold="' +
     key +
@@ -1259,9 +1895,17 @@ function bindPortrait(p) {
 function profile(p) {
   const same = detail.dataset.key === p.id,
     prev = same ? detail.scrollTop : 0;
-  const toggles = same
-    ? [...detail.querySelectorAll("details")].map((d) => d.open)
-    : [];
+  const toggles = new Map();
+  const foldKeys = (fn) => {
+    const seen = new Map();
+    for (const el of detail.querySelectorAll("details")) {
+      const parent = el.closest("[data-fold]")?.dataset.fold || "";
+      const n = seen.get(parent) ?? 0;
+      seen.set(parent, n + 1);
+      fn(el, parent + ":" + n);
+    }
+  };
+  if (same) foldKeys((el, key) => toggles.set(key, el.open));
   const facts = p.facts || [],
     links = (p.links || [])
       .filter((l) => l.other)
@@ -1342,6 +1986,7 @@ function profile(p) {
           const types = [
             ...new Set(
               ls.map((l) =>
+                l.kind==="adoptive" ? relation(l,p.id) :
                 l.role === "father" && l.to === p.id
                   ? qualifiedTitle(l, "Père")
                   : l.role === "mother" && l.to === p.id
@@ -1376,6 +2021,7 @@ function profile(p) {
             "</summary><div>" +
             ls
               .map((l) => {
+                if(l.familyProof)return '<p class="bio">'+esc(l.familyProof)+'</p>';
                 const urls = l.sources?.length ? l.sources : [l.source];
                 return urls
                   .map((url, i) =>
@@ -1398,6 +2044,9 @@ function profile(p) {
             (warning
               ? '<small class="kinWarning">' + esc(warning) + "</small>"
               : "") +
+            (ls.some(l => l.kind === "cousin") && familyMember(p.id)
+              ? '<button class="kinRoute" data-route="' + esc(q.id) + '">Voir le chemin familial</button>'
+              : "") +
             "</div>"
           );
         })
@@ -1407,21 +2056,36 @@ function profile(p) {
   const field = (k) => factList(k, take(k));
   const section = (key, title, keys) =>
     fold(key, title, keys.map(field).join(""));
-  const name = capital(p.name);
+  const name = capital(p.headingName || p.name);
   const description = tidy(p.description);
   const subtitle = french(p.descriptionFr ?? description).replace(
     /\s*\((\d{3,4})\s*[-–—]\s*(\d{3,4})\)$/,
     (s, a, b) => (a === year(p.birth) && b === year(p.death) ? "" : s),
   );
+  const inference = facts.find((f) => f.inferred && f.label === "Visibilité");
   const summary = subtitle
     ? subtitle[0].toLocaleUpperCase("fr") + subtitle.slice(1)
     : "";
-  const given = take("given"),
-    familyNames = take("family"),
+  const deferred = [];
+  const labelled = (kind) =>
+    take(kind).filter((f) => {
+      if (f.rank !== "deprecated" && f.value && !/^Q\d+$/.test(f.value))
+        return true;
+      deferred.push(f);
+      return false;
+    });
+  const given = labelled("given"),
+    familyNames = labelled("family"),
+    maiden = labelled("maiden"),
     sex = take("gender"),
     birthNames = take("birthName"),
-    languages = take("language"),
+    languages = labelled("language"),
+    religions = labelled("religion"),
     offices = take("office");
+  if (given.every((f) => /^\d+$/.test(f.qualifiers?.P1545?.[0])))
+    given.sort(
+      (a, b) => Number(a.qualifiers.P1545[0]) - Number(b.qualifiers.P1545[0]),
+    );
   const fullName = norm(
     [...new Set([...given, ...familyNames].map(factText))].join(" "),
   );
@@ -1432,14 +2096,27 @@ function profile(p) {
         norm(p.name),
         norm(given.map(factText).join(" ")),
         ...familyNames.map((n) => norm(factText(n))),
+        ...maiden.map((n) => norm(factText(n))),
+        ...maiden.map((n) => norm([...given, n].map(factText).join(" "))),
       ].includes(norm(factText(f))),
   );
   const repeated = birthNames.filter((f) => !variants.includes(f));
+  const givenReview = facts.find(
+    (f) =>
+      f.localOnly &&
+      f.kind === "archive" &&
+      f.rank !== "deprecated" &&
+      f.reviewOf &&
+      given.some((g) => g.source === f.reviewOf),
+  );
   const identity =
     compactField("given", "Prénoms", given) +
+    (givenReview ? '<p class="bio">' + esc(givenReview.value) + "</p>" : "") +
     compactField("familyName", "Nom", familyNames) +
+    compactField("maiden", "Nom de jeune fille", maiden) +
     compactField("birthName", "À la naissance", variants) +
     compactField("language", "Langues", languages, languageMark) +
+    compactField("religion", "Religion", religions, religionMark) +
     compactField("office", "Titres et fonctions", offices);
   const career = section("career", "Parcours", [
     "occupation",
@@ -1451,7 +2128,7 @@ function profile(p) {
   const sources = fold(
     "records",
     "Archives et références",
-    proof([...sex, ...repeated]) +
+    proof([...sex, ...repeated, ...deferred]) +
       ["gnd", "archive", "commons"].map(field).join(""),
   );
   const names = section("names", "Autres noms et citoyenneté", [
@@ -1473,11 +2150,27 @@ function profile(p) {
     '</span></div><button id="dismiss" aria-label="Fermer la fiche">' +
     icon("close", 17) +
     "</button></div>" +
+    (p.tradition
+      ? '<aside class="traditionNotice" role="note"><strong><span aria-hidden="true">⚠</span> Figure ' +
+        esc(p.tradition) +
+        '</strong>La source fait référence à une tradition. La présence de cette figure dans l’arbre ne prouve pas une filiation historique.</aside>'
+      : "") +
     (summary ? '<p class="bio">' + esc(summary) + "</p>" : "") +
+    (p.suggestedName ? '<p class="bio"><strong>Nom suggéré · à confirmer</strong></p>' : "") +
+    (familyMember(p.id) && p.research?.length ? fold("familySources","Sources et incertitudes",
+      p.research.map(r=>'<div class="evidence"><b>'+esc(r.title)+'</b><small>'+esc(r.detail)+'</small>'+
+        (r.url?source(r.url,r.ref):"")+'</div>').join(""),p.research.length,true) : "") +
+    (inference?.value && !p.death
+      ? '<p class="bio">' + esc(inference.value) + " · Date inconnue</p>"
+      : "") +
     '<div class="personActions"><button id="compare" aria-label="Comparer deux personnes">' +
     icon("compare", 16) +
     "Comparer</button>" +
-    source(p.source || "https://www.wikidata.org/wiki/" + p.id, "Wikidata") +
+    (p.source
+      ? source(p.source, sourceName(p.source))
+      : /^Q[1-9]\d*$/.test(p.id)
+        ? source("https://www.wikidata.org/wiki/" + p.id, "Wikidata")
+        : "") +
     "</div>" +
     '<button id="discovery">Réseau Wikidata ↗</button>' +
     (identity ? '<div class="identityList">' + identity + "</div>" : "") +
@@ -1524,14 +2217,20 @@ function profile(p) {
             "</p>",
         )
       : "");
-  detail.querySelectorAll("details").forEach((el, i) => {
-    if (toggles[i] !== undefined) el.open = toggles[i];
+  foldKeys((el, key) => {
+    if (toggles.has(key)) el.open = toggles.get(key);
   });
   detail.scrollTop = prev;
   $("#dismiss").onclick = () => panel(false);
   $("#discovery").onclick = () => openWeb(p.id);
   $("#compare").onclick = () => search(true);
-  bindPortrait(p);
+  if(familyMember(p.id)){
+    for (const button of detail.querySelectorAll("[data-route]"))
+      button.onclick = () => { follow(false); compare(button.dataset.route); };
+    $("#portrait").disabled=true;
+    $("#portrait").title="Fiche privée";
+    $("#discovery").textContent="Réseau familial ↗";
+  }else bindPortrait(p);
 }
 let syncedView = null;
 function mergeEvents(previous, patch, g) {
@@ -1579,6 +2278,7 @@ function directoryRows(g, previous) {
     const isolated = !linked.has(p.id);
     old.push(
       p.isolated === isolated &&
+        p.tradition === value.tradition &&
         p.birth === value.birth &&
         p.death === value.death &&
         p.birthNote === value.birthNote &&
@@ -1780,6 +2480,8 @@ async function compare(to) {
     const g = await api("path", { a, b: to });
     if (!dialog.open) return;
     const n = g.people.length - 1;
+    const privatePath = !!familyMember(a) && !!familyMember(to);
+    const uncertain = g.links.some(e => e.inferred);
     modal(
       "Lien de parenté",
       n < 0
@@ -1789,7 +2491,10 @@ async function compare(to) {
             n +
             " lien" +
             (n > 1 ? "s" : "") +
-            (g.kinship
+            (privatePath
+              ? uncertain ? " · Chemin possible, à confirmer"
+                : g.links.some(e => e.kind === "cousin") ? " · Ascendance commune inconnue" : " · Chemin familial"
+              : g.kinship
               ? " · Degré de filiation " + g.kinship.degree
               : " · Degré de filiation inconnu") +
             "</p>" +
@@ -1801,7 +2506,7 @@ async function compare(to) {
                 g.common.map((p) => row(p)).join("") +
                 "</details>"
               : "") +
-            '<details class="route"><summary>Chemin et références</summary>' +
+            '<details class="route"' + (privatePath ? " open" : "") + '><summary>Chemin et références</summary>' +
             g.people
               .map(
                 (p, i) =>
@@ -1809,7 +2514,10 @@ async function compare(to) {
                     ? '<div class="split"><span class="muted">' +
                       esc(relation(g.links[i - 1], g.people[i - 1].id)) +
                       "</span>" +
-                      source(g.links[i - 1].source) +
+                      (privatePath
+                        ? '<span class="' + (g.links[i-1].inferred ? "kinWarning" : "muted") + '">' +
+                          esc((g.links[i-1].inferred ? "À confirmer · " : "") + (g.links[i-1].familyProof || "")) + "</span>"
+                        : source(g.links[i - 1].source)) +
                       "</div>"
                     : "") + row(p),
               )
@@ -1919,6 +2627,8 @@ function showHidden(badge) {
     "Proches de " + name,
     relatives
       .map((p) => {
+        if (p.masked && p.pendingIdentity)
+          return '<div class="row">Identité à vérifier</div>';
         if (p.masked)
           return '<div class="row" aria-label="Fiche privée">🔒</div>';
         const edges = graph.links.filter(
@@ -2282,7 +2992,7 @@ function node(p, x, y, k) {
         '<text fill="' +
         ink +
         '" font-size="15" font-weight="630" y="-4">' +
-        esc(cardLabel(p.name)) +
+    esc(cardLabel(p.name)) +
         "</text>" +
         '<text fill="' +
         (active ? "#d9ece2" : "#546f62") +
@@ -2304,6 +3014,7 @@ function node(p, x, y, k) {
     esc(p.name + " · " + life(p)) +
     "</title>" +
     body +
+    (k >= 0.25 ? traditionBadge(p, -26) : "") +
     "</g>"
   );
 }
@@ -2844,7 +3555,25 @@ if (saved) {
   if (tab === "map") loadWorld();
   delete window.ligneesView;
 }
-const stream = new EventSource("/api/events");
+let stream;
+async function connectReader(){
+vault=await api("family").catch(()=>null);
+if(lifecycle.signal.aborted)return;
+if(vault){
+  account=await accountCall("session").catch(()=>({}));
+  const rows=account.owner||account.localPreview?await accountCall("private").catch(()=>null):null;
+  if(lifecycle.signal.aborted)return;
+  installFamily(rows);
+  familyControls();
+  if((location.hash==="#famille" || (account.localPreview&&!requested&&!location.hash))&&!saved){
+    selected=familyPeople[0].id;
+    zoomToSelection=true;
+    follow(true);
+    panel(true);
+  }
+  familyPosition(selected);
+}
+stream = new EventSource("/api/events");
 stream.onmessage = (e) => update(JSON.parse(e.data));
 stream.onerror = () => setStatus("Reconnexion…", false);
 api("stats")
@@ -2852,10 +3581,13 @@ api("stats")
     if (!stats) update(data);
   })
   .catch(() => setStatus("Reconnexion…", false));
+}
+connectReader();
 // A local UI deployment must not navigate away from the current graph.
 let uiVersion,
   swapping = false;
 async function checkUI() {
+  if(familyOpen&&!account.localPreview)return;
   if (
     swapping ||
     dialog.open ||
@@ -2890,7 +3622,7 @@ async function checkUI() {
     };
     requestVersion++;
     lifecycle.abort();
-    stream.close();
+    stream?.close();
     observer.disconnect();
     cancelAnimationFrame(renderFrame);
     clearInterval(watchUI);
@@ -3698,7 +4430,9 @@ async function openWeb(id) {
       "</button> · " +
       n.adj.size +
       (n.adj.size === 1 ? " voisin · " : " voisins · ") +
-      source("https://www.wikidata.org/wiki/" + key, "Wikidata");
+      (/^Q[1-9]\d*$/.test(key)
+        ? source("https://www.wikidata.org/wiki/" + key, "Wikidata")
+        : "");
     $("#netPerson").onclick = () => {
       dialog.close();
       select(key);
@@ -3785,8 +4519,8 @@ async function openWeb(id) {
     { once: true },
   );
 }
-$("#totalStats").onclick = () => openMetrics("people");
-$("#relationsStats").onclick = () => openMetrics("links");
+$("#totalStats").onclick = () => familyList("people")||openMetrics("people");
+$("#relationsStats").onclick = () => familyList("links")||openMetrics("links");
 function openMetrics(kind) {
   const links = kind === "links";
   modal(
@@ -3971,14 +4705,17 @@ function openMetrics(kind) {
                 "</button>"
               : "") +
             (anonymousLinks
-              ? " · " + fmt(anonymousLinks) + " liens privés en plus"
+              ? " · " + fmt(anonymousLinks) + " liens anonymes en plus"
               : "")
-          : "fiches publiques" +
-            (anonymous ? " · " + fmt(anonymous) + " privées" : "") +
+          : (stats?.progress ? "fiches visibles" : "fiches publiques") +
+            (anonymous ? " · " + fmt(anonymous) + " anonymes" : "") +
             " · " +
             fmt(free) +
             " fiches libres dans l’arbre") +
         "</div>" +
+        (!links && stats?.progress
+          ? progressDetails(stats.progress, fmt)
+          : "") +
         reviewList +
         chart +
         '<div class="metricCols"><section><h3>' +

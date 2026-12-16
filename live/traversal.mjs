@@ -1,6 +1,6 @@
 // The source adapter supplies its own identity namespace and adjacency list.
 // Calls to next and finish belong inside short BEGIN IMMEDIATE transactions.
-export function traversal(db, source, owner) {
+export function traversal(db, source, owner, leaseSource = source) {
   db.exec(`
  CREATE TABLE IF NOT EXISTS walks(source TEXT,root TEXT,state TEXT,updated INTEGER,PRIMARY KEY(source,root));
  CREATE TABLE IF NOT EXISTS frontier(seq INTEGER PRIMARY KEY,source TEXT,root TEXT,id TEXT,depth INTEGER);
@@ -20,7 +20,7 @@ export function traversal(db, source, owner) {
   function lock(now) {
     const r = stmt(
       "INSERT INTO leases VALUES(?,?,?) ON CONFLICT(source) DO UPDATE SET owner=excluded.owner,expires=excluded.expires WHERE leases.expires<=? OR leases.owner=excluded.owner",
-    ).run(source, owner, now + 180, now);
+    ).run(leaseSource, owner, now + 180, now);
     if (!r.changes) throw Error("Source déjà réservée");
   }
   function next(seed, now = Math.floor(Date.now() / 1000)) {
@@ -53,7 +53,7 @@ export function traversal(db, source, owner) {
   }
   function finish(row, neighbors, state = "done") {
     if (
-      stmt("SELECT owner FROM leases WHERE source=?").get(source)?.owner !==
+      stmt("SELECT owner FROM leases WHERE source=?").get(leaseSource)?.owner !==
         owner ||
       current.get(source)?.seq !== row.seq
     )
@@ -75,7 +75,7 @@ export function traversal(db, source, owner) {
     next,
     finish,
     release: () =>
-      stmt("DELETE FROM leases WHERE source=? AND owner=?").run(source, owner),
+      stmt("DELETE FROM leases WHERE source=? AND owner=?").run(leaseSource, owner),
   };
 }
 export function familyOrder(db, id) {

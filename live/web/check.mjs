@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { liveServer } from "../server.mjs";
+import { initVisibility } from "../collect.mjs";
+import { traversal } from "../traversal.mjs";
 
 const demo = JSON.parse(
   await readFile(new URL("../../examples/demo.json", import.meta.url)),
@@ -164,6 +166,26 @@ try {
       expect(archive).toContain("GND 90000000002");
       expect(archive).toContain("à vérifier");
       expect(archive).not.toContain("Q90000000002");
+      const divergence = await page.evaluate(() => {
+        const el = document.createElement("div");
+        const rows = ["1812", "1813"].map((date) => ({
+          date,
+          value: date,
+          kind: "death",
+          time: { precision: 9 },
+          rank: "normal",
+        }));
+        el.innerHTML = eventLine(
+          "death",
+          "Décès",
+          [...rows, { ...rows[0], date: "1822", rank: "deprecated" }],
+          null,
+        );
+        return el.querySelector("summary").textContent;
+      });
+      expect(divergence).toContain("1812 ou 1813");
+      expect(divergence).toContain("Sources à comparer");
+      expect(divergence).not.toContain("1822");
       const placeReview = await page.evaluate(() => {
         const el = document.createElement("div");
         el.innerHTML = eventLine(
@@ -232,6 +254,43 @@ try {
           }));
         if (p.id === "iris")
           facts.push(
+            { kind: "gender", target: "Q6581072", value: "Féminin", source },
+            { kind: "given", value: "Iris", source },
+            {
+              kind: "archive",
+              label: "Prénom à vérifier",
+              value: "Deux graphies dans le registre fictif.",
+              localOnly: true,
+              reviewOf: source,
+              source,
+            },
+            {
+              kind: "given",
+              value: "Q91000000001",
+              target: "Q91000000001",
+              source,
+            },
+            { kind: "family", value: "Delmas", source },
+            {
+              kind: "family",
+              value: "Des Castels",
+              qualifiers: { P3831: [{ id: "Q1376230" }] },
+              source,
+            },
+            { kind: "language", value: "Français", target: "Q150", source },
+            {
+              kind: "religion",
+              value: "Conviction fictive",
+              date: "1932",
+              end: "1956",
+              source,
+            },
+            {
+              kind: "religion",
+              value: "Ancienne erreur",
+              rank: "deprecated",
+              source,
+            },
             ...["Adresse", "Ville"].map((value) => ({
               kind: "birthPlace",
               label: "Lieu de naissance",
@@ -256,6 +315,7 @@ try {
         last = people.pop();
       db.exec("BEGIN");
       people.forEach(add);
+      db.exec("UPDATE people SET description='ancêtre mythique de la vallée fictive' WHERE id='iris'");
       db.exec(
         "INSERT INTO links(a,b,kind,source,evidence) VALUES ('iris','lou','sibling','https://example.invalid/','[]')",
       );
@@ -266,6 +326,50 @@ try {
           ).run(e.from, e.to, e.kind, source, "[]");
       db.exec("COMMIT");
       await expect($("#detail h1")).toHaveText(people[0].name);
+      await expect($("#detail .traditionNotice")).toContainText("Figure mythique");
+      await expect($("#stage [data-id='iris'] .traditionBadge")).toBeVisible();
+      const field = (key) => $('#detail [data-fold="' + key + '"]');
+      await expect(field("given").locator("summary .inlineValues")).toHaveText(
+        "Iris",
+      );
+      await expect(
+        field("familyName").locator("summary .inlineValues"),
+      ).toHaveText("Delmas");
+      await expect(field("maiden").locator("summary")).toContainText(
+        "Nom de jeune fille",
+      );
+      await expect(field("maiden").locator("summary .inlineValues")).toHaveText(
+        "Des Castels",
+      );
+      const religion = $(
+        '#detail [data-fold="language"] + [data-fold="religion"]',
+      );
+      await expect(religion.locator(".inlineValues svg")).toBeVisible();
+      await expect(religion.locator("summary")).toContainText(
+        "Conviction fictive",
+      );
+      await expect(religion.locator("summary")).not.toContainText(
+        "Ancienne erreur",
+      );
+      await expect(religion.locator(".evidence")).toContainText("1932 – 1956");
+      await expect(religion.locator(".evidence a").first()).toHaveAttribute(
+        "href",
+        source,
+      );
+      await expect($("#detail .identityList")).not.toContainText(
+        "libellé en attente",
+      );
+      await expect($("#detail .identityList")).toContainText(
+        "Deux graphies dans le registre fictif.",
+      );
+      if (process.env.LIGNEES_TEST_SHOTS) {
+        await $("#detail").screenshot({
+          path: join(
+            process.env.LIGNEES_TEST_SHOTS,
+            "identity-" + width + ".png",
+          ),
+        });
+      }
       const metricRoute = "**/api/metrics*";
       await page.route(metricRoute, async (route) => {
         const response = await route.fetch();
@@ -304,8 +408,34 @@ try {
       ).toBe(true);
       await page.keyboard.press("Escape");
       await page.unroute(metricRoute);
+      initVisibility(db);
+      const walk = traversal(db, "wikidata:demo", "tester", "wikidata");
+      walk.finish(
+        walk.next(() => "Q101"),
+        ["Q102", "Q103"],
+      );
+      db.exec("insert into meta values('orderedSource','wikidata:demo')");
+      await expect($(".meter")).toHaveAttribute("aria-valuenow", "0");
       await $("#totalStats").click();
       await expect($("#metrics .contributions")).toContainText("Agent · demo");
+      await expect($(".visibilitySummary")).toContainText(
+        "0 fiches avec justificatif",
+      );
+      await expect($("#metrics")).toContainText("2 pistes familiales");
+      walk.finish(walk.next(), []);
+      await expect($("#metrics")).toContainText("1 piste familiale");
+      expect(
+        await $("dialog").evaluate((el) => el.scrollWidth <= el.clientWidth),
+      ).toBe(true);
+      if (process.env.LIGNEES_TEST_SHOTS)
+        await page.screenshot({
+          path: join(
+            process.env.LIGNEES_TEST_SHOTS,
+            "progress-" + width + ".png",
+          ),
+        });
+      walk.release();
+      db.exec("delete from meta where key='orderedSource'");
       await page.keyboard.press("Escape");
       await $("#queueHistory").click();
       await expect($("#branchPicks button").first()).toBeVisible();
@@ -393,6 +523,10 @@ try {
       await expect($("#latest")).toHaveText(last.name);
       await expect($("#detail")).toContainText(last.name);
       expect(await camera()).toEqual(before);
+      if (process.env.LIGNEES_TEST_SHOTS)
+        await page.screenshot({
+          path: join(process.env.LIGNEES_TEST_SHOTS, "tree-" + width + ".png"),
+        });
       await $("[data-tab=circle]").click();
       await expect($("#stage circle[data-id=iris]")).toBeVisible();
       await expect($("#stage [data-kind=sibling]")).toHaveCount(0);
@@ -819,12 +953,15 @@ try {
       expect(individual).toBeGreaterThan(0);
       expect(individual).toBeLessThanOrEqual(3000);
       // Keep local runs light. Run the larger connected tree once on the CI runner.
+      // The general solver groups the overview only above 15 000 people.
       const size =
-        width === 1280 &&
-        (process.env.GITHUB_ACTIONS === "true" ||
-          process.env.LIGNEES_TEST_MILLION === "1")
-          ? 1000000
-          : 100000;
+        process.env.LIGNEES_TEST_LIGHT === "1"
+          ? 20000
+          : width === 1280 &&
+              (process.env.GITHUB_ACTIONS === "true" ||
+                process.env.LIGNEES_TEST_MILLION === "1")
+            ? 1000000
+            : 100000;
       await page.evaluate((size) => {
         function family(n) {
           const people = Array.from({ length: n }, (_, i) => ({
@@ -939,7 +1076,7 @@ try {
             );
           }
           graph = { people, links };
-          selected = "s99998";
+          selected = "s" + (people.length - 2);
           tab = "tree";
           zoomToSelection = false;
           window.layoutStart = performance.now();
@@ -961,7 +1098,7 @@ try {
         }));
         console.log("Unions multiples", stats);
         expect(stats.failedWorker).toBe(false);
-        expect(stats.count).toBe(100000);
+        expect(stats.count).toBe(Math.min(100000, size));
         await page.evaluate(() => {
           const point = packed.points.get(selected);
           fit = false;
@@ -969,7 +1106,8 @@ try {
           draw();
         });
         await page.waitForFunction(
-          () => !renderFrame && stage.querySelector('[data-id="s99998"]'),
+          () =>
+            !renderFrame && stage.querySelector('[data-id="' + selected + '"]'),
         );
         const paths = await $("#stage path").count();
         expect(paths).toBeGreaterThan(0);

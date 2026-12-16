@@ -1,3 +1,4 @@
+import { excluded, visibility } from "./eligibility.mjs";
 import { dateVocabulary, dateNotes } from "./date.mjs";
 import { campaignKey } from "./campaign.mjs";
 import { familyIndex, relationVocabulary, gndRelative } from "./quality.mjs";
@@ -33,43 +34,6 @@ function insert(db, table, keys) {
       ")",
   );
   return (row) => put.run(...keys.split(",").map((k) => row[k] ?? null));
-}
-function excluded(db) {
-  return new Set(
-    db
-      .prepare(
-        "select id from protected_people union select id from review where reason='identity'",
-      )
-      .all()
-      .map((row) => row.id),
-  );
-}
-// A backup can predate the visibility registry. The current proof must cover
-// the same revision in both the working database and the exported edition.
-function visibility(current, blocked) {
-  requireSafe(
-    current
-      .prepare(
-        "select 1 from sqlite_master where type='table' and name='visibility_proofs'",
-      )
-      .get(),
-  );
-  const proofs = new Map();
-  for (const { id, source, basis } of current
-    .prepare(
-      "select p.id,p.source,v.basis from people p left join visibility_proofs v on p.id=v.id and p.source=v.source and v.checked between 1 and unixepoch()",
-    )
-    .iterate()) {
-    if (
-      !blocked.has(id) &&
-      revision.test(source) &&
-      (["P570", "P569", "P1317", "P2031"].includes(basis) ||
-        /^https:\/\/[a-z0-9-]+\.wikipedia\.org\/wiki\/[^?#\s]+$/.test(basis))
-    )
-      proofs.set(id, source);
-    else blocked.add(id);
-  }
-  return proofs;
 }
 function publicLeads(current, proofs) {
   const validated = new Set();
@@ -187,6 +151,8 @@ export function snapshot(src, out, current = src) {
     const original = JSON.parse(p.facts);
     const placesAllowed = historicBasis(p, original);
     for (const raw of original) {
+      if (raw.localOnly || raw.kind === "religion" || raw.property === "P140")
+        continue;
       if (!placesAllowed && privatePlace(raw)) continue;
       const {
         kind,

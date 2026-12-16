@@ -129,6 +129,18 @@ header {
 .brand svg {
   stroke-width: 2.6 !important;
 }
+.familyAccess {display:flex;gap:4px;flex-wrap:wrap}
+#stage [data-locked][aria-current] > rect {fill:#e2f5e9;stroke:var(--pine);stroke-width:3}
+.accountForm,.accountForm label,.accountForm section {display:grid;gap:10px;overflow-wrap:anywhere;min-width:0}
+.accountForm {padding:16px 0;max-width:480px;margin:auto}
+.accountForm :is(input,textarea,button,select){border-radius:8px;padding:10px;border:1px solid var(--line);font:inherit;width:100%;min-width:0}
+.accountForm button{background:var(--pine);color:white;justify-content:center}
+.accountForm button[data-action]{background:var(--paper);color:var(--pine)}
+.accountForm output{color:#982b12}
+.accountForm section{padding:10px;border-bottom:1px solid var(--line)}
+.accountForm small{color:var(--muted)}
+.familyAccess button {font-size:13px;border:1px solid var(--line);border-radius:8px;padding:7px;color:var(--pine)}
+@media(max-width:1100px){header:has(.familyAccess) #state{display:none}.familyAccess button{padding:4px;font-size:12px}}
 nav {
   height: 100%;
   gap: 12px;
@@ -1023,6 +1035,14 @@ details summary {
   color: #924318;
   font-size: 12px;
 }
+.kinRoute {
+  grid-column: 1 / -1;
+  justify-self: start;
+  margin: 0 0 8px 40px;
+  color: #15594c;
+  font-size: 12px;
+  text-decoration: underline;
+}
 .kinProof summary {
   justify-content: center;
   min-height: 32px;
@@ -1107,6 +1127,33 @@ details summary {
   text-overflow: ellipsis;
   white-space: nowrap;
   display: block;
+}
+.compactField:is([data-fold="maiden"], [data-fold="religion"]) .inlineValues {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.compactField[data-fold="maiden"] .fieldTitle {
+  text-wrap: balance;
+}
+.belief {
+  display: grid;
+  grid-template-columns: 21px minmax(0, 1fr);
+  gap: 4px;
+}
+.belief + .belief {
+  margin-top: 5px;
+}
+.belief small {
+  display: block;
+  color: #536c62;
+  font-weight: 400;
+}
+.belief svg {
+  color: #17634f;
+  justify-self: center;
+}
+.visibilitySummary {
+  margin-block: 0.6em;
 }
 .lang {
   display: inline-flex;
@@ -1513,4 +1560,23 @@ dialog:has(#metrics) {
 }
 .reviewNav button:disabled {
   opacity: 0.45;
+}
+.traditionNotice {
+  margin: 12px 0;
+  padding: 11px 14px;
+  border-left: 4px solid #b05b09;
+  border-radius: 6px;
+  background: #fff2d6;
+  color: #61330b;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.traditionNotice strong {
+  display: block;
+  font-size: 16px;
+  margin-bottom: 4px;
+}
+.row .info .traditionLabel {
+  color: #874400;
+  font-weight: 650;
 }
