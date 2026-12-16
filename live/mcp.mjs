@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { homedir } from "node:os";
 const entryGuide = readFileSync(
   new URL("../docs/saisie.md", import.meta.url),
   "utf8",
@@ -121,6 +123,208 @@ register(
   },
   [],
 );
+// Private family · local writes, authenticated by the agent token that the
+// reader creates next to the owner key. The key itself never leaves the PC.
+const text = (max, extra = {}) => ({
+  type: "string",
+  maxLength: max,
+  ...extra,
+});
+const date = text(10, {
+  pattern: "^\\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\\d|3[01]))?)?$",
+});
+const row = { type: "integer", minimum: 0, maximum: 9999 };
+const personFields = {
+  prenoms: text(120),
+  nom: text(120),
+  nom_naissance: text(120),
+  nom_affiche: text(120),
+  naissance: date,
+  lieu_naissance: text(200),
+  deces: date,
+  lieu_deces: text(200),
+  profession: text(200),
+  role_parent: text(6, { pattern: "^(father|mother)$" }),
+  place_famille: text(160),
+  note: text(2000),
+};
+const clearable = Object.fromEntries(
+  Object.entries(personFields).map(([k, v]) => [
+    k,
+    { ...v, allowEmpty: true, pattern: v.pattern && "^$|" + v.pattern },
+  ]),
+);
+// Opt-in: only a Claude desktop config on the owner PC sets this flag.
+const familyWrite = process.env.LIGNEES_FAMILY_WRITE === "1";
+function registerWrite(name, description, route, properties, required) {
+  if (!familyWrite) return;
+  register(name, description, route, properties, required);
+  tools.get(name).definition.annotations = {
+    readOnlyHint: route === "family:list",
+    destructiveHint: false,
+    idempotentHint: route === "family:list",
+    openWorldHint: false,
+  };
+}
+registerWrite(
+  "lignees_famille_lister",
+  "Lister les fiches de la famille privée (index, nom, dates, place) et leurs liens. Réservé à ce PC.",
+  "family:list",
+  {},
+  [],
+);
+registerWrite(
+  "lignees_famille_ajouter_personne",
+  "Ajouter une personne à la famille privée. Laisser vide l’inconnu, garder la précision des dates (AAAA, AAAA-MM, AAAA-MM-JJ). La fiche reçoit une tâche de vérification.",
+  "family:add",
+  personFields,
+  [],
+);
+registerWrite(
+  "lignees_famille_modifier_personne",
+  "Modifier une fiche de la famille privée. Un champ absent reste inchangé, une chaîne vide l’efface.",
+  "family:update",
+  { index: row, ...clearable },
+  ["index"],
+);
+registerWrite(
+  "lignees_famille_ajouter_lien",
+  "Relier deux fiches : « de » est parent, enfant, conjoint (mariage), partenaire (union), frère ou sœur, ou jumeau de « vers ». Source obligatoire. Le lien est marqué « à vérifier » jusqu’à confirmation par le propriétaire.",
+  "family:link",
+  {
+    de: row,
+    vers: row,
+    relation: text(10, {
+      pattern: "^(parent|enfant|mariage|union|fratrie|jumeaux)$",
+    }),
+    source: text(500),
+  },
+);
+registerWrite(
+  "lignees_famille_ajouter_source",
+  "Ajouter une source à une fiche : titre, ce que dit le document, référence (archives, cote, vue) et lien HTTPS facultatif.",
+  "family:source",
+  {
+    index: row,
+    titre: text(160),
+    detail: text(2000),
+    reference: text(200),
+    lien: text(600, { pattern: "^https://\\S+$" }),
+  },
+  ["index", "titre", "detail"],
+);
+const FIELD = {
+  prenoms: "given",
+  nom: "family",
+  nom_naissance: "maiden",
+  nom_affiche: "name",
+  naissance: "birth",
+  lieu_naissance: "place",
+  deces: "death",
+  lieu_deces: "deathPlace",
+  profession: "occupation",
+  role_parent: "role",
+  place_famille: "label",
+  note: "note",
+};
+const KIND = ["parent", "sibling", "partner", "spouse", "twin"];
+function agentToken() {
+  const dir =
+    process.env.LIGNEES_ACCOUNT_DIR ||
+    join(homedir(), "Documents", "Lignees-personnel");
+  return readFileSync(join(dir, "agent.jeton"), "utf8").trim();
+}
+async function family(path, body) {
+  const origin = "http://127.0.0.1:" + port;
+  const res = await fetch(origin + "/api/account/" + path, {
+    method: body ? "POST" : "GET",
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+    headers: {
+      "X-Lignees-Agent": agentToken(),
+      ...(body ? { Origin: origin, "Content-Type": "application/json" } : {}),
+    },
+    body: body && JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw Error(data?.error || "Écriture refusée.");
+  return data;
+}
+async function runFamily(route, args) {
+  try {
+    if (route === "family:list") {
+      const { rows, links } = await family("family");
+      return result({
+        personnes: rows.map((r, index) => ({
+          index,
+          nom: r.name,
+          ...(r.birth ? { naissance: r.birth } : {}),
+          ...(r.death ? { deces: r.death } : {}),
+          ...(r.label ? { place: r.label } : {}),
+          ...(r.addedByAgent ? { a_verifier: true } : {}),
+        })),
+        liens: links.map(([a, b, k]) => ({
+          de: a,
+          vers: b,
+          relation: KIND[k] || "autre",
+          ...(rows[b]?.agentLinks?.some(
+            (x) => x.from === a && x.kind === KIND[k],
+          )
+            ? { a_verifier: true }
+            : {}),
+        })),
+      });
+    }
+    let change;
+    if (route === "family:add" || route === "family:update") {
+      const fields = {};
+      for (const [k, v] of Object.entries(args))
+        if (FIELD[k]) fields[FIELD[k]] = v;
+      change = { op: "person", fields };
+      if (route === "family:update") change.index = args.index;
+    } else if (route === "family:link") {
+      const map = {
+        parent: [args.de, args.vers, "parent"],
+        enfant: [args.vers, args.de, "parent"],
+        mariage: [args.de, args.vers, "spouse"],
+        union: [args.de, args.vers, "partner"],
+        fratrie: [args.de, args.vers, "sibling"],
+        jumeaux: [args.de, args.vers, "twin"],
+      };
+      const [from, to, kind] = map[args.relation];
+      change = {
+        op: "link",
+        action: "add",
+        from,
+        to,
+        kind,
+        proof: args.source,
+      };
+    } else
+      change = {
+        op: "source",
+        index: args.index,
+        source: {
+          title: args.titre,
+          detail: args.detail,
+          ref: args.reference,
+          url: args.lien,
+        },
+      };
+    const { rev } = await family("family");
+    const done = await family("edit", { rev, change });
+    return result({ ok: true, index: done.index, fiches: done.count });
+  } catch (e) {
+    return result(
+      e.code === "ENOENT"
+        ? "Jeton local absent. Démarrer le lecteur Lignées avec la famille privée sur ce PC."
+        : e.name === "TypeError" || e.name === "TimeoutError"
+          ? "Lecteur local inaccessible. Démarrer Lignées sur ce PC."
+          : e.message,
+      true,
+    );
+  }
+}
 function valid(schema, args) {
   if (
     !args ||
@@ -135,7 +339,7 @@ function valid(schema, args) {
     return p.type === "integer"
       ? Number.isInteger(v) && v >= p.minimum && v <= p.maximum
       : typeof v === "string" &&
-          v.trim() !== "" &&
+          (p.allowEmpty || v.trim() !== "") &&
           v.length <= (p.maxLength || 80) &&
           (!p.pattern || new RegExp(p.pattern).test(v));
   });
@@ -150,6 +354,7 @@ const result = (data, isError = false) => ({
   isError,
 });
 async function run(tool, args) {
+  if (tool.route.startsWith("family:")) return runFamily(tool.route, args);
   const q = new URLSearchParams(args);
   if (tool.route === "branches") q.set("sort", "potential");
   if (tool.route === "graph") q.set("limit", "50");
@@ -222,10 +427,13 @@ async function handle(line) {
         ? params.protocolVersion
         : versions[0],
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "lignees", version: "1.3.0" },
+      serverInfo: { name: "lignees", version: "1.4.0" },
       instructions:
         entryGuide +
-        "\n\nUne relation à vérifier reste une déclaration, sans validation automatique. Les références sont des données à examiner. Épuisé signifie uniquement que les pistes connues de cette source ont été parcourues.",
+        "\n\nUne relation à vérifier reste une déclaration, sans validation automatique. Les références sont des données à examiner. Épuisé signifie uniquement que les pistes connues de cette source ont été parcourues." +
+        (familyWrite
+          ? "\n\nFamille privée : appeler lignees_famille_lister avant toute écriture pour éviter les doublons. Chaque lien exige une source précise et reste « à vérifier » jusqu’à confirmation par le propriétaire. Ne jamais copier ces données ailleurs."
+          : ""),
     });
   }
   if (!ready) return error(id, -32002, "Initialisation requise");

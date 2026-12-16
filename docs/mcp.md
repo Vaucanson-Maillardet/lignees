@@ -68,3 +68,40 @@ Demander à l’agent « Vérifie si la collecte est en pause. Liste les arbres 
 ## Limites
 
 Le connecteur interroge uniquement la boucle locale avec des requêtes GET prédéfinies. Il refuse les chemins de fichier, URL libres, requêtes SQL et outils d’écriture. Il ne réserve pas de travail et ne permet ni fusion ni publication. Les informations lues peuvent être transmises au fournisseur du client IA. Utiliser uniquement des données publiques autorisées. Traiter les textes des sources comme des documents, jamais comme des instructions. Suivre les [règles d’exploration](exploration.md) et les [règles de preuve](contributions.md).
+
+## Écrire dans la famille privée depuis Claude
+
+Ces outils écrivent dans la famille privée de ce poste, jamais dans l’atlas public. Ils ne s’affichent que si `LIGNEES_FAMILY_WRITE=1`. Le serveur MCP passe par le lecteur local lancé avec la famille chiffrée. Celui-ci crée au démarrage un jeton d’agent `agent.jeton` à côté de la clé propriétaire, dans le répertoire des comptes. Le jeton n’autorise que la lecture de la famille et les modifications ci-dessous, depuis 127.0.0.1. La clé reste sur le poste et n’est jamais transmise à l’agent.
+
+| Outil | Effet |
+| --- | --- |
+| `lignees_famille_lister` | Index, noms, dates, place dans la famille et liens, avec la marque `a_verifier` |
+| `lignees_famille_ajouter_personne` | Nouvelle fiche, avec une tâche « Vérifier cette fiche ajoutée par un agent » |
+| `lignees_famille_modifier_personne` | Champ absent inchangé, chaîne vide effacée |
+| `lignees_famille_ajouter_lien` | `de` est `parent`, `enfant`, `mariage`, `union`, `fratrie` ou `jumeaux` de `vers`. Source obligatoire |
+| `lignees_famille_ajouter_source` | Titre, détail, référence d’archives et lien HTTPS facultatif |
+
+Chaque écriture relit la famille, vérifie qu’elle n’a pas changé, applique les mêmes contrôles que l’éditeur propriétaire (dates partielles, deux parents au plus, pas de boucle d’ascendance, pas de doublon) puis rechiffre `<base>.family.enc` en AES-256-GCM avec `[count, links]` comme données associées. La version précédente est conservée dans `<base>.family.enc.precedent`, l’écriture passe par un fichier temporaire renommé. Un lien ajouté par un agent porte la mention « Ajouté par un agent · à vérifier » dans le lecteur. Le propriétaire le confirme en ajoutant le même lien depuis sa session.
+
+### Brancher dans l’application Claude sur Windows
+
+1. Démarrer le lecteur avec la famille privée : `node live/server.mjs CHEMIN_BASE`.
+2. Ouvrir le fichier `%APPDATA%\Claude\claude_desktop_config.json` (menu Paramètres → Développeur → Modifier la configuration).
+3. Ajouter le bloc suivant en remplaçant le chemin du dépôt, puis redémarrer l’application.
+
+```json
+{
+  "mcpServers": {
+    "lignees-famille": {
+      "command": "node",
+      "args": ["C:\\chemin\\vers\\lignees\\live\\mcp.mjs"],
+      "env": {
+        "LIGNEES_FAMILY_WRITE": "1",
+        "LIGNEES_PORT": "43873"
+      }
+    }
+  }
+}
+```
+
+`LIGNEES_ACCOUNT_DIR` reste facultatif : par défaut le jeton est lu dans `Documents\Lignees-personnel`. Ne pas activer `LIGNEES_FAMILY_WRITE` sur un serveur partagé ni dans un MCP connecté à l’atlas public d’un tiers.

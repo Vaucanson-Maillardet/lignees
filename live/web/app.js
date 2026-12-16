@@ -152,7 +152,9 @@ function installFamily(rows) {
       masked: !row,
       birth: row?.birth,
       death: row?.death,
-      description: row ? row.label + " · " + row.note : "Identité protégée",
+      description: row ? [row.label, row.note].filter(Boolean).join(" · ") : "Identité protégée",
+      familyLabel: row?.label,
+      familyNote: row?.note,
       research: row?.research,
       tasks: row?.tasks || [],
       addedAt: row?.addedAt,
@@ -177,6 +179,8 @@ function installFamily(rows) {
     familyProof: rows ? rows[b].proofByPerson?.[a] || "Témoignage familial" : undefined,
     kind: k===0 && rows?.[b]?.adoptiveFrom?.includes(a) ? "adoptive" :
       ["parent", "sibling", "partner", "spouse", "twin", "grandparent"][k],
+    ...(rows?.[b]?.agentLinks?.some(x=>x.from===a && x.kind===["parent","sibling","partner","spouse","twin"][k])
+      ? {warning:"Ajouté par un agent · à vérifier"} : {}),
   }));
   rows?.forEach((row,b)=>{
     for (const a of new Set(row.godfathers || [])) {
@@ -310,6 +314,92 @@ function restartAccount() {
   accountChannel?.postMessage("refresh");
   location.reload();
 }
+
+// Access screen · split layout inspired by the MENA Oceans account page.
+const ACCESS_LEAD = {
+  login: "Retrouvez votre arbre privé, vos fiches et vos sources sur ce poste.",
+  register: "Un compte permet de demander un rattachement à l’arbre familial.",
+  setup: "Choisissez le mot de passe qui ouvrira l’édition de votre arbre.",
+  recover: "Votre clé propriétaire permet de définir un nouveau mot de passe.",
+};
+function accessScreen(mode, title, formHtml) {
+  if (dialog.open) dialog.close();
+  dialog.innerHTML = "";
+  $("#accessScreen")?.remove();
+  const screen = document.createElement("div");
+  screen.id = "accessScreen";
+  screen.setAttribute("role", "dialog");
+  screen.setAttribute("aria-modal", "true");
+  screen.setAttribute("aria-labelledby", "accessTitle");
+  screen.innerHTML =
+    '<aside class="accessPoster" aria-hidden="true">' +
+    '<svg viewBox="0 0 400 520" preserveAspectRatio="xMidYMid slice"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">' +
+    '<path d="M40 460H120M120 460V380M120 380H220M120 380V300M220 380V300M120 300H60M120 300H170M220 300H270M220 300V220M270 300H340M220 220H150M220 220H300M150 220V140M300 220V140M150 140H90M150 140H200M300 140H250M300 140H360"/>' +
+    "</g><g fill=\"currentColor\">" +
+    [[120,460],[120,380],[220,380],[120,300],[220,300],[60,300],[170,300],[270,300],[340,300],[220,220],[150,220],[300,220],[150,140],[300,140],[90,140],[200,140],[250,140],[360,140]]
+      .map(([x, y]) => '<circle cx="' + x + '" cy="' + y + '" r="5"/>').join("") +
+    "</g></svg>" +
+    '<p class="accessBrand">Lignées</p>' +
+    '<p class="accessCaption">Votre arbre,<span>vos preuves, sur votre ordinateur.</span></p></aside>' +
+    '<section class="accessEntry"><button type="button" class="accessBack" data-close>' +
+    '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2"/></svg>Revenir à l’atlas</button>' +
+    '<div class="accessBody"><h1 id="accessTitle" tabindex="-1">' + esc(title) + "</h1><p>" + esc(ACCESS_LEAD[mode]) + "</p>" +
+    formHtml +
+    '</div><p class="accessLegal">Les mots de passe sont dérivés sur ce poste. Aucune donnée familiale ne quitte votre ordinateur.</p></section>';
+  document.body.append(screen);
+  document.documentElement.classList.add("accessOpen");
+  const close = () => {
+    screen.remove();
+    document.documentElement.classList.remove("accessOpen");
+    $("#accessFamily")?.focus();
+  };
+  screen.querySelector("[data-close]").onclick = close;
+  screen.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") close();
+  });
+  // Show and hide each password separately; paste and managers stay allowed.
+  screen.querySelectorAll('input[type="password"]').forEach((input) => {
+    const wrap = document.createElement("span");
+    wrap.className = "secret";
+    input.replaceWith(wrap);
+    const eye = document.createElement("button");
+    eye.type = "button";
+    eye.className = "eye";
+    eye.setAttribute("aria-label", "Afficher le mot de passe");
+    eye.setAttribute("aria-pressed", "false");
+    eye.innerHTML = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';
+    eye.onclick = () => {
+      const shown = input.type === "text";
+      input.type = shown ? "password" : "text";
+      eye.setAttribute("aria-pressed", String(!shown));
+      eye.setAttribute("aria-label", shown ? "Afficher le mot de passe" : "Masquer le mot de passe");
+    };
+    wrap.append(input, eye);
+  });
+  const pass = screen.querySelector("#pass"), confirm = screen.querySelector("#confirmPass");
+  if (pass && confirm) {
+    const rules = document.createElement("ul");
+    rules.className = "rules";
+    rules.setAttribute("aria-live", "polite");
+    confirm.closest("label").after(rules);
+    const tick = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>',
+      cross = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>';
+    const check = () => {
+      const items = [
+        [pass.value.trim().length >= 12, "12 caractères au moins"],
+        [pass.value.length <= 256, "256 caractères au plus"],
+        [!!pass.value && pass.value === confirm.value, "Confirmation identique"],
+      ];
+      rules.innerHTML = items
+        .map(([ok, t]) => '<li class="' + (ok ? "ok" : "") + '">' + (ok ? tick : cross) + "<span>" + t + "<span class=\"sr\">" + (ok ? " · respecté" : " · à compléter") + "</span></span></li>")
+        .join("");
+    };
+    pass.addEventListener("input", check);
+    confirm.addEventListener("input", check);
+    check();
+  }
+  screen.querySelector("#accessTitle").focus();
+}
 async function accountPanel(mode = account.name ? "home" : "login") {
   const owner = account.owner;
   const btn = (action, title) =>
@@ -390,12 +480,15 @@ async function accountPanel(mode = account.name ? "home" : "login") {
           )
         : btn(account.name ? "home" : "login", "Retour"));
   }
-  modal(
-    titles[mode],
-    '<form class="accountForm">' +
-      content +
-      '<output role="alert"></output></form>',
-  );
+  const formHtml =
+    '<form class="accountForm">' + content + '<output role="alert"></output></form>';
+  if (["login", "register", "setup", "recover"].includes(mode))
+    accessScreen(mode, titles[mode], formHtml);
+  else {
+    $("#accessScreen")?.remove();
+    document.documentElement.classList.remove("accessOpen");
+    modal(titles[mode], formHtml);
+  }
   const form = $(".accountForm"),
     error = form.querySelector("output");
   let working = false;
@@ -541,6 +634,139 @@ async function accountPanel(mode = account.name ? "home" : "login") {
     error.textContent = e.message;
   }
 }
+
+// Owner editing · every change is validated and sealed again on this PC.
+const OWNER_KINDS = {
+  parent: "Parent de",
+  child: "Enfant de",
+  spouse: "Mariage avec",
+  partner: "Union avec",
+  sibling: "Frère ou sœur de",
+  twin: "Jumeau ou jumelle de",
+};
+const ownerIndex = (id) => Number(String(id).slice(4));
+async function ownerSave(change, reselect) {
+  const state = await accountCall("family");
+  const done = await accountCall("edit", { rev: state.rev, change });
+  sessionStorage.setItem(
+    "lignees-reselect",
+    reselect ?? familyId(done.index),
+  );
+  location.reload();
+}
+function ownerField(id, label, value = "", attrs = "") {
+  return (
+    '<label for="' + id + '">' + label +
+    '<input id="' + id + '" value="' + esc(value || "") + '" ' + attrs + "></label>"
+  );
+}
+function ownerEditor(kind, id) {
+  const p = id ? familyMember(id) : null;
+  const row = p
+    ? Object.fromEntries(p.facts.map((f) => [f.kind, f.value]))
+    : {};
+  const date = 'pattern="\\d{4}(-\\d{2}(-\\d{2})?)?" inputmode="numeric" placeholder="AAAA, AAAA-MM ou AAAA-MM-JJ"';
+  let body = "", title = "";
+  if (kind === "person") {
+    title = p ? "Modifier · " + p.name : "Ajouter une personne";
+    const label = p?.familyLabel || "", note = p?.familyNote || "";
+    body =
+      '<div class="ownerGrid">' +
+      ownerField("oGiven", "Prénoms", row.given, 'autocomplete="off" maxlength="120"') +
+      ownerField("oFamily", "Nom de famille", row.family, 'autocomplete="off" maxlength="120"') +
+      ownerField("oMaiden", "Nom de naissance", row.maiden, 'maxlength="120"') +
+      ownerField("oName", "Nom affiché", p?.name, 'maxlength="120" placeholder="Déduit des prénoms et du nom"') +
+      ownerField("oBirth", "Naissance", p?.birth, date) +
+      ownerField("oPlace", "Lieu de naissance", row.birthPlace, 'maxlength="200"') +
+      ownerField("oDeath", "Décès", p?.death, date) +
+      ownerField("oDeathPlace", "Lieu de décès", row.deathPlace, 'maxlength="200"') +
+      ownerField("oJob", "Profession", row.occupation, 'maxlength="200"') +
+      '<label for="oRole">Rôle de parent<select id="oRole"><option value="">Non précisé</option><option value="father"' +
+      (p?.familyRole === "father" ? " selected" : "") + '>Père</option><option value="mother"' +
+      (p?.familyRole === "mother" ? " selected" : "") + ">Mère</option></select></label>" +
+      "</div>" +
+      ownerField("oLabel", "Place dans la famille", label, 'maxlength="160" placeholder="Arrière-grand-père paternel"') +
+      '<label for="oNote">Note<textarea id="oNote" rows="3" maxlength="2000">' + esc(note) + "</textarea></label>" +
+      "<small>Laissez vide ce qui est inconnu. Une date partielle garde sa précision.</small>";
+  } else if (kind === "link") {
+    title = "Ajouter un lien · " + p.name;
+    const others = familyPeople
+      .filter((x) => x.id !== id && !x.masked)
+      .map((x) => '<option value="' + x.id + '">' + esc(x.name) + (x.birth ? " · " + esc(x.birth.slice(0, 4)) : "") + "</option>")
+      .join("");
+    body =
+      '<p class="ownerLead">' + esc(p.name) + " est…</p>" +
+      '<label for="oKind">Relation<select id="oKind">' +
+      Object.entries(OWNER_KINDS).map(([k, v]) => '<option value="' + k + '">' + v + "</option>").join("") +
+      "</select></label>" +
+      '<label for="oOther">Autre personne<select id="oOther" required><option value="">Choisir une fiche</option>' + others + "</select></label>" +
+      '<label for="oProof">Source du lien<textarea id="oProof" rows="3" maxlength="500" placeholder="Acte, cote, témoignage…"></textarea></label>' +
+      "<small>Un lien sans acte reste une hypothèse. Indiquez-le dans la source.</small>";
+  } else {
+    title = "Ajouter une source · " + p.name;
+    body =
+      ownerField("oTitle", "Titre", "", 'required maxlength="160" placeholder="Mariage · acte n° 6"') +
+      '<label for="oDetail">Ce que dit la source<textarea id="oDetail" rows="4" required maxlength="2000"></textarea></label>' +
+      ownerField("oRef", "Référence", "", 'maxlength="200" placeholder="Archives, cote, vue"') +
+      ownerField("oUrl", "Lien", "", 'type="url" pattern="https://.*" maxlength="600" placeholder="https://"');
+  }
+  modal(
+    title,
+    '<form class="ownerForm" novalidate>' + body +
+      '<p class="ownerError" role="alert" tabindex="-1"></p>' +
+      '<div class="ownerButtons"><button type="button" class="ghost" data-cancel>Annuler</button>' +
+      '<button type="submit" class="primary">Enregistrer</button></div></form>',
+  );
+  const form = $(".ownerForm"),
+    error = form.querySelector(".ownerError"),
+    v = (x) => form.querySelector("#" + x)?.value ?? "";
+  form.querySelector("[data-cancel]").onclick = () => dialog.close();
+  form.querySelector("input,select,textarea")?.focus();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    error.textContent = "";
+    const bad = [...form.elements].find((el) => el.willValidate && !el.checkValidity());
+    if (bad) {
+      error.textContent = (bad.labels?.[0]?.firstChild?.textContent || "Champ") + " · " + bad.validationMessage;
+      bad.focus();
+      return;
+    }
+    const submit = form.querySelector("[type=submit]");
+    submit.disabled = true;
+    submit.textContent = "Enregistrement…";
+    try {
+      if (kind === "person")
+        await ownerSave({
+          op: "person",
+          index: p ? ownerIndex(id) : undefined,
+          fields: {
+            given: v("oGiven"), family: v("oFamily"), maiden: v("oMaiden"),
+            name: v("oName"), birth: v("oBirth"), place: v("oPlace"),
+            death: v("oDeath"), deathPlace: v("oDeathPlace"), occupation: v("oJob"),
+            role: v("oRole"), label: v("oLabel"), note: v("oNote"),
+          },
+        });
+      else if (kind === "link") {
+        const k = v("oKind"), me = ownerIndex(id), other = ownerIndex(v("oOther"));
+        const [from, to] = k === "parent" ? [me, other] : k === "child" ? [other, me] : [me, other];
+        await ownerSave(
+          { op: "link", action: "add", from, to, kind: k === "child" ? "parent" : k, proof: v("oProof") },
+          id,
+        );
+      } else
+        await ownerSave({
+          op: "source",
+          index: ownerIndex(id),
+          source: { title: v("oTitle"), detail: v("oDetail"), ref: v("oRef"), url: v("oUrl") },
+        });
+    } catch (err) {
+      error.textContent = err.message;
+      error.focus();
+      submit.disabled = false;
+      submit.textContent = "Enregistrer";
+    }
+  };
+}
 function familyControls() {
   const controls = document.createElement("div");
   controls.className = "familyAccess";
@@ -558,6 +784,17 @@ function familyControls() {
     $("#accessFamily").title="Aperçu familial local actif";
   }
   $("#accessFamily").textContent = account.name ? "Mon compte" : "Connexion";
+  if (account.owner) {
+    const add = document.createElement("button");
+    add.id = "ownerAdd";
+    add.textContent = "Ajouter une personne";
+    add.onclick = () => ownerEditor("person");
+    controls.append(add);
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-owner]");
+    if (b && account.owner) ownerEditor(b.dataset.owner, b.dataset.id);
+  }, { signal: lifecycle.signal });
   $("#accessFamily").onclick = () => accountPanel();
   accountChannel = new BroadcastChannel("lignees-account");
   accountChannel.onmessage = () => location.reload();
@@ -2172,6 +2409,11 @@ function profile(p) {
         ? source("https://www.wikidata.org/wiki/" + p.id, "Wikidata")
         : "") +
     "</div>" +
+    (account.owner && familyMember(p.id)
+      ? '<div class="ownerActions" role="group" aria-label="Modifier l’arbre"><button type="button" class="ownerAction" data-owner="person" data-id="' + p.id + '">Modifier la fiche</button>' +
+        '<button type="button" class="ownerAction" data-owner="link" data-id="' + p.id + '">Ajouter un lien</button>' +
+        '<button type="button" class="ownerAction" data-owner="source" data-id="' + p.id + '">Ajouter une source</button></div>'
+      : "") +
     '<button id="discovery">Réseau Wikidata ↗</button>' +
     (identity ? '<div class="identityList">' + identity + "</div>" : "") +
     (lives || resting
@@ -3565,7 +3807,14 @@ if(vault){
   if(lifecycle.signal.aborted)return;
   installFamily(rows);
   familyControls();
-  if((location.hash==="#famille" || (account.localPreview&&!requested&&!location.hash))&&!saved){
+  const back=sessionStorage.getItem("lignees-reselect");
+  if(back)sessionStorage.removeItem("lignees-reselect");
+  if(back&&familyMember(back)){
+    selected=back;
+    zoomToSelection=true;
+    follow(true);
+    panel(true);
+  }else if((location.hash==="#famille" || (account.localPreview&&!requested&&!location.hash))&&!saved){
     selected=familyPeople[0].id;
     zoomToSelection=true;
     follow(true);

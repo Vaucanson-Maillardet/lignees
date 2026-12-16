@@ -8,8 +8,10 @@ import {
   createCipheriv,
 } from "node:crypto";
 import { promisify } from "node:util";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile, rename, copyFile } from "node:fs/promises";
+import { applyEdit } from "./family-edit.mjs";
 import { join } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
 const token = () => randomBytes(32).toString("base64url");
 const hash = (v) => createHash("sha256").update(v).digest("base64url");
 const derive = promisify(scrypt);
@@ -45,6 +47,37 @@ export function localAccounts(dir, file, preview = false) {
     attempts = new Map();
   let busy = false;
   const readKey = () => readFile(join(dir, "Acces-Lignees.cle"));
+  // Local agent token for the stdio MCP · stays in the private folder.
+  const agentFile = join(dir, "agent.jeton");
+  let agentToken;
+  try {
+    agentToken = readFileSync(agentFile, "utf8").trim();
+  } catch {
+    agentToken = token();
+    writeFileSync(agentFile, agentToken, { mode: 0o600, flag: "wx" });
+  }
+  let editing = false;
+  async function openFamily() {
+    const raw = await readFile(file, "utf8");
+    const { count, links, box, iv } = JSON.parse(raw);
+    const rows = JSON.parse(
+      unseal(await readKey(), box, iv, JSON.stringify([count, links])).toString(),
+    );
+    return { rows, links, rev: hash(raw) };
+  }
+  async function saveFamily(rows, links) {
+    const count = rows.length,
+      body = JSON.stringify({
+        count,
+        links,
+        ...seal(await readKey(), JSON.stringify(rows), JSON.stringify([count, links])),
+      });
+    // Keep the previous sealed version, then replace atomically.
+    await copyFile(file, file + ".precedent").catch(() => {});
+    await writeFile(file + ".tmp", body, { mode: 0o600 });
+    await rename(file + ".tmp", file);
+    return hash(body);
+  }
   const google = async () => {
     const cfg = await readFile(join(dir, "google.json"), "utf8")
       .then(JSON.parse)
@@ -80,6 +113,12 @@ export function localAccounts(dir, file, preview = false) {
         ? q("SELECT id,name,subject FROM users WHERE id=?").get(session.id)
         : null;
     const owner = user?.name === "victor";
+    const agentHeader = req.headers["x-lignees-agent"];
+    const agent =
+      typeof agentHeader === "string" &&
+      agentHeader.length === agentToken.length &&
+      ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress) &&
+      timingSafeEqual(Buffer.from(agentHeader), Buffer.from(agentToken));
     const ok = (v = {}) => send(200, JSON.stringify(v)),
       fail = (msg = "Accès refusé", code = 403) =>
         send(code, JSON.stringify({ error: msg }));
@@ -169,6 +208,11 @@ export function localAccounts(dir, file, preview = false) {
         JSON.stringify([count, links]),
       );
       return ok(JSON.parse(rows.toString()));
+    }
+    if (req.method === "GET" && action === "family") {
+      if (!owner && !agent) return fail();
+      const state = await openFamily();
+      return ok({ rows: state.rows, links: state.links, rev: state.rev });
     }
     if (
       req.method !== "POST" ||
@@ -307,6 +351,25 @@ export function localAccounts(dir, file, preview = false) {
         return ok();
       } finally {
         busy = false;
+      }
+    }
+    if (action === "edit" && (owner || agent)) {
+      if (editing) return fail("Modification en cours, réessayez.", 429);
+      editing = true;
+      try {
+        const state = await openFamily();
+        if (b.rev !== state.rev)
+          return fail("L’arbre a changé entre-temps. Rechargez la fiche.", 409);
+        let next;
+        try {
+          next = applyEdit(state, b.change, Date.now(), { agent });
+        } catch (e) {
+          return fail(e.message, 400);
+        }
+        const rev = await saveFamily(next.rows, next.links);
+        return ok({ rev, index: next.index, count: next.rows.length });
+      } finally {
+        editing = false;
       }
     }
     if (!user) return fail();

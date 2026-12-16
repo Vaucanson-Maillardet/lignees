@@ -195,7 +195,7 @@ try {
     else await p.fill("#accountName", "exemple");
     await p.fill("#pass", pass);
     await p.fill("#confirmPass", pass);
-    await p.click(".accountForm button:not([data-action])");
+    await p.click(".accountForm > button:not([data-action])");
     await p.waitForSelector('#accessFamily:has-text("Mon compte")');
     await p.waitForSelector(
       me ? 'h1:has-text("Exemple")' : 'h1:has-text("Fiche privée")',
@@ -220,7 +220,7 @@ try {
     mimeType: "application/pdf",
     buffer: Buffer.from("%PDF-1.4 synthetic"),
   });
-  await other.click(".accountForm button:not([data-action])");
+  await other.click(".accountForm > button:not([data-action])");
   await other.waitForSelector("[data-action=withdraw]");
   await owner.click("#accessFamily");
   await action(owner, "claims");
@@ -243,7 +243,7 @@ try {
   await owner.click("#accessFamily");
   await owner.fill("#accountName", "victor");
   await owner.fill("#pass", pass);
-  await owner.click(".accountForm button:not([data-action])");
+  await owner.click(".accountForm > button:not([data-action])");
   await owner.waitForSelector('h1:has-text("Exemple")');
   console.log("proof, privacy, logout, login OK");
   // Exercise the HTTP flow with a local provider double. No Google account is contacted.
