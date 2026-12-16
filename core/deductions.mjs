@@ -226,7 +226,9 @@ export function deduce(input, options = {}) {
           });
       }
 
-  // Living status. Doubt keeps the padlock.
+  // Living status. Doubt keeps the padlock. A declared birth older than the
+  // threshold suffices. A deduced birth must exceed the longevity record:
+  // a mere presumption never publishes a record on its own.
   const dead = new Set(
     data.facts.filter((f) => f.kind === "death").map((f) => f.person),
   );
@@ -235,18 +237,18 @@ export function deduce(input, options = {}) {
     const birth = hard.vars.get(p.id + ":birth");
     const state = dead.has(p.id)
       ? "deceased"
-      : birth.hi <= now - threshold
-        ? birth.declared
-          ? "historical"
-          : "presumed"
-        : "living";
+      : birth.declared && birth.hi <= now - threshold
+        ? "historical"
+        : !birth.declared && birth.hi < now - LIMITS.hard.life
+          ? "presumed"
+          : "living";
     status.set(p.id, state);
     if (state === "presumed")
       deductions.push({
         person: p.id,
         name: p.name,
         kind: "deceased",
-        message: `Née ou né au plus tard en ${birth.hi} (${birth.why.hi}) : plus de ${threshold} ans, décès présumé`,
+        message: `Née ou né au plus tard en ${birth.hi} (${birth.why.hi}) : au-delà du record de longévité, décès certain`,
       });
     if (state === "living" && p.visibility === "public")
       issue(

@@ -130,6 +130,17 @@ test("a possibly living person must stay under a padlock", () => {
   assert.equal(r.status.get("ines"), "living");
 });
 
+test("a deduced birth only lifts the padlock beyond the longevity record", () => {
+  const data = graph(
+    [person("jean"), person("paul")],
+    [fact("paul", "birth", "1920"), fact("paul", "death", "1990")],
+    [link("jean", "paul", "parent", "father")],
+  );
+  const r = run(data);
+  assert.equal(r.status.get("jean"), "living");
+  assert.match(messages(r.errors), /possiblement vivante/);
+});
+
 test("a dateless confirmed death lifts the padlock", () => {
   const data = graph([person("ines")], []);
   data.facts.push({

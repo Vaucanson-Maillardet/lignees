@@ -38,6 +38,10 @@ Il réserve cette branche puis la remonte comme une filiation. Si la file est vi
 5. **Une source par ajout**, même pour une hypothèse, avec le lien exact, la cote, la page ou la vue et la date de consultation.
 6. **Cul-de-sac.** Quand une branche ne remonte plus, noter la personne bloquante « à explorer » avec les sources déjà essayées et la raison de l’arrêt. Puis revenir à la première personne rencontrée dans le parcours dont un parent reste inconnu, et reprendre de là.
 
+## Famille privée
+
+Dans la famille privée, l’agent n’écrit que par les outils `lignees_famille_*` du [MCP local](mcp.md). Chaque ajout devient une proposition « à vérifier » que le propriétaire confirme ou écarte. Les mêmes règles de parcours, de confiance et de sources s’appliquent.
+
 ## Ordre des sources
 
 1. Actes d’état civil et registres paroissiaux (naissance, baptême, mariage, décès, sépulture).

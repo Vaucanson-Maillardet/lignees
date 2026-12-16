@@ -30,7 +30,7 @@ Une contribution qui enfreint l’une de ces règles est refusée.
 | --- | --- | --- |
 | Erreur | Format invalide, décès avant la naissance, enfant né avant son parent ou après la mort de sa mère, jumeaux nés à plus d’un an d’écart, personne possiblement vivante marquée publique | Bloque la contribution |
 | Avertissement | Parent de moins de 14 ans ou de plus de 80 ans (55 pour une mère), plus de vie que 105 ans, plus de deux parents, deux pères, conjoint également parent | À justifier dans la pull request |
-| Déduction | Naissance estimée d’un ancêtre sans date, personne en vie au moins jusqu’à la naissance d’un enfant, fratrie déduite de deux parents communs, décès présumé d’une personne née il y a plus de 100 ans | Information, jamais enregistrée comme fait |
+| Déduction | Naissance estimée d’un ancêtre sans date, personne en vie au moins jusqu’à la naissance d’un enfant, fratrie déduite de deux parents communs, décès certain quand la naissance déduite dépasse le record de longévité (123 ans) | Information, jamais enregistrée comme fait |
 
 Les limites dures décrivent l’impossible, les limites souples l’inhabituel. Elles figurent dans `core/deductions.mjs`. Un lien `hypothesis` ne déclenche que des avertissements. Options : `--annee AAAA`, `--seuil-vivant ANS`, `--json`.
 
