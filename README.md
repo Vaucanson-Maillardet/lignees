@@ -68,4 +68,4 @@ Voir les [règles de preuve](docs/contributions.md), [l’architecture](docs/arc
 
 ## Licence
 
-Le code est sous [licence MIT](LICENSE). Les métadonnées de la Bibliothèque nationale de France sont sous [Licence Ouverte](https://data.bnf.fr/licence). Conserver les sources et les dates de récupération indiquées dans l’édition. Le fond cartographique provient de Natural Earth via [world-atlas](https://github.com/topojson/world-atlas). La notice de ce jeu de données est intégrée aux fichiers générés. Les sources et photos personnelles restent extérieures au dépôt.
+Le code est sous [licence MIT](LICENSE). Les données généalogiques contribuées sont sous [CC BY-SA 4.0](LICENSE-DONNEES.md). Les métadonnées de la Bibliothèque nationale de France sont sous [Licence Ouverte](https://data.bnf.fr/licence). Conserver les sources et les dates de récupération indiquées dans l’édition. Le fond cartographique provient de Natural Earth via [world-atlas](https://github.com/topojson/world-atlas). La notice de ce jeu de données est intégrée aux fichiers générés. Les sources et photos personnelles restent extérieures au dépôt.

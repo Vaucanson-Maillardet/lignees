@@ -254,6 +254,19 @@
       "source": "s1"
     },
     {
+      "person": "ed",
+      "kind": "death",
+      "date": "2011",
+      "place": "qc",
+      "source": "s1"
+    },
+    {
+      "person": "helo",
+      "kind": "death",
+      "date": "2019-05",
+      "source": "s1"
+    },
+    {
       "person": "hidden1",
       "kind": "birth",
       "date": "1965-08",
