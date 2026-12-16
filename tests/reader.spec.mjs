@@ -196,7 +196,7 @@ test("timeline and geography work offline for one person and a group", async ({
   await page.getByRole("button", { name: "Chronologie" }).click();
   await expect(page.locator(".timeline .row")).toHaveCount(4);
   await page.getByRole("button", { name: "Toute la famille" }).click();
-  await expect(page.locator(".timeline .row")).toHaveCount(19);
+  await expect(page.locator(".timeline .row")).toHaveCount(21);
   await page.getByRole("button", { name: "Carte", exact: true }).click();
   await expect(page.locator(".pin")).toHaveCount(7);
   await page.getByRole("button", { name: "Fiche seule" }).click();
