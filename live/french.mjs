@@ -1,3 +1,4 @@
+import { latin } from "./translit.mjs";
 import { consistentDate, normalizeComparisons } from "./date.mjs";
 const titles = new Map(
   Object.entries({
@@ -241,7 +242,7 @@ const tidy = (text) =>
     .replace(/\bsoeur(s?)\b/gi, "sœur$1");
 const cap = (s) => s.replace(/^\p{Ll}/u, (c) => c.toLocaleUpperCase("fr"));
 export function frenchName(raw) {
-  let s = tidy(raw)
+  let s = latin(tidy(raw))
     .replace(/^The Hon\. /, "L’honorable ")
     .replace(/ the Wise /, " le Sage ")
     .replace(/ the Slender$/, " le Mince")

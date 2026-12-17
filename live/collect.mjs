@@ -6,6 +6,7 @@ import { traversal, familyOrder } from "./traversal.mjs";
 import { orderedPlan, familyGroups } from "./ordered.mjs";
 import { profileWork, religionFacts } from "./profile.mjs";
 import { existsSync, statfsSync } from "node:fs";
+import { foreignScript } from "./translit.mjs";
 import { randomUUID } from "node:crypto";
 import { cpus, freemem, totalmem, setPriority, constants } from "node:os";
 import { consistentDate } from "./date.mjs";
@@ -47,11 +48,17 @@ const family = {
 const val = (c) => c?.datavalue?.value;
 const active = (c) => c.rank !== "deprecated";
 const claim = (c) => val(c.mainsnak);
-const name = (e) =>
-  e.labels?.fr?.value ||
-  e.labels?.mul?.value ||
-  e.labels?.en?.value ||
-  Object.values(e.labels || {})[0]?.value;
+// Libellé affiché : le français, sinon une forme en alphabet latin. L’écriture
+// d’origine (souvent le libellé « mul ») ne sert qu’à défaut ; elle est alors
+// translittérée à l’affichage, l’original restant dans la fiche complète.
+const labelOrder = ["fr", "mul", "en", "de", "es", "it", "pt", "nl"];
+const name = (e) => {
+  const all = [
+    ...labelOrder.map((lang) => e.labels?.[lang]?.value),
+    ...Object.values(e.labels || {}).map((l) => l?.value),
+  ].filter(Boolean);
+  return all.find((text) => !foreignScript(text)) || all[0];
+};
 const iso = (v) =>
   v?.time
     ?.split("T")[0]

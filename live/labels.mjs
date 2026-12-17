@@ -1,4 +1,5 @@
 import { cpu, overloaded } from "./collect.mjs";
+import { foreignScript } from "./translit.mjs";
 import { freemem, totalmem, setPriority, constants } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync } from "node:fs";
@@ -59,7 +60,9 @@ export function labelsFor(ids, rows) {
   }
   const found = [];
   for (const [id, { labels, geo }] of result) {
-    const label = languages.map((lang) => labels.get(lang)).find(Boolean);
+    // Une forme en alphabet latin d’abord ; l’écriture d’origine en dernier recours.
+    const ordered = languages.map((lang) => labels.get(lang)).filter(Boolean);
+    const label = ordered.find((text) => !foreignScript(text)) || ordered[0];
     // Ne jamais choisir arbitrairement parmi plusieurs points distincts.
     const point = geo.size === 1 ? [...geo.values()][0] : null;
     if (label || point)

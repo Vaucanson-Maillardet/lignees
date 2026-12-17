@@ -18,6 +18,7 @@ import {
 } from "./quality.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { frenchName, frenchText, needsFrench } from "./french.mjs";
+import { latin } from "./translit.mjs";
 import { metrics, contributors, treeSummary } from "./metrics.mjs";
 import {
   consistentDate,
@@ -132,7 +133,7 @@ function reader(db, wasm, addresses, module) {
     const data = addresses[target] || {};
     const parts = [label, data.region, data.country]
       .filter(Boolean)
-      .map(frenchText);
+      .map((part) => frenchText(latin(part)));
     return [...new Set(parts)].join(", ");
   }
   function priority(f) {
