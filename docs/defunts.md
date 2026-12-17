@@ -3,7 +3,7 @@
 Règle de Victor : toute personne retrouvée entre dans la base commune, ancêtre ou pas (témoin, parrain, voisin, conjoint d’un collatéral…). Les arbres se reconstruisent au fur et à mesure que les liens sont trouvés. Il n’y a pas d’arbre familial à part.
 
 - Une personne **morte de façon sourcée**, **née il y a plus de 100 ans**, ou **mentionnée dans un document vieux de plus de 123 ans** (record de longévité) est publique avec nom, dates, lieux et sources.
-- Toute autre personne entre aussi dans la base, mais sous cadenas : l’édition publique ne montre qu’une carte anonyme et ses connexions. Elle se déverrouille dès qu’une preuve de décès arrive.
+- Toute autre personne entre aussi dans la base, sous cadenas. Le propriétaire la voit en entier sur son site local, avec ses liens. Les éditions publiques, et donc les comptes non autorisés, ne la reçoivent jamais. Elle se déverrouille dès qu’une preuve de décès ou une date suffisante arrive.
 - Une personne déjà présente dans Wikidata n’est pas recopiée : indiquer `wikidata: "Q…"` et elle est reliée à sa fiche existante.
 
 ## Écrire un lot

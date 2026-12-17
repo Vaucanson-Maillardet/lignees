@@ -254,6 +254,7 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
   const taken = new Set();
   db.exec("begin immediate");
   try {
+    ownerView(db);
     for (const [i, s] of sources)
       sql("insert or ignore into local_sources(id,data) values(?,?)").run(
         s.key,
@@ -304,9 +305,7 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
       taken.add(id);
       if (!localId.test(id))
         throw Error("sameAs attend un identifiant local · " + field);
-      const prior =
-        sql("select name,facts,0 locked from people where id=?").get(id) ??
-        sql("select name,facts,1 locked from locked_people where id=?").get(id);
+      const prior = sql("select name,facts from people where id=?").get(id);
       if (p.sameAs && !prior) throw Error("Fiche introuvable · " + p.sameAs);
       const merged = prior ? JSON.parse(prior.facts) : [];
       const seen = new Set(merged.map(key));
@@ -326,9 +325,6 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
         ...sql(
           `select id,facts from people where normalized in (${marks}) and id<>?`,
         ).all(...forms, id),
-        ...sql(
-          `select id,facts from locked_people where normalized in (${marks}) and id<>?`,
-        ).all(...forms, id),
       ].filter(
         (o) =>
           !distinct.has(o.id) &&
@@ -340,9 +336,10 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
       const basis = localBasis(merged, new Date(now));
       keys.set(p.key ?? String(n + 1), id);
       // Added facts never remove a basis: a public card never goes back.
-      sql("delete from locked_people where id=?").run(id);
+      // Everyone is a card in the one base. The owner's local site shows all
+      // of them; a lock only hides a card from public editions (publish.mjs).
       sql("delete from visibility_proofs where id=?").run(id);
-      if (basis) {
+      {
         const birth = best(merged, "birth") ?? null,
           death = best(merged, "death") ?? null;
         const normalized = normalize(display);
@@ -362,23 +359,18 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
           facts$,
           normalized + "|" + (birth || death || ""),
         );
+      }
+      if (basis) {
         sql("insert into visibility_proofs(id,source,basis) values(?,?,?)").run(
           id,
           source,
           basis,
         );
         sql("delete from protected_people where id=?").run(id);
-      } else {
-        sql("insert into locked_people values(?,?,?,?)").run(
-          id,
-          display,
-          normalize(display),
-          facts$,
-        );
+      } else
         sql(
           "insert or replace into protected_people(id,source) values(?,?)",
         ).run(id, source);
-      }
       if (twins.length) {
         sql("insert or ignore into review values(?,'identity',?)").run(
           id,
@@ -440,6 +432,14 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
         sql("select count(*) n from people where id in (?,?)").get(a, b).n ===
         2;
       if (both) {
+        if (
+          sql("select count(*) n from protected_people where id in (?,?)").get(
+            a,
+            b,
+          ).n
+        )
+          report.lockedLinks++;
+        else report.links++;
         sql(
           "insert into links values(?,?,?,?,?,json_array(json(?))) on conflict(a,b,kind) do update set role=coalesce(links.role,excluded.role), evidence=case when instr(links.evidence,?) then links.evidence else json_insert(links.evidence,'$[#]',json(?)) end",
         ).run(
@@ -452,7 +452,6 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
           url,
           JSON.stringify(evidence),
         );
-        report.links++;
       } else {
         sql("insert or replace into edges values(?,?,?,?,?,?)").run(
           a,
@@ -474,7 +473,27 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
   report.applied = apply;
   return report;
 }
-// A pending local link becomes a relation once both people are public.
+// Earlier versions kept locked cards apart: bring them into the one base.
+export function ownerView(db) {
+  for (const row of db.prepare("select * from locked_people").all()) {
+    const source = db
+      .prepare("select source from protected_people where id=?")
+      .get(row.id)?.source;
+    db.prepare(
+      "insert or ignore into people(id,name,normalized,birth,death,description,source,facts,fingerprint) values(?,?,?,null,null,'',?,?,?)",
+    ).run(
+      row.id,
+      row.name,
+      row.normalized,
+      source ?? "lignees:" + row.id + "@" + hash(row.name + row.facts),
+      row.facts,
+      row.normalized + "|",
+    );
+    db.prepare("delete from locked_people where id=?").run(row.id);
+  }
+  settle(db);
+}
+// A pending local link becomes a relation once both cards exist.
 export function settle(db) {
   for (const e of db
     .prepare(
