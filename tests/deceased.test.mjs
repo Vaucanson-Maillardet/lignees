@@ -593,3 +593,43 @@ test("Rétrograder une date lue dans un acte de mariage", async () => {
   );
   assert.equal(visibility(db, excluded(db)).has(id), true);
 });
+
+test("À confiance égale, la date la plus précise alimente la fiche", async () => {
+  const { mergeCards } = await import("../live/deceased.mjs");
+  const db = init(":memory:");
+  const l = lot();
+  l.sources.i = {
+    type: "base",
+    base: "Insee",
+    record: "fictif-3",
+    consulted: "2026-12-02",
+  };
+  l.people = [
+    {
+      key: "a",
+      name: "Maur Fictif",
+      birth: { date: "1926", confidence: "probable", sources: ["t1"] },
+      death: { date: "2011", confidence: "probable", sources: ["t1"] },
+    },
+    {
+      key: "b",
+      name: "Maur Joseph Fictif",
+      birth: { date: "1926-09-25", confidence: "probable", sources: ["i"] },
+      death: { date: "2011-04-08", confidence: "probable", sources: ["i"] },
+    },
+  ];
+  l.links = [];
+  importLot(db, l, { apply: true, now });
+  const id = (n) => db.prepare("select id from people where name=?").get(n).id;
+  const keep = id("Maur Fictif");
+  mergeCards(db, keep, id("Maur Joseph Fictif"), { apply: true, now });
+  const row = db.prepare("select birth,death from people where id=?").get(keep);
+  assert.deepEqual([row.birth, row.death], ["1926-09-25", "2011-04-08"]);
+  // An earlier card with stale columns is repaired by the next lot.
+  db.prepare("update people set birth='1926' where id=?").run(keep);
+  importLot(db, { agent: "agent:test", people: [] }, { apply: true, now });
+  assert.equal(
+    db.prepare("select birth from people where id=?").get(keep).birth,
+    "1926-09-25",
+  );
+});

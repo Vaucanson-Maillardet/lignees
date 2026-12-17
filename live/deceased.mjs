@@ -180,9 +180,13 @@ export const localPlacesAllowed = (facts) =>
 
 function best(facts, kind) {
   const order = (f) => CONFIDENCE.indexOf(f.confidence);
-  return facts
-    .filter((f) => f.kind === kind && trusted(f) && f.date && !f.approx)
-    .sort((a, b) => order(a) - order(b))[0]?.date;
+  return (
+    facts
+      .filter((f) => f.kind === kind && trusted(f) && f.date && !f.approx)
+      // At equal confidence, the most precise date wins (1926-09-25 over 1926).
+      .sort((a, b) => order(a) - order(b) || b.date.length - a.date.length)[0]
+      ?.date
+  );
 }
 
 // Identifier given by importLot to a new card: exported so a converter can
@@ -516,16 +520,17 @@ export function ownerView(db) {
     );
     db.prepare("delete from locked_people where id=?").run(row.id);
   }
-  // Cards brought back from the lock lost their date columns: rebuild them.
+  // Keep the date columns of every local card in step with its facts
+  // (cards brought back from the lock, older choices of the best date).
   for (const row of db
     .prepare(
-      "select id,normalized,facts from people where id like 'L%' and birth is null and death is null",
+      "select id,normalized,birth,death,facts from people where id like 'L%'",
     )
     .all()) {
     const facts = JSON.parse(row.facts);
     const birth = best(facts, "birth") ?? null,
       death = best(facts, "death") ?? null;
-    if (birth || death)
+    if (birth !== row.birth || death !== row.death)
       db.prepare(
         "update people set birth=?,death=?,fingerprint=? where id=?",
       ).run(
