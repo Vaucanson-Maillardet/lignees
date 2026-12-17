@@ -92,19 +92,15 @@ test("Défunts hors Wikidata : publics, vivants sous cadenas, liens sûrs", () =
   const people = db
     .prepare("select id,name,birth,facts from people order by name")
     .all();
+  // The owner's base holds every card; the living one is only locked.
   assert.deepEqual(
     people.map((p) => p.name),
-    ["Jeanne Lorme", "Paul Lorme"],
+    ["Alex Fictif", "Jeanne Lorme", "Paul Lorme"],
   );
-  assert.match(people[0].id, /^L[0-9a-f]{12}$/);
-  assert.equal(people[0].birth, "1842-03");
-  // No copied passage, declarant or living name leaves the local tables.
+  assert.match(people[1].id, /^L[0-9a-f]{12}$/);
+  assert.equal(people[1].birth, "1842-03");
   const text = JSON.stringify(db.prepare("select * from people").all());
-  assert.ok(
-    !text.includes("fille de") &&
-      !text.includes("Camille") &&
-      !text.includes("Alex"),
-  );
+  assert.ok(!text.includes("fille de") && !text.includes("Camille"));
   const locked = db.prepare("select id from protected_people").all();
   assert.equal(locked.length, 1);
   const proofs = visibility(db, excluded(db));
@@ -112,7 +108,7 @@ test("Défunts hors Wikidata : publics, vivants sous cadenas, liens sûrs", () =
   // Re-import is stable: same ids, nothing duplicated.
   const again = importLot(db, lot(), { apply: true, now });
   assert.equal(again.enriched.length, 3);
-  assert.equal(db.prepare("select count(*) n from people").get().n, 2);
+  assert.equal(db.prepare("select count(*) n from people").get().n, 3);
 });
 
 test("Un homonyme compatible part en révision, distinctFrom le libère", () => {
@@ -244,4 +240,77 @@ test("Le fichier famille rejoint la base commune", async () => {
       "Quelqu",
     ),
   );
+});
+
+test("Le collecteur suit toute personne croisée, pas seulement la famille", async () => {
+  const { crossedPeople, ingest } = await import("../live/collect.mjs");
+  const human = {
+    mainsnak: { datavalue: { value: { id: "Q5" } } },
+    rank: "normal",
+  };
+  const ref = (id) => ({
+    mainsnak: { datavalue: { value: { id } } },
+    rank: "normal",
+  });
+  const e = {
+    id: "Q100",
+    lastrevid: 1,
+    labels: { fr: { value: "Personne fictive" } },
+    claims: {
+      P31: [human],
+      P22: [ref("Q101")],
+      P1290: [ref("Q102")],
+      P802: [ref("Q103")],
+      P19: [ref("Q104")],
+    },
+  };
+  assert.deepEqual(crossedPeople(e).sort(), ["Q101", "Q102", "Q103"]);
+  const db = init(":memory:");
+  ingest(db, e);
+  const p = (id) =>
+    db.prepare("select priority from queue where id=?").get(id)?.priority;
+  assert.equal(p("Q102"), 1);
+  assert.equal(p("Q103"), 1);
+  assert.equal(p("Q104"), 9);
+});
+
+test("Deux homonymes sans date d'une même source restent deux fiches", () => {
+  const db = init(":memory:");
+  const l = lot();
+  l.people = [
+    {
+      key: "a",
+      name: "Antoine Lorme",
+      mentions: [{ date: "1660", approx: "vers", sources: ["a1"] }],
+    },
+    {
+      key: "b",
+      name: "Antoine Lorme",
+      mentions: [{ date: "1690", approx: "vers", sources: ["a1"] }],
+    },
+  ];
+  l.links = [{ kind: "parent", parent: "a", child: "b", sources: ["a1"] }];
+  const r = importLot(db, l, { apply: true, now });
+  assert.equal(new Set([...r.public, ...r.locked]).size, 2);
+  assert.equal(r.links, 1);
+});
+
+test("Les anciennes fiches sous cadenas rejoignent la base du propriétaire", async () => {
+  const { initLocal } = await import("../live/deceased.mjs");
+  const db = init(":memory:");
+  initLocal(db);
+  db.prepare("insert into locked_people values(?,?,?,?)").run(
+    "L000000000001",
+    "Alex Fictif",
+    "alex fictif",
+    "[]",
+  );
+  db.prepare("insert into protected_people values(?,?)").run(
+    "L000000000001",
+    "lignees:L000000000001@000000000000",
+  );
+  importLot(db, { agent: "agent:test", people: [] }, { apply: true, now });
+  assert.equal(db.prepare("select count(*) n from people").get().n, 1);
+  assert.equal(db.prepare("select count(*) n from locked_people").get().n, 0);
+  assert.equal(excluded(db).has("L000000000001"), true);
 });

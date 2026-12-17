@@ -150,6 +150,34 @@ export function familyReferences(e) {
       .filter((x) => /^Q[1-9]\d*$/.test(x) && x !== e.id),
   );
 }
+// Properties whose value is a person met in a record without a family tie.
+// Victor's rule: nobody is forgotten. These people are collected right after
+// the family, not left at the end of the queue; dead ones are public, living
+// ones are kept under a lock like any other card.
+export const crossedProperties = [
+  "P1038",
+  "P451",
+  "P1327",
+  "P802",
+  "P1066",
+  "P737",
+  "P184",
+  "P185",
+  "P3342",
+  "P1775",
+  "P3448",
+  "P1290",
+];
+export function crossedPeople(e) {
+  if (!isHuman(e)) return [];
+  const seen = new Set(familyReferences(e));
+  for (const prop of crossedProperties)
+    for (const c of e.claims?.[prop] || []) {
+      const v = active(c) && claim(c)?.id;
+      if (v && /^Q[1-9]\d*$/.test(v) && v !== e.id) seen.add(v);
+    }
+  return [...seen];
+}
 export function ingest(db, e, { recheck = false } = {}) {
   const id = e.id,
     cs = e.claims || {},
@@ -177,11 +205,9 @@ export function ingest(db, e, { recheck = false } = {}) {
           q,
           Math.min(
             refs.get(q) ?? 9,
-            family[p]
+            family[p] || crossedProperties.includes(p)
               ? 1
-              : /^P(451|1066|802|737|184|185|1038|3342|802|8000|451|1327|1775)$/.test(
-                    p,
-                  )
+              : /^P(8000)$/.test(p)
                 ? 2
                 : 9,
           ),
@@ -791,7 +817,7 @@ async function collect(file, lot, owner) {
           }
           if (ordered)
             work.advance(task, familyGroups(e), !isHuman(e) || !name(e));
-          else work.advance(task, familyReferences(e));
+          else work.advance(task, crossedPeople(e));
         }
         meta(db, "status", "Exploration Wikidata");
         db.exec("commit");
