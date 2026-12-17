@@ -8,6 +8,8 @@ Une contribution qui enfreint l’une de ces règles est refusée.
 
 ### Données
 
+**Principe : toute personne décédée retrouvée dans un document entre dans la base, quelle qu’elle soit, avec ou sans lien familial connu.** Une fiche libre suffit. Les arbres se reconstruisent au fur et à mesure que les liens sont trouvés. Seules les personnes possiblement vivantes restent privées, sous cadenas. Les personnes décédées de la famille privée peuvent aussi être publiées dans l’atlas, avec leurs sources. Les personnes possiblement vivantes n’en sortent jamais, sauf personnalité publique ou fiche Wikidata.
+
 1. **Une source par fait.** Toute naissance, décès, mariage, filiation ou identité cite un document précis : acte, registre, notice, avec cote, page ou vue et date de consultation. Voir les [règles de preuve](docs/contributions.md). Une sortie d’IA ne constitue jamais une source.
 2. **Le format de saisie partout.** Appliquer le [guide de saisie](docs/saisie.md) : dates à leur précision, « vers » pour les estimations, lieux hiérarchisés, contradictions conservées et non tranchées. C’est ce qui garantit des fiches identiques quelle que soit la source.
 3. **Personnes possiblement vivantes sous cadenas.** Une personne née il y a moins de 100 ans sans décès sourcé reste `visibility: private`. Elle peut figurer dans l’arbre publié, mais uniquement sous une carte à cadenas : ni nom, ni date, ni lieu, ni photo, seulement ses connexions. Exception : une personnalité publique (`publicFigure: true`, avec une source qui l’établit) ou une personne ayant une fiche Wikidata (`external: "wikidata:Q…"`) n’est jamais sous cadenas. Ne jamais inventer de décès pour lever le cadenas.
