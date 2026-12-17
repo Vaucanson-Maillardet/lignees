@@ -1,0 +1,247 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { init } from "../live/collect.mjs";
+import { importLot, localBasis } from "../live/deceased.mjs";
+import { visibility, excluded } from "../live/eligibility.mjs";
+
+const now = Date.parse("2026-12-17T00:00:00Z");
+const lot = () => ({
+  agent: "agent:test",
+  sources: {
+    a1: {
+      type: "acte",
+      commune: "Val-des-Pins",
+      acte: "Acte de naissance",
+      cote: "AD99 1E 2 vue 3",
+      consulted: "2026-12-01",
+      passage: "Jeanne Lorme fille de Paul Lorme",
+    },
+    t1: {
+      type: "temoignage",
+      declarant: "Camille Fictive",
+      date: "2026-12-01",
+    },
+  },
+  people: [
+    {
+      key: "jeanne",
+      given: "Jeanne",
+      family: "Lorme",
+      birth: {
+        date: "1842-03",
+        place: "Val-des-Pins",
+        confidence: "proven",
+        sources: ["a1"],
+      },
+    },
+    {
+      key: "paul",
+      name: "Paul Lorme",
+      mentions: [
+        {
+          date: "1842-03",
+          value: "père déclarant",
+          confidence: "proven",
+          sources: ["a1"],
+        },
+      ],
+    },
+    {
+      key: "vivant",
+      name: "Alex Fictif",
+      birth: { date: "1990", confidence: "probable", sources: ["t1"] },
+    },
+  ],
+  links: [
+    {
+      kind: "parent",
+      parent: "paul",
+      child: "jeanne",
+      role: "father",
+      confidence: "proven",
+      sources: ["a1"],
+    },
+    {
+      kind: "parent",
+      parent: "jeanne",
+      child: "vivant",
+      confidence: "hypothesis",
+      sources: ["t1"],
+    },
+    {
+      kind: "sibling",
+      a: "paul",
+      b: "vivant",
+      confidence: "probable",
+      sources: ["t1"],
+    },
+  ],
+});
+
+test("Défunts hors Wikidata : publics, vivants sous cadenas, liens sûrs", () => {
+  const db = init(":memory:");
+  const dry = importLot(db, lot(), { now });
+  assert.equal(dry.applied, false);
+  assert.equal(db.prepare("select count(*) n from people").get().n, 0);
+  const r = importLot(db, lot(), { apply: true, now });
+  assert.equal(r.public.length, 2);
+  assert.equal(r.locked.length, 1);
+  assert.equal(r.links, 1);
+  assert.equal(r.lockedLinks, 1);
+  const people = db
+    .prepare("select id,name,birth,facts from people order by name")
+    .all();
+  assert.deepEqual(
+    people.map((p) => p.name),
+    ["Jeanne Lorme", "Paul Lorme"],
+  );
+  assert.match(people[0].id, /^L[0-9a-f]{12}$/);
+  assert.equal(people[0].birth, "1842-03");
+  // No copied passage, declarant or living name leaves the local tables.
+  const text = JSON.stringify(db.prepare("select * from people").all());
+  assert.ok(
+    !text.includes("fille de") &&
+      !text.includes("Camille") &&
+      !text.includes("Alex"),
+  );
+  const locked = db.prepare("select id from protected_people").all();
+  assert.equal(locked.length, 1);
+  const proofs = visibility(db, excluded(db));
+  assert.equal(proofs.size, 2);
+  // Re-import is stable: same ids, nothing duplicated.
+  const again = importLot(db, lot(), { apply: true, now });
+  assert.equal(again.enriched.length, 3);
+  assert.equal(db.prepare("select count(*) n from people").get().n, 2);
+});
+
+test("Un homonyme compatible part en révision, distinctFrom le libère", () => {
+  const db = init(":memory:");
+  importLot(db, lot(), { apply: true, now });
+  const other = lot();
+  other.sources.a2 = { ...other.sources.a1, cote: "AD99 1E 9 vue 1" };
+  other.people = [
+    {
+      key: "j2",
+      name: "Lorme Jeanne",
+      given: "Jeanne",
+      family: "Lorme",
+      death: { date: "1900", confidence: "proven", sources: ["a2"] },
+    },
+  ];
+  other.links = [];
+  const r = importLot(db, other, { apply: true, now });
+  assert.equal(r.review.length, 1);
+  assert.equal(excluded(db).has(r.public[0]), true);
+});
+
+test("Une preuve de décès lève le cadenas et raccorde les liens", () => {
+  const db = init(":memory:");
+  const first = importLot(db, lot(), { apply: true, now });
+  const id = first.locked[0];
+  importLot(
+    db,
+    {
+      agent: "agent:test",
+      sources: {
+        d: {
+          type: "base",
+          base: "Insee",
+          record: "fictif-1",
+          consulted: "2026-12-02",
+        },
+      },
+      people: [
+        {
+          sameAs: id,
+          name: "Alex Fictif",
+          death: { date: "2020", confidence: "proven", sources: ["d"] },
+        },
+      ],
+    },
+    { apply: true, now },
+  );
+  assert.equal(
+    db.prepare("select count(*) n from protected_people").get().n,
+    0,
+  );
+  assert.equal(db.prepare("select count(*) n from links").get().n, 2);
+});
+
+test("Règles de visibilité locales", () => {
+  const at = new Date(now);
+  assert.equal(
+    localBasis([{ kind: "birth", date: "1920", confidence: "proven" }], at),
+    "birth100",
+  );
+  assert.equal(
+    localBasis(
+      [{ kind: "birth", date: "1925", approx: "vers", confidence: "proven" }],
+      at,
+    ),
+    null,
+  );
+  assert.equal(
+    localBasis([{ kind: "mention", date: "1890", confidence: "probable" }], at),
+    "attested",
+  );
+  assert.equal(
+    localBasis([{ kind: "death", confidence: "hypothesis" }], at),
+    null,
+  );
+});
+
+test("L'édition publique reprend les défunts locaux sans exposer les vivants", async () => {
+  const { snapshot, checkExclusions } = await import("../live/publish.mjs");
+  const db = init(":memory:");
+  db.exec("create table frontier(source,id,seq)");
+  importLot(db, lot(), { apply: true, now });
+  const out = init(":memory:");
+  const counts = snapshot(db, out);
+  assert.equal(counts.people, 2);
+  assert.equal(counts.links, 1);
+  checkExclusions(db, out);
+  const dump = JSON.stringify(out.prepare("select * from people").all());
+  assert.ok(dump.includes("AD99 1E 2 vue 3"));
+  assert.ok(
+    !dump.includes("Alex") &&
+      !dump.includes("Camille") &&
+      !dump.includes("fille de"),
+  );
+});
+
+test("Le fichier famille rejoint la base commune", async () => {
+  const { familyToLot } = await import("../live/migrate-family.mjs");
+  const db = init(":memory:");
+  const rows = [
+    {
+      name: "Paul Lorme",
+      birth: "1850",
+      death: "1920",
+      research: [{ ref: "Source primaire · Acte fictif", title: "x" }],
+    },
+    {
+      name: "Jeanne Lorme",
+      birth: "1880",
+      role: "mother",
+      research: [
+        { ref: "Indice · Arbre de Quelqu’un", url: "https://example.org/a" },
+      ],
+    },
+    { name: "Alex Fictif", birth: "1995" },
+  ];
+  const links = [
+    [0, 1, 0],
+    [1, 2, 0],
+  ];
+  const r = importLot(db, familyToLot({ rows, links }), { apply: true, now });
+  assert.equal(r.public.length, 2);
+  assert.equal(r.locked.length, 1);
+  assert.equal(r.links, 1);
+  assert.equal(r.lockedLinks, 1);
+  assert.ok(
+    !JSON.stringify(db.prepare("select * from people").all()).includes(
+      "Quelqu",
+    ),
+  );
+});

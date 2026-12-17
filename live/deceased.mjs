@@ -1,0 +1,507 @@
+// Every person found goes into the one shared atlas, ancestor or not.
+// A person proven dead, or born more than 100 years ago, is public. Anyone
+// else is kept in the same base under a lock: only an anonymous card and its
+// connections reach a public edition. Trees rebuild as people are added.
+//
+// Write path for research agents: `node live/deceased.mjs BASE LOT.json`
+// checks a lot without writing; add `--apply` to write it. See docs/defunts.md.
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync, existsSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { createHash } from "node:crypto";
+import { protocolSource } from "./family-edit.mjs";
+import { initVisibility } from "./collect.mjs";
+
+export const localId = /^L[0-9a-f]{12}$/;
+export const localRevision = /^lignees:L[0-9a-f]{12}@[0-9a-f]{12}$/;
+export const localStatement = /^lignees:L[0-9a-f]{12}#[0-9a-f]{12}$/;
+export const CONFIDENCE = ["proven", "probable", "hypothesis"];
+export const LOCAL_BASES = ["death", "birth100", "attested"];
+// Oldest verified human age. A person mentioned in a document dated earlier
+// than this is dead for certain, whatever their role in the document.
+export const LONGEVITY = 123;
+const KINDS = {
+  birth: "Naissance",
+  baptism: "Baptême",
+  death: "Décès",
+  burial: "Inhumation",
+  occupation: "Profession",
+  residence: "Résidence",
+  title: "Titre ou fonction",
+  sex: "Sexe",
+  mention: "Mention",
+};
+const DATE = /^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$/;
+const APPROX = ["vers", "avant", "après"];
+const hash = (s) => createHash("sha256").update(s).digest("hex").slice(0, 12);
+export const normalize = (s) =>
+  s
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9' -]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+const text = (v, max, field) => {
+  if (v === undefined || v === null || v === "") return undefined;
+  if (typeof v !== "string" || v.length > max || /[\u0000-\u001f]/.test(v))
+    throw Error("Champ invalide · " + field);
+  if (/@|https?:|file:/i.test(v))
+    throw Error("Lien ou adresse interdit · " + field);
+  return v.trim() || undefined;
+};
+const year = (d) => Number(d.slice(0, 4));
+
+// The public part of a source: never a declarant's name, a caption or a
+// copied passage. Those may name living people and stay in the local base.
+export function publicCitation(s) {
+  const c = { type: s.type, level: s.level };
+  if (s.type === "temoignage")
+    c.label = "Témoignage familial · pièce à trouver";
+  else if (s.type === "photo")
+    c.label = "Photo" + (s.date ? " du " + s.date : "");
+  else if (s.type === "arbre")
+    c.label =
+      "Arbre en ligne" + (s.consulted ? " · consulté le " + s.consulted : "");
+  else c.label = s.label;
+  if (s.url && s.type !== "photo") c.url = s.url;
+  return c;
+}
+// A source already checked by the family protocol, carried over as written.
+const LEVEL = {
+  primaire: "acte",
+  secondaire: "base",
+  indice: "arbre",
+  témoignage: "temoignage",
+};
+function migratedSource(raw) {
+  if (!LEVEL[raw.level]) throw Error("Niveau de source inconnu · " + raw.level);
+  const label = String(raw.label ?? "")
+    .slice(0, 300)
+    .trim();
+  if (!label || /[\u0000-\u001f]/.test(label))
+    throw Error("Source sans libellé");
+  const url = raw.url && /^https:\/\/\S+$/.test(raw.url) ? raw.url : undefined;
+  return {
+    type: LEVEL[raw.level],
+    level: raw.level,
+    label,
+    ...(url ? { url } : {}),
+  };
+}
+// Indices and testimonies never prove a fact alone.
+function cap(confidence, sources) {
+  if (!CONFIDENCE.includes(confidence))
+    throw Error("Confiance attendue : " + CONFIDENCE.join(", "));
+  if (
+    confidence === "proven" &&
+    !sources.some((s) => ["primaire", "secondaire"].includes(s.level))
+  )
+    return "probable";
+  return confidence;
+}
+function cite(ids, sources, field) {
+  if (!Array.isArray(ids) || !ids.length)
+    throw Error("Source requise · " + field);
+  return ids.map((id) => {
+    const s = sources.get(id);
+    if (!s) throw Error("Source inconnue · " + id);
+    return s;
+  });
+}
+function fact(raw, kind, sources, field) {
+  if (!KINDS[kind]) throw Error("Type de fait inconnu · " + kind);
+  const used = cite(raw.sources, sources, field);
+  const f = {
+    kind,
+    label: KINDS[kind],
+    rank: "normal",
+    confidence: cap(raw.confidence ?? "probable", used),
+    citations: used.map(publicCitation),
+    sourceIds: raw.sources.slice(),
+  };
+  if (raw.date !== undefined) {
+    if (!DATE.test(raw.date) || raw.date > new Date().toISOString())
+      throw Error("Date attendue AAAA, AAAA-MM ou AAAA-MM-JJ · " + field);
+    f.date = raw.date;
+  }
+  if (raw.approx !== undefined) {
+    if (!APPROX.includes(raw.approx) || !f.date)
+      throw Error("Précision de date attendue : " + APPROX.join(", "));
+    f.approx = raw.approx;
+  }
+  const value = text(raw.value, 300, field);
+  if (value) f.value = value;
+  const place = text(raw.place, 200, field + " · lieu");
+  if (place) f.place = { label: place };
+  if (!f.value && !f.date && !f.place && kind !== "death")
+    throw Error("Fait vide · " + field);
+  if (!f.value) f.value = f.date ?? f.place?.label ?? "";
+  return f;
+}
+const key = (f) =>
+  JSON.stringify([f.kind, f.date, f.approx, f.value, f.place?.label]);
+const trusted = (f) => f.confidence !== "hypothesis";
+// The latest possible year of a dated fact.
+const latest = (f) => (f.approx === "vers" ? year(f.date) + 5 : year(f.date));
+
+// Why a person may be shown with name and dates, or null under a lock.
+export function localBasis(facts, now = new Date()) {
+  const y = now.getUTCFullYear();
+  if (facts.some((f) => f.kind === "death" && trusted(f))) return "death";
+  if (
+    facts.some(
+      (f) =>
+        ["birth", "baptism"].includes(f.kind) &&
+        trusted(f) &&
+        f.date &&
+        f.approx !== "après" &&
+        latest(f) <= y - 100,
+    )
+  )
+    return "birth100";
+  if (
+    facts.some(
+      (f) =>
+        trusted(f) &&
+        f.date &&
+        f.approx !== "après" &&
+        latest(f) <= y - LONGEVITY,
+    )
+  )
+    return "attested";
+  return null;
+}
+// Places of residence are published only for people known to be dead.
+export const localPlacesAllowed = (facts) =>
+  ["death", "attested"].includes(localBasis(facts));
+
+function best(facts, kind) {
+  const order = (f) => CONFIDENCE.indexOf(f.confidence);
+  return facts
+    .filter((f) => f.kind === kind && trusted(f) && f.date && !f.approx)
+    .sort((a, b) => order(a) - order(b))[0]?.date;
+}
+
+export function initLocal(db) {
+  initVisibility(db);
+  db.exec(`CREATE TABLE IF NOT EXISTS local_sources(
+    id TEXT PRIMARY KEY, data TEXT NOT NULL, added INTEGER NOT NULL DEFAULT (unixepoch()));
+  CREATE TABLE IF NOT EXISTS locked_people(
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, normalized TEXT NOT NULL, facts TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS locked_name ON locked_people(normalized);
+  CREATE TABLE IF NOT EXISTS local_log(
+    seq INTEGER PRIMARY KEY, at INTEGER NOT NULL DEFAULT (unixepoch()),
+    agent TEXT NOT NULL, id TEXT NOT NULL, action TEXT NOT NULL)`);
+}
+
+function nameOf(p) {
+  const name =
+    text(p.name, 160, "nom") ??
+    [text(p.given, 120, "prénoms"), text(p.family, 120, "nom de famille")]
+      .filter(Boolean)
+      .join(" ");
+  if (!name) throw Error("Nom requis");
+  return name;
+}
+function variants(p, name) {
+  const v = new Set([normalize(name)]);
+  if (p.given && p.family) {
+    v.add(normalize(p.family + " " + p.given));
+    v.add(normalize(p.given + " " + p.family));
+  }
+  if (p.maiden && p.given) v.add(normalize(p.given + " " + p.maiden));
+  return [...v];
+}
+function span(facts) {
+  const y = (k) => facts.find((f) => f.kind === k && f.date && trusted(f));
+  return [y("birth") ?? y("baptism"), y("death") ?? y("burial")].map((f) =>
+    f ? year(f.date) : null,
+  );
+}
+const compatible = (a, b) =>
+  a.every((v, i) => v === null || b[i] === null || Math.abs(v - b[i]) <= 2);
+
+// Read every row of the lot, check it, then write it in one transaction.
+// Without apply, the transaction is rolled back: nothing changes.
+export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
+  if (db.prepare("select 1 from sqlite_master where name='campaign'").get())
+    throw Error("Base de collecte locale requise, pas une édition publique");
+  if (!lot || typeof lot !== "object") throw Error("Lot invalide");
+  const agent = text(lot.agent, 80, "agent");
+  if (!agent) throw Error("Agent requis, par exemple agent:recherche-magaud");
+  const sources = new Map();
+  for (const [id, raw] of Object.entries(lot.sources ?? {})) {
+    if (!/^[\w-]{1,40}$/.test(id))
+      throw Error("Identifiant de source invalide");
+    sources.set(id, {
+      ...(raw?.migrated ? migratedSource(raw) : protocolSource(raw, now)),
+      key: hash(JSON.stringify(raw)),
+    });
+  }
+  const report = {
+    public: [],
+    locked: [],
+    enriched: [],
+    review: [],
+    existing: [],
+    links: 0,
+    lockedLinks: 0,
+  };
+  initLocal(db);
+  const sql = (q) => db.prepare(q);
+  const keys = new Map();
+  db.exec("begin immediate");
+  try {
+    for (const [i, s] of sources)
+      sql("insert or ignore into local_sources(id,data) values(?,?)").run(
+        s.key,
+        JSON.stringify({ ...s, agent, ref: i }),
+      );
+    for (const [n, p] of (lot.people ?? []).entries()) {
+      const field = "personne " + (p.key ?? n + 1);
+      if (p.key !== undefined && !/^[\w-]{1,40}$/.test(p.key))
+        throw Error("Clé invalide · " + field);
+      const name = nameOf(p);
+      const facts = [];
+      for (const kind of ["birth", "baptism", "death", "burial", "sex"])
+        if (p[kind])
+          facts.push(fact(p[kind], kind, sources, field + " · " + kind));
+      for (const [j, f] of (p.facts ?? []).entries())
+        facts.push(fact(f, f.kind, sources, field + " · fait " + (j + 1)));
+      for (const [j, f] of (p.mentions ?? []).entries())
+        facts.push(
+          fact(f, "mention", sources, field + " · mention " + (j + 1)),
+        );
+      if (!facts.length) throw Error("Au moins un fait sourcé · " + field);
+      // A person already in the atlas through Wikidata is linked, not copied.
+      if (p.wikidata !== undefined) {
+        if (!/^Q[1-9]\d*$/.test(p.wikidata))
+          throw Error("Identifiant Wikidata invalide");
+        if (sql("select 1 from people where id=?").get(p.wikidata)) {
+          keys.set(p.key, p.wikidata);
+          report.existing.push(p.wikidata);
+          continue;
+        }
+      }
+      const first = facts[0].sourceIds[0];
+      let id =
+        p.sameAs ??
+        "L" +
+          hash(
+            [
+              normalize(name),
+              best(facts, "birth") ?? "",
+              sources.get(first).key,
+            ].join("|"),
+          );
+      if (!localId.test(id))
+        throw Error("sameAs attend un identifiant local · " + field);
+      const prior =
+        sql("select name,facts,0 locked from people where id=?").get(id) ??
+        sql("select name,facts,1 locked from locked_people where id=?").get(id);
+      if (p.sameAs && !prior) throw Error("Fiche introuvable · " + p.sameAs);
+      const merged = prior ? JSON.parse(prior.facts) : [];
+      const seen = new Set(merged.map(key));
+      let added = 0;
+      for (const f of facts)
+        if (!seen.has(key(f))) {
+          seen.add(key(f));
+          merged.push(f);
+          added++;
+        }
+      const display = prior?.name ?? name;
+      // Anti-duplicate: same name (any order), compatible years, other card.
+      const distinct = new Set(p.distinctFrom ?? []);
+      const forms = variants(p, display);
+      const marks = forms.map(() => "?").join(",");
+      const twins = [
+        ...sql(
+          `select id,facts from people where normalized in (${marks}) and id<>?`,
+        ).all(...forms, id),
+        ...sql(
+          `select id,facts from locked_people where normalized in (${marks}) and id<>?`,
+        ).all(...forms, id),
+      ].filter(
+        (o) =>
+          !distinct.has(o.id) &&
+          compatible(span(merged), span(JSON.parse(o.facts))),
+      );
+      for (const f of merged) f.source ??= "lignees:" + id + "#" + hash(key(f));
+      const facts$ = JSON.stringify(merged);
+      const source = "lignees:" + id + "@" + hash(display + facts$);
+      const basis = localBasis(merged, new Date(now));
+      keys.set(p.key ?? String(n + 1), id);
+      // Added facts never remove a basis: a public card never goes back.
+      sql("delete from locked_people where id=?").run(id);
+      sql("delete from visibility_proofs where id=?").run(id);
+      if (basis) {
+        const birth = best(merged, "birth") ?? null,
+          death = best(merged, "death") ?? null;
+        const normalized = normalize(display);
+        sql(
+          `insert into people(id,name,normalized,birth,death,description,source,facts,fingerprint) values(?,?,?,?,?,?,?,?,?)
+          on conflict(id) do update set name=excluded.name,normalized=excluded.normalized,birth=excluded.birth,death=excluded.death,
+          description=excluded.description,source=excluded.source,facts=excluded.facts,fingerprint=excluded.fingerprint`,
+        ).run(
+          id,
+          display,
+          normalized,
+          birth,
+          death,
+          merged.find((f) => f.kind === "occupation" && trusted(f))?.value ??
+            "",
+          source,
+          facts$,
+          normalized + "|" + (birth || death || ""),
+        );
+        sql("insert into visibility_proofs(id,source,basis) values(?,?,?)").run(
+          id,
+          source,
+          basis,
+        );
+        sql("delete from protected_people where id=?").run(id);
+      } else {
+        sql("insert into locked_people values(?,?,?,?)").run(
+          id,
+          display,
+          normalize(display),
+          facts$,
+        );
+        sql(
+          "insert or replace into protected_people(id,source) values(?,?)",
+        ).run(id, source);
+      }
+      if (twins.length) {
+        sql("insert or ignore into review values(?,'identity',?)").run(
+          id,
+          source,
+        );
+        report.review.push({
+          id,
+          name: display,
+          candidates: twins.map((t) => t.id),
+        });
+      } else if (p.distinctFrom || p.sameAs)
+        sql("delete from review where id=? and reason='identity'").run(id);
+      sql("insert into changes(id) values(?)").run(id);
+      sql("insert into local_log(agent,id,action) values(?,?,?)").run(
+        agent,
+        id,
+        prior ? "enrichie +" + added : basis ? "publique" : "cadenas",
+      );
+      if (prior) report.enriched.push(id);
+      else (basis ? report.public : report.locked).push(id);
+    }
+    const ref = (k) => {
+      const id = keys.get(k) ?? k;
+      if (!localId.test(id) && !/^Q[1-9]\d*$/.test(id))
+        throw Error("Personne inconnue dans un lien · " + k);
+      return id;
+    };
+    for (const [j, l] of (lot.links ?? []).entries()) {
+      const field = "lien " + (j + 1);
+      let a,
+        b,
+        kind = l.kind,
+        role = null;
+      if (kind === "parent") {
+        [a, b] = [ref(l.parent), ref(l.child)];
+        if (l.role !== undefined && !["father", "mother"].includes(l.role))
+          throw Error("Rôle attendu father ou mother · " + field);
+        role = l.role ?? null;
+      } else if (["spouse", "divorce", "sibling"].includes(kind)) {
+        [a, b] = [ref(l.a), ref(l.b)].sort();
+      } else throw Error("Lien attendu : parent, spouse, divorce ou sibling");
+      if (a === b) throw Error("Lien vers soi-même · " + field);
+      const used = cite(l.sources, sources, field);
+      const confidence = cap(l.confidence ?? "probable", used);
+      // A hypothesis is listed with the person, never drawn as a relation.
+      if (confidence === "hypothesis") continue;
+      const url =
+        "lignees:" +
+        (localId.test(a) ? a : b) +
+        "#" +
+        hash([a, b, kind].join("|"));
+      const evidence = {
+        source: url,
+        confidence,
+        citations: used.map(publicCitation),
+      };
+      if (l.date && DATE.test(l.date)) evidence.date = l.date;
+      const both =
+        sql("select count(*) n from people where id in (?,?)").get(a, b).n ===
+        2;
+      if (both) {
+        sql(
+          "insert into links values(?,?,?,?,?,json_array(json(?))) on conflict(a,b,kind) do update set role=coalesce(links.role,excluded.role), evidence=case when instr(links.evidence,?) then links.evidence else json_insert(links.evidence,'$[#]',json(?)) end",
+        ).run(
+          a,
+          b,
+          kind,
+          role,
+          url,
+          JSON.stringify(evidence),
+          url,
+          JSON.stringify(evidence),
+        );
+        report.links++;
+      } else {
+        sql("insert or replace into edges values(?,?,?,?,?,?)").run(
+          a,
+          b,
+          kind,
+          role,
+          url,
+          JSON.stringify(evidence),
+        );
+        report.lockedLinks++;
+      }
+    }
+    settle(db);
+    db.exec(apply ? "commit" : "rollback");
+  } catch (e) {
+    db.exec("rollback");
+    throw e;
+  }
+  report.applied = apply;
+  return report;
+}
+// A pending local link becomes a relation once both people are public.
+export function settle(db) {
+  for (const e of db
+    .prepare(
+      "select e.* from edges e join people x on x.id=e.a join people y on y.id=e.b where e.source like 'lignees:%'",
+    )
+    .all()) {
+    db.prepare(
+      "insert into links values(?,?,?,?,?,json_array(json(?))) on conflict(a,b,kind) do nothing",
+    ).run(e.a, e.b, e.kind, e.role, e.source, e.evidence);
+    db.prepare("delete from edges where source=?").run(e.source);
+  }
+}
+
+if (
+  process.argv[1] &&
+  pathToFileURL(process.argv[1]).href === import.meta.url
+) {
+  const [, , file, lotFile, flag] = process.argv;
+  if (!file || !existsSync(file) || !lotFile || (flag && flag !== "--apply"))
+    throw Error("node live/deceased.mjs BASE_LOCALE LOT.json [--apply]");
+  const db = new DatabaseSync(file);
+  try {
+    db.exec("pragma busy_timeout=10000;pragma foreign_keys=on");
+    const lot = JSON.parse(readFileSync(lotFile, "utf8"));
+    const r = importLot(db, lot, { apply: flag === "--apply" });
+    console.log(
+      (r.applied ? "Écrit" : "Contrôle sans écriture") +
+        ` · ${r.public.length} publiques · ${r.locked.length} sous cadenas · ${r.enriched.length} enrichies · ${r.existing.length} déjà dans Wikidata · ${r.links} liens · ${r.lockedLinks} liens en attente`,
+    );
+    for (const d of r.review)
+      console.log(
+        `Doublon possible · ${d.name} (${d.id}) ~ ${d.candidates.join(", ")}`,
+      );
+  } finally {
+    db.close();
+  }
+}

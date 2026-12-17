@@ -7,6 +7,12 @@ import { contributors } from "./metrics.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { historicBasis, privatePlace } from "./visibility.mjs";
 import { init } from "./collect.mjs";
+import {
+  localId,
+  localRevision,
+  localStatement,
+  localPlacesAllowed,
+} from "./deceased.mjs";
 import { pathToFileURL } from "node:url";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -55,7 +61,12 @@ export function checkExclusions(current, out) {
     .iterate()) {
     requireSafe(proofs.get(person.id) === person.source);
     const facts = JSON.parse(person.facts);
-    if (facts.some(privatePlace)) requireSafe(historicBasis(person, facts));
+    if (facts.some(privatePlace))
+      requireSafe(
+        localId.test(person.id)
+          ? localPlacesAllowed(facts)
+          : historicBasis(person, facts),
+      );
   }
   const validated = publicLeads(current, proofs);
   for (const { id } of out
@@ -75,6 +86,8 @@ export function checkExclusions(current, out) {
         if (typeof field !== "string") continue;
         for (const m of field.matchAll(/Q[0-9]+/gi))
           requireSafe(!blocked.has(m[0].toUpperCase()));
+        for (const m of field.matchAll(/L[0-9a-f]{12}/g))
+          requireSafe(!blocked.has(m[0]));
       }
     }
   }
@@ -91,7 +104,22 @@ export function snapshot(src, out, current = src) {
     if (proofs.get(id) !== source) blocked.add(id);
   const validated = publicLeads(current, proofs);
   const knownTypes = new Set(Object.values(relationVocabulary).flat());
-  const safe = (id) => qid.test(id) && !blocked.has(id);
+  const safe = (id) => (qid.test(id) || localId.test(id)) && !blocked.has(id);
+  // Cards from archives, Insee, online trees or testimonies. Only typed
+  // public citations are copied: no passage, declarant or caption.
+  const citations = (list) =>
+    (Array.isArray(list) ? list : []).map(({ type, level, label, url }) => {
+      requireSafe(
+        typeof label === "string" &&
+          !/@|file:/i.test(label) &&
+          (url === undefined || /^https:\/\/\S+$/.test(url)),
+      );
+      return { type, level, label, url };
+    });
+  const place = (p) =>
+    typeof p?.label === "string" && !/@|https?:|file:/i.test(p.label)
+      ? { label: p.label }
+      : undefined;
   function publicQualifiers(q) {
     if (!q) return;
     const result = {};
@@ -141,16 +169,42 @@ export function snapshot(src, out, current = src) {
     "select id,name,normalized,birth,death,description,source,facts,fingerprint,created from people order by rowid",
   )) {
     if (blocked.has(p.id)) continue;
+    const local = localId.test(p.id);
     requireSafe(
       safe(p.id) &&
-        revision.test(p.source) &&
+        (local
+          ? localRevision.test(p.source) &&
+            p.source.startsWith("lignees:" + p.id + "@")
+          : revision.test(p.source)) &&
         p.name &&
         !/@|https?:|file:/i.test(p.name + p.description),
     );
     const facts = [];
     const original = JSON.parse(p.facts);
-    const placesAllowed = historicBasis(p, original);
+    const placesAllowed = local
+      ? localPlacesAllowed(original)
+      : historicBasis(p, original);
     for (const raw of original) {
+      if (local) {
+        if (raw.kind === "religion" || (!placesAllowed && privatePlace(raw)))
+          continue;
+        requireSafe(localStatement.test(raw.source));
+        const { kind, label, value, rank, source, date, approx, confidence } =
+          raw;
+        facts.push({
+          kind,
+          label,
+          value,
+          rank,
+          source,
+          date,
+          approx,
+          confidence,
+          place: place(raw.place),
+          citations: citations(raw.citations),
+        });
+        continue;
+      }
       if (raw.localOnly || raw.kind === "religion" || raw.property === "P140")
         continue;
       if (!placesAllowed && privatePlace(raw)) continue;
@@ -219,11 +273,21 @@ export function snapshot(src, out, current = src) {
   for (const l of rows("select a,b,kind,role,source,evidence from links")) {
     if (!ids.has(l.a) || !ids.has(l.b)) continue;
     requireSafe(
-      statement.test(l.source) &&
+      (statement.test(l.source) || localStatement.test(l.source)) &&
         ["parent", "sibling", "spouse", "divorce"].includes(l.kind),
     );
     const proofs = JSON.parse(l.evidence).map(
-      ({ source, rank, property, refs, qualifiers }) => {
+      ({ source, rank, property, refs, qualifiers, confidence, date }) => {
+        if (localStatement.test(source))
+          return {
+            source,
+            confidence,
+            date,
+            citations: citations(
+              JSON.parse(l.evidence).find((e) => e.source === source)
+                ?.citations,
+            ),
+          };
         requireSafe(statement.test(source));
         return {
           source,

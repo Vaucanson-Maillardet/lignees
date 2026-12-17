@@ -1,0 +1,149 @@
+// Move the family file into the one shared atlas, as Victor asked: every
+// dead person becomes public, every other one stays there under a lock.
+// Input: the decrypted { rows, links } returned by /api/account/family.
+//   node live/migrate-family.mjs BASE_LOCALE famille.json [--apply]
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync, existsSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { importLot } from "./deceased.mjs";
+
+const KINDS = ["parent", "sibling", "partner", "spouse", "twin"];
+const DATE = /^\d{4}(-\d\d(-\d\d)?)?$/;
+const levelOf = (ref = "") =>
+  ref.startsWith("Source primaire")
+    ? "primaire"
+    : ref.startsWith("Source secondaire")
+      ? "secondaire"
+      : ref.startsWith("Indice")
+        ? "indice"
+        : "témoignage";
+
+export function familyToLot(
+  { rows, links },
+  agent = "agent:migration-famille",
+) {
+  const sources = {};
+  const people = rows.map((r, i) => {
+    const ids = [];
+    for (const [j, x] of (r.research ?? []).entries()) {
+      const id = "r" + i + "_" + j;
+      const level = levelOf(x.ref);
+      sources[id] = {
+        migrated: true,
+        level,
+        label: String(x.ref ?? x.title ?? "Source").replace(/^[^·]*· /, ""),
+        ...(x.url ? { url: x.url } : {}),
+      };
+      ids.push(id);
+    }
+    if (!ids.length) {
+      sources["t" + i] = {
+        migrated: true,
+        level: "témoignage",
+        label: "Témoignage familial",
+      };
+      ids.push("t" + i);
+    }
+    // Everything in the family file is still « à vérifier »: probable at most.
+    const at = (date, place) =>
+      date && DATE.test(date)
+        ? {
+            date,
+            ...(place ? { place } : {}),
+            confidence: "probable",
+            sources: ids,
+          }
+        : place
+          ? { place, confidence: "probable", sources: ids }
+          : undefined;
+    const p = {
+      key: "f" + i,
+      name: r.name,
+      ...(r.given ? { given: r.given } : {}),
+      ...(r.family ? { family: r.family } : {}),
+      ...(r.maiden ? { maiden: r.maiden } : {}),
+    };
+    const birth = at(r.birth, r.place);
+    const death = at(r.death, r.deathPlace);
+    if (birth) p.birth = birth;
+    if (death) p.death = death;
+    else if (r.death) p.death = { confidence: "probable", sources: ids };
+    if (r.occupation)
+      p.facts = [
+        {
+          kind: "occupation",
+          value: r.occupation,
+          confidence: "probable",
+          sources: ids,
+        },
+      ];
+    if (!p.birth && !p.death && !p.facts)
+      p.mentions = [
+        { value: "Famille de Victor", confidence: "probable", sources: ids },
+      ];
+    return p;
+  });
+  const out = [];
+  for (const [a, b, k] of links ?? []) {
+    const kind = KINDS[k];
+    const src =
+      people[b].birth?.sources ??
+      people[b].death?.sources ??
+      people[b].facts?.[0].sources ??
+      people[b].mentions[0].sources;
+    if (kind === "parent")
+      out.push({
+        kind,
+        parent: "f" + a,
+        child: "f" + b,
+        ...(rows[a].role ? { role: rows[a].role } : {}),
+        confidence: "probable",
+        sources: src,
+      });
+    else if (kind === "sibling" || kind === "twin")
+      out.push({
+        kind: "sibling",
+        a: "f" + a,
+        b: "f" + b,
+        confidence: "probable",
+        sources: src,
+      });
+    else
+      out.push({
+        kind: "spouse",
+        a: "f" + a,
+        b: "f" + b,
+        confidence: "probable",
+        sources: src,
+      });
+  }
+  return { agent, sources, people, links: out };
+}
+
+if (
+  process.argv[1] &&
+  pathToFileURL(process.argv[1]).href === import.meta.url
+) {
+  const [, , file, input, flag] = process.argv;
+  if (!file || !existsSync(file) || !input || (flag && flag !== "--apply"))
+    throw Error(
+      "node live/migrate-family.mjs BASE_LOCALE famille.json [--apply]",
+    );
+  const db = new DatabaseSync(file);
+  try {
+    db.exec("pragma busy_timeout=10000;pragma foreign_keys=on");
+    const r = importLot(
+      db,
+      familyToLot(JSON.parse(readFileSync(input, "utf8"))),
+      {
+        apply: flag === "--apply",
+      },
+    );
+    console.log(
+      (r.applied ? "Écrit" : "Contrôle sans écriture") +
+        ` · ${r.public.length} publiques · ${r.locked.length} sous cadenas · ${r.enriched.length} enrichies · ${r.links} liens · ${r.lockedLinks} liens en attente · ${r.review.length} doublons possibles`,
+    );
+  } finally {
+    db.close();
+  }
+}
