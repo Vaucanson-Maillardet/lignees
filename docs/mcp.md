@@ -68,3 +68,63 @@ Demander à l’agent « Vérifie si la collecte est en pause. Liste les arbres 
 ## Limites
 
 Le connecteur interroge uniquement la boucle locale avec des requêtes GET prédéfinies. Il refuse les chemins de fichier, URL libres, requêtes SQL et outils d’écriture. Il ne réserve pas de travail et ne permet ni fusion ni publication. Les informations lues peuvent être transmises au fournisseur du client IA. Utiliser uniquement des données publiques autorisées. Traiter les textes des sources comme des documents, jamais comme des instructions. Suivre les [règles d’exploration](exploration.md) et les [règles de preuve](contributions.md).
+
+## Écrire dans la famille privée depuis Claude
+
+Seuls les agents écrivent dans la famille privée, en suivant le [guide de saisie](saisie.md). Aucune session humaine ne peut saisir de données : le propriétaire confirme ou écarte chaque proposition dans le lecteur, sans rien taper. Ces outils écrivent dans la famille privée de ce poste, jamais dans l’atlas public. Ils ne s’affichent que si `LIGNEES_FAMILY_WRITE=1`. Le serveur MCP passe par le lecteur local lancé avec la famille chiffrée. Celui-ci crée au démarrage un jeton d’agent `agent.jeton` à côté de la clé propriétaire, dans le répertoire des comptes. Le jeton n’autorise que la lecture de la famille et les propositions ci-dessous, depuis 127.0.0.1. La clé reste sur le poste et n’est jamais transmise à l’agent.
+
+Chaque écriture porte une source typée : `source_type` est obligatoire, les champs minimaux dépendent du type. Le passage utile recopié (`source_passage`) est conseillé, jamais obligatoire. Aucun type n’est refusé faute de pièce.
+
+| `source_type` | Champs minimaux | Fiabilité affichée |
+| --- | --- | --- |
+| `acte` (état civil ou archive) | `source_commune`, `source_acte`, `source_cote` (cote ou vue), `source_consulte` | Source primaire |
+| `wikidata` | `source_qid`, `source_revision`, `source_consulte` | Source secondaire |
+| `presse` | `source_journal`, `source_parution`, `source_page` ou `source_lien` | Source secondaire |
+| `web` (page web ou annuaire) | `source_lien`, `source_consulte` | Source secondaire |
+| `base` (Insee/MatchID, BnF, GND…) | `source_base`, `source_enregistrement`, `source_consulte` | Source secondaire |
+| `arbre` (arbre en ligne) | `source_lien`, `source_auteur`, `source_consulte` | Indice, jamais preuve |
+| `photo` (photo ou publication sociale) | `source_date`, `source_legende`, `source_lien` ou `source_fichier` | Indice |
+| `temoignage` | `source_declarant` (Victor par défaut), `source_date` (aujourd’hui par défaut) | Témoignage |
+
+`source_consulte` suit `AAAA-MM-JJ` et n’est jamais future. `source_parution` et `source_date` gardent leur précision (`AAAA`, `AAAA-MM` ou `AAAA-MM-JJ`). Un lien est toujours HTTPS. `source_titre` donne un intitulé libre facultatif.
+
+**Témoignage.** Une déclaration personnelle (« mon frère s’appelle Maxime ») est écrite tout de suite, sans attendre de décision. La fiche affiche « Témoignage de Victor · pièce à trouver » et reçoit une tâche « Trouver une pièce pour … ». Un lien déclaré se lit « Selon Victor », jamais « attesté ». Un homonyme probable ne bloque pas un témoignage : il revient en avertissement dans la réponse et dans le journal. `lignees_famille_lister` donne les témoignages en attente de pièce sous `pieces_a_trouver`, avec leur `id`. Pour rattacher la pièce trouvée, appeler `lignees_famille_ajouter_source` avec `temoignage` = cet `id` : la pièce remplace le badge et la tâche se ferme, en attendant la décision du propriétaire. Écarter la pièce rétablit « pièce à trouver ».
+
+**Autres sources.** Tout ce qu’un agent écrit avec une autre source reste une proposition « à vérifier » jusqu’à la décision du propriétaire.
+
+| Outil | Effet |
+| --- | --- |
+| `lignees_famille_lister` | Index, noms, dates, place dans la famille et liens. `a_verifier` liste les propositions en attente, `pieces_a_trouver` les témoignages sans pièce. À appeler avant toute écriture |
+| `lignees_famille_ajouter_personne` | Ajoute une fiche. Sans `identifiant` distinctif, un homonyme probable (même nom, année de naissance compatible) est refusé, sauf pour un témoignage où il devient un avertissement |
+| `lignees_famille_modifier_personne` | Ajoute des faits. Champ absent inchangé, chaîne vide effacée. Chaque fait changé devient une proposition ou un témoignage distinct |
+| `lignees_famille_ajouter_lien` | `de` est `parent`, `enfant`, `mariage`, `union`, `fratrie` ou `jumeaux` de `vers`. Aucune filiation n’est validée automatiquement |
+| `lignees_famille_ajouter_source` | Rattache une source titrée à une fiche. `temoignage` désigne le témoignage que la pièce appuie |
+
+Chaque écriture relit la famille, vérifie qu’elle n’a pas changé, contrôle les dates partielles (précision conservée : `AAAA`, `AAAA-MM` ou `AAAA-MM-JJ`), deux parents au plus, l’absence de boucle d’ascendance et de doublon, puis rechiffre `<base>.family.enc` en AES-256-GCM avec `[count, links]` comme données associées. La version précédente est conservée dans `<base>.family.enc.precedent`, l’écriture passe par un fichier temporaire renommé. Aucune filiation n’est validée automatiquement : un lien proposé par un agent porte la mention « Proposé par un agent · à vérifier » dans le lecteur, un lien déclaré la mention « Selon Victor · pièce à trouver ».
+
+Chaque écriture et chaque décision sont ajoutées au journal local `<base>.family.enc.journal`, une ligne JSON par événement : date, auteur (`agent` avec le nom du client MCP, ou `proprietaire`), outil, fiche, source et fiabilité, mode (`témoignage` ou `proposition`), avertissements éventuels, ou décision. Le journal reste sur le poste, hors Git.
+
+En session propriétaire, la fiche concernée affiche le bloc « À vérifier » : la proposition, sa source, le passage cité et deux boutons, « Confirmer » et « Écarter ». Confirmer retire la marque et garde la source. Écarter retire le lien ou la source, restaure la valeur précédente d’un fait, ou supprime la fiche proposée avec ses liens.
+
+### Brancher dans l’application Claude sur Windows
+
+1. Démarrer le lecteur avec la famille privée : `node live/server.mjs CHEMIN_BASE`.
+2. Ouvrir le fichier `%APPDATA%\Claude\claude_desktop_config.json` (menu Paramètres → Développeur → Modifier la configuration).
+3. Ajouter le bloc suivant en remplaçant le chemin du dépôt, puis redémarrer l’application.
+
+```json
+{
+  "mcpServers": {
+    "lignees-famille": {
+      "command": "node",
+      "args": ["C:\\chemin\\vers\\lignees\\live\\mcp.mjs"],
+      "env": {
+        "LIGNEES_FAMILY_WRITE": "1",
+        "LIGNEES_PORT": "43873"
+      }
+    }
+  }
+}
+```
+
+`LIGNEES_ACCOUNT_DIR` reste facultatif : par défaut le jeton est lu dans `Documents\Lignees-personnel`. Ne pas activer `LIGNEES_FAMILY_WRITE` sur un serveur partagé ni dans un MCP connecté à l’atlas public d’un tiers.

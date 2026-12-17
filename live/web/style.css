@@ -129,6 +129,18 @@ header {
 .brand svg {
   stroke-width: 2.6 !important;
 }
+.familyAccess {display:flex;gap:4px;flex-wrap:wrap}
+#stage [data-locked][aria-current] > rect {fill:#e2f5e9;stroke:var(--pine);stroke-width:3}
+.accountForm,.accountForm label,.accountForm section {display:grid;gap:10px;overflow-wrap:anywhere;min-width:0}
+.accountForm {padding:16px 0;max-width:480px;margin:auto}
+.accountForm :is(input,textarea,button,select){border-radius:8px;padding:10px;border:1px solid var(--line);font:inherit;width:100%;min-width:0}
+.accountForm button{background:var(--pine);color:white;justify-content:center}
+.accountForm button[data-action]{background:var(--paper);color:var(--pine)}
+.accountForm output{color:#982b12}
+.accountForm section{padding:10px;border-bottom:1px solid var(--line)}
+.accountForm small{color:var(--muted)}
+.familyAccess button {font-size:13px;border:1px solid var(--line);border-radius:8px;padding:7px;color:var(--pine)}
+@media(max-width:1100px){header:has(.familyAccess) #state{display:none}.familyAccess button{padding:4px;font-size:12px}}
 nav {
   height: 100%;
   gap: 12px;
@@ -1023,6 +1035,14 @@ details summary {
   color: #924318;
   font-size: 12px;
 }
+.kinRoute {
+  grid-column: 1 / -1;
+  justify-self: start;
+  margin: 0 0 8px 40px;
+  color: #15594c;
+  font-size: 12px;
+  text-decoration: underline;
+}
 .kinProof summary {
   justify-content: center;
   min-height: 32px;
@@ -1107,6 +1127,33 @@ details summary {
   text-overflow: ellipsis;
   white-space: nowrap;
   display: block;
+}
+.compactField:is([data-fold="maiden"], [data-fold="religion"]) .inlineValues {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.compactField[data-fold="maiden"] .fieldTitle {
+  text-wrap: balance;
+}
+.belief {
+  display: grid;
+  grid-template-columns: 21px minmax(0, 1fr);
+  gap: 4px;
+}
+.belief + .belief {
+  margin-top: 5px;
+}
+.belief small {
+  display: block;
+  color: #536c62;
+  font-weight: 400;
+}
+.belief svg {
+  color: #17634f;
+  justify-self: center;
+}
+.visibilitySummary {
+  margin-block: 0.6em;
 }
 .lang {
   display: inline-flex;
@@ -1514,3 +1561,103 @@ dialog:has(#metrics) {
 .reviewNav button:disabled {
   opacity: 0.45;
 }
+.traditionNotice {
+  margin: 12px 0;
+  padding: 11px 14px;
+  border-left: 4px solid #b05b09;
+  border-radius: 6px;
+  background: #fff2d6;
+  color: #61330b;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.traditionNotice strong {
+  display: block;
+  font-size: 16px;
+  margin-bottom: 4px;
+}
+.row .info .traditionLabel {
+  color: #874400;
+  font-weight: 650;
+}
+
+/* Access screen · split layout, poster on the left, form on the right. */
+html.accessOpen{overflow:hidden}
+#accessScreen{position:fixed;inset:0;z-index:50;display:grid;grid-template-columns:44% 56%;background:var(--paper);overflow:auto}
+.accessPoster{position:relative;overflow:hidden;background:var(--pine);color:#cfe3d8;isolation:isolate}
+.accessPoster svg{position:absolute;top:16%;left:6%;width:88%;height:52%;opacity:.38;z-index:-1}
+.accessBrand{position:absolute;top:6%;left:10%;margin:0;color:#fff;font:600 29px Georgia,serif}
+.accessCaption{position:absolute;left:10%;bottom:8%;width:80%;margin:0;color:#fff;font:600 clamp(2rem,4vw,4.2rem)/1.08 Georgia,serif;letter-spacing:-.02em}
+.accessCaption span{display:block;margin-top:.4em;font:400 .42em/1.4 "Segoe UI",system-ui,sans-serif;letter-spacing:0;color:#d9ebe1}
+.accessEntry{display:flex;flex-direction:column;justify-content:space-between;align-items:stretch;padding:clamp(20px,4vh,56px) clamp(24px,5vw,110px);min-width:0}
+.accessBack{align-self:flex-start;display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:8px 14px 8px 10px;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--pine);font:600 14px/1 "Segoe UI",system-ui,sans-serif;cursor:pointer}
+.accessBack:hover{background:var(--green)}
+.accessBody{width:min(100%,28rem);margin:clamp(28px,6vh,90px) auto}
+.accessBody h1{margin:0 0 .3em;font:600 clamp(2.1rem,3.4vw,3rem)/1.1 Georgia,serif;color:var(--ink);letter-spacing:-.02em}
+.accessBody h1:focus{outline:none}
+.accessBody>p{margin:0 0 22px;color:var(--muted);font-size:1.05rem}
+#accessScreen .accountForm{padding:0;max-width:none;gap:14px}
+#accessScreen .accountForm label{font-weight:600;font-size:14px;gap:6px}
+#accessScreen .accountForm input{min-height:48px;padding:12px 14px;border-radius:10px;border-color:#b9c8bf;background:#fff}
+#accessScreen .accountForm input:focus-visible{outline:3px solid #9cc9b5;outline-offset:1px;border-color:var(--pine)}
+#accessScreen .accountForm button{min-height:50px;border-radius:999px;font-weight:650;font-size:15px;cursor:pointer;transition:background .18s}
+#accessScreen .accountForm button:not([data-action]):not(.eye):hover{background:var(--ink)}
+#accessScreen .accountForm button[data-action]{border:1px solid #b9c8bf;background:#fff;color:var(--ink)}
+#accessScreen .accountForm button[data-action]:hover{background:var(--green)}
+#accessScreen .accountForm output{min-height:0;font-weight:600}
+.secret{position:relative;display:block}
+.secret input{padding-right:52px!important}
+#accessScreen .accountForm .eye{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:44px;min-height:44px;padding:0;display:grid;place-items:center;background:none;border:0;border-radius:50%;color:var(--muted)}
+#accessScreen .accountForm .eye[aria-pressed="true"]{color:var(--pine)}
+.rules{list-style:none;margin:-4px 0 2px;padding:0;display:grid;gap:6px;font-size:14px;color:#a3361b}
+.rules li{display:flex;align-items:center;gap:8px}
+.rules li.ok{color:#1d6b45}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.accessLegal{margin:0;text-align:center;font-size:13px;color:var(--muted)}
+@media (max-width:860px){#accessScreen{grid-template-columns:34% 66%}.accessCaption{font-size:2.2rem}}
+@media (max-width:640px){
+  #accessScreen{display:flex;flex-direction:column}
+  .accessPoster{flex:none;height:120px}
+  .accessPoster svg{top:0;left:30%;width:70%;height:100%;opacity:.25}
+  .accessCaption{display:none}
+  .accessBrand{top:auto;bottom:18px;left:20px}
+  .accessEntry{padding:14px 20px 20px;flex:1}
+  .accessBody{margin:20px auto}
+}
+@media (prefers-reduced-motion:no-preference){#accessScreen .accessBody{animation:accessIn .28s cubic-bezier(.22,.74,.28,1)}}
+@keyframes accessIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+
+/* Owner review · agents propose, the owner confirms or dismisses */
+.review{margin:12px 0 6px;padding:14px;border:1px solid #e6c9a8;border-radius:12px;background:#fff8ef}
+.review h3{margin:0 0 10px;font:600 16px Georgia,serif;color:#874400;text-transform:none;letter-spacing:0}
+.reviewItem{display:grid;gap:6px;padding:12px 0;border-top:1px solid #f0dcc4}
+.reviewItem:first-of-type{border-top:0;padding-top:0}
+.reviewItem p{margin:0}
+.reviewWhat{font-weight:650;color:var(--ink)}
+.reviewSource,.reviewMeta{font-size:13px;color:var(--muted)}
+.reviewSource a{color:var(--pine)}
+.reviewItem blockquote{margin:0;padding:6px 10px;border-left:3px solid #e6c9a8;background:#fff;font-size:14px;color:var(--ink)}
+.reviewButtons{display:flex;gap:8px;margin-top:4px}
+.reviewButtons button{flex:1 1 0;min-height:44px;padding:8px 14px;border-radius:999px;font-weight:650;font-size:14px;cursor:pointer;transition:background .18s}
+.reviewConfirm{background:var(--pine);color:#fff;border:1px solid var(--pine)}
+.reviewConfirm:hover{background:var(--ink)}
+.reviewReject{background:#fff;color:var(--ink);border:1px solid #b9c8bf}
+.reviewReject:hover{background:var(--green)}
+.reviewButtons button:disabled{opacity:.6;cursor:progress}
+.reviewButtons button:focus-visible{outline:3px solid #9cc9b5;outline-offset:2px}
+.reviewError{color:#a3361b;font-weight:600}
+/* Source reliability and personal testimonies */
+.sourceLevel,.testimonyBadge,.testimonyPending{display:inline-flex;align-items:center;min-height:24px;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:650;line-height:1.3;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.sourceLevel{margin-right:6px;background:#e6f2ec;color:var(--pine);border:1px solid #b9d8c7}
+.sourceLevel[data-level="indice"]{background:#f3efe6;color:#6b5a2e;border-color:#dccfae}
+.sourceLevel[data-level="témoignage"]{background:#fff2e2;color:#874400;border-color:#e6c9a8}
+.testimonies{margin:12px 0 6px;padding:14px;border:1px solid #d9e3dd;border-radius:12px;background:#fbfcfb}
+.testimonies h3{margin:0 0 10px;font:600 16px Georgia,serif;color:var(--ink);text-transform:none;letter-spacing:0}
+.testimonyItem{display:grid;gap:6px;padding:12px 0;border-top:1px solid #e6ece8}
+.testimonyItem:first-of-type{border-top:0;padding-top:0}
+.testimonyItem p{margin:0}
+.testimonyWhat{font-weight:650;color:var(--ink)}
+.testimonyBadges{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.testimonyBadge{background:#fff2e2;color:#874400;border:1px dashed #d9a96f}
+.testimonyPending{background:#fff;color:#874400;border:1px solid #e6c9a8}
+.testimonyMeta{font-size:13px;color:var(--muted)}

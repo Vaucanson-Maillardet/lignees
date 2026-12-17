@@ -213,7 +213,7 @@ function radial({ components, loose }) {
     if (dense) {
       const active = p.id === selected;
       const attr = p.masked
-        ? 'data-locked="true" role="img" aria-label="Fiche privée"'
+        ? p.pendingIdentity ? 'role="img" aria-label="Identité à vérifier"' : 'data-locked="true" role="img" aria-label="Fiche privée"'
         : `role="button" tabindex="0" data-id="${esc(p.id)}" aria-label="${esc(p.name)}" ${p.isolated ? 'data-free="true"' : ""}`;
       const color = p.masked
         ? "#83948c"
@@ -1239,7 +1239,10 @@ function packForest(layout, aspect) {
   return { ...best, points, loose };
 }
 function lockedCard(p, x, y, k, angle = 0, height = 96) {
-  const attr = 'data-locked="true" aria-label="Fiche privée" role="img"';
+  if(p.pendingIdentity)
+    return `<g role="img" aria-label="Identité à vérifier" transform="translate(${x} ${y}) rotate(${angle}) scale(${k})"><title>Identité à vérifier</title><rect x="-85" y="${-height/2}" width="170" height="${height}" rx="12" fill="#fffbf2" stroke="#ba8950" stroke-dasharray="5 3"/><text text-anchor="middle" fill="#805620" y="5" font-size="14">Identité à vérifier</text></g>`;
+  const attr = 'data-locked="true" aria-label="Fiche privée" role="img"' +
+    (typeof selected !== "undefined" && p.id === selected ? ' aria-current="true"' : "");
   if (k < 0.18)
     return (
       "<circle " +
@@ -1270,10 +1273,15 @@ function lockedCard(p, x, y, k, angle = 0, height = 96) {
     '" rx="12" fill="#fff" stroke="#b6c9bf"/><g stroke="#45685d" stroke-width="2.4" stroke-linecap="round" fill="none"><path d="M-7 -3v-5a7 7 0 0 1 14 0v5"/><rect x="-11" y="-3" width="22" height="17" rx="3"/><path d="M0 4v4"/></g></g>'
   );
 }
+function traditionBadge(p, y = -24) {
+  if (!p.tradition) return "";
+  return `<g class="traditionBadge" transform="translate(-65 ${y})"><title>Figure ${esc(p.tradition)}</title><path d="M0 -12 12 10H-12Z" fill="#ffce73" stroke="#743600" stroke-width="1.5" stroke-linejoin="round"/><path d="M0 -4V2M0 6V6.2" fill="none" stroke="#552700" stroke-width="2.8" stroke-linecap="round"/></g>`;
+}
 function forestCard(p, x, y, k, active, angle = 0, forceCompact = false) {
   if (p.masked) return lockedCard(p, x, y, k, angle);
-  const color = active ? "#ba5625" : p.isolated ? "#bb7539" : "#246952";
-  const title = esc(p.name + " · " + life(p));
+  const color = p.tradition ? "#b35a08" : active ? "#ba5625" : p.isolated ? "#bb7539" : "#246952";
+  const label = p.name + (p.tradition ? " · Figure " + p.tradition : "");
+  const title = esc(label + " · " + life(p));
   const compact =
     k < 0.32 && (forceCompact || !(zoomToSelection && tab === "tree"));
   if (compact)
@@ -1303,7 +1311,7 @@ function forestCard(p, x, y, k, active, angle = 0, forceCompact = false) {
     "</text>";
   return (
     '<g role="button" aria-label="' +
-    esc(p.name) +
+    esc(label) +
     '" tabindex="0" data-id="' +
     esc(p.id) +
     '" ' +
@@ -1327,6 +1335,7 @@ function forestCard(p, x, y, k, active, angle = 0, forceCompact = false) {
       : "") +
     "</title>" +
     symbol +
+    traditionBadge(p) +
     (!compact && p.separateFamily
       ? '<g data-family-detail="true" tabindex="0" role="button" aria-label="Voir le lien familial"><title>Voir le lien familial séparément</title><rect x="47" y="-43" width="32" height="27" rx="9" fill="#e0eee8"/><path d="M63 -37V-29M55 -22V-29H71V-22" fill="none" stroke="#165849" stroke-width="2"/></g>'
       : "") +
@@ -2407,12 +2416,23 @@ function visiblePoints(layout, x, y, k, w, h) {
     }
   return result;
 }
+let familyOverview;
 function tree() {
   const focused = tab === "circle" ? pos.k > 1 : zoomToSelection;
-  if (!prepareLayout(focused)) return;
+  const inFamily = tab === "tree" && typeof familyMember === "function" && !!familyMember(selected);
+  const wholeFamily = inFamily && !focused;
+  if (wholeFamily) {
+    if (familyOverview?.people !== familyPeople) {
+      const links = familyLinks.filter(e => !["godfather", "cousin"].includes(e.kind));
+      familyOverview = {
+        people: familyPeople,
+        layout: forestLayout({people:familyPeople, links}, false, true),
+      };
+    }
+  } else if (!prepareLayout(focused)) return;
   stage.removeAttribute("aria-busy");
   const aspect = width / Math.max(1, height - 52);
-  const layout = focused ? localLayout : landscape;
+  const layout = wholeFamily ? familyOverview.layout : focused ? localLayout : landscape;
   highlightLineage(layout, graph, selected);
   if (tab === "circle") {
     radial(layout);
@@ -2571,17 +2591,18 @@ function tree() {
   $("#caption").textContent = zoomToSelection
     ? points.size +
       " / " +
-      graph.people.length +
+      (inFamily ? familyPeople.length : graph.people.length) +
       " · " +
       (points.size === 1 ? "Fiche libre" : "Branche sans croisement")
     : visible +
       " / " +
       points.size +
-      " · " +
-      loose.length +
-      " fiches libres en ocre";
+      (wholeFamily
+        ? " · " + blocks.length + (blocks.length === 1 ? " branche" : " branches") +
+          (loose.length ? " · " + loose.length + " fiches libres" : "")
+        : " · " + loose.length + " fiches libres en ocre");
   showDeferred(layout);
-  action(zoomToSelection ? "Tout l’arbre" : "Voir les proches", () => {
+  action(zoomToSelection ? (inFamily ? "Toute ma famille" : "Tout l’arbre") : "Voir les proches", () => {
     zoomToSelection = !zoomToSelection;
     fit = true;
     draw();

@@ -41,11 +41,21 @@ Rechercher avec `lignees_rechercher`, lire toutes les pages de `lignees_fiche`, 
 | Présentation | Une phrase courte et factuelle, initiale majuscule, sans dates ou noms déjà affichés inutilement. Traduire les termes sûrs, par exemple « monarch » devient « monarque ». Garder les passages incertains dans la notice originale. | Description et faits sourcés |
 | Professions, titres et fonctions | Séparer métier et charge, indiquer l’institution, le territoire et les dates du mandat si connus. Regrouper les titres sur une ligne sans les incorporer au patronyme. | P106, P39 |
 | Langues et citoyennetés | Conserver deux listes distinctes, dédoublonnées par identifiant. Les drapeaux sont décoratifs. Une langue ne prouve aucune nationalité. | P1412, P27 |
+| Religion ou conviction | Conserver uniquement les déclarations explicites, leurs réserves et leurs périodes. Ne rien déduire du nom, de la famille, d’un lieu ou d’une cérémonie. | [P140](https://www.wikidata.org/wiki/Property:P140) |
+| Nom de jeune fille | Conserver le nom complet et ses sources. Rechercher une mention « née » ou la qualification explicite du patronyme. Ne jamais emprunter automatiquement le nom du conjoint. | P734 avec P3831 et [Q1376230](https://www.wikidata.org/wiki/Q1376230), P1477 |
 | Naissance et décès | Un événement principal de chaque type. Associer date et lieu avec leurs preuves respectives. Distinguer cause du décès, lieu de décès et sépulture. | P569, P19, P570, P20, P509, P119 |
 | Résidences et migrations | Une entrée par séjour, avec début et fin connus. Conserver les retours dans un même lieu. Deux lieux successifs ne renseignent ni le trajet exact ni sa cause. Séparer école, emploi et domicile. | P551, P580, P582, P69, P937 |
 | Portrait, archives | Conserver l’identifiant de notice et la référence du fichier. Avant toute diffusion, vérifier auteur, licence, attribution et droit de réutilisation du média. | P18, P227 |
 
 Les repères servent à lire les sources. Ils ne créent pas de champs supplémentaires dans le formulaire JSON. Si un format ne peut pas représenter un fait, conserver la preuve séparément pour révision, sans détourner un autre champ.
+
+### Identité et convictions dans le lecteur local
+
+Le titre d’une fiche peut être disponible avant les libellés des prénoms et des noms. Afficher les libellés attestés et conserver les références non résolues dans les archives. Le dernier mot du titre ne suffit pas pour isoler un nom. Pour une femme identifiée par la source, le lecteur peut aussi rapprocher le nom de naissance complet de la suite exacte des prénoms et d’un patronyme attesté. Écarter les noms explicitement qualifiés de noms d’épouse. Conserver les noms de naissance ambigus en entier.
+
+Si le titre et le prénom diffèrent, examiner les variantes et la déclaration avant de conclure. Une note de contrôle locale peut désigner la déclaration exacte avec `reviewOf` et conserver sa source. Le lecteur l’affiche à côté du prénom seulement si la déclaration correspond toujours. Le bilan ordonné met cette fiche de côté jusqu’au contrôle. Ne pas modifier le prénom sur la seule foi du titre.
+
+La ligne Religion suit les langues. Le pictogramme est commun à toutes les convictions. Conserver les périodes et donner accès aux déclarations individuelles. Ignorer les rangs dépréciés, les valeurs inconnues, les qualificatifs d’incertitude et les hypothèses pour cette ligne. Une personne potentiellement vivante exige un article Wikipédia vérifié et une référence bibliographique ou une URL associée à la déclaration. L’absence de renseignement ne signifie aucune conviction particulière. Garder ces données dans le lecteur local, hors export.
 
 ## Dates et lieux
 
@@ -69,6 +79,14 @@ Les repères servent à lire les sources. Ils ne créent pas de champs suppléme
 Pour chaque fait ou relation, fournir une référence stable, la révision ou la cote avec page ou vue, le passage utile, la date de consultation, le fait soutenu et son statut. Pour Wikidata, conserver l’identifiant de déclaration, le rang, les qualificatifs et les références sous-jacentes. Une affirmation importée n’est pas automatiquement vérifiée. Les copies d’un document comptent comme une seule origine. Une sortie d’IA seule ne vaut pas preuve.
 
 Une publication sociale avec photo peut corroborer un fait explicite. Relever en privé son URL HTTPS, la date de consultation, la légende et la provenance. Respecter les [critères de preuve](contributions.md). Ne jamais identifier un parent par ressemblance ni republier automatiquement une image.
+
+### Famille privée : seuls les agents écrivent
+
+Dans la famille privée, personne ne saisit de données à la main. Un agent écrit chaque fiche, fait, lien ou source par les outils `lignees_famille_*` du [MCP local](mcp.md), avec une source typée. Il faut diversifier les sources : acte d’état civil ou archive (source primaire), Wikidata, presse, page web ou annuaire, base publique comme l’Insee/MatchID, la BnF ou le GND (sources secondaires), arbre en ligne ou photo (indices, jamais preuves), témoignage. Chaque type a ses champs minimaux, détaillés dans le [guide du MCP](mcp.md). Le passage recopié est conseillé, pas obligatoire. Aucune écriture n’est refusée faute de pièce.
+
+Le témoignage personnel est admis. Ce que Victor ou un proche nommé déclare est écrit tout de suite, affiché « Témoignage de … · pièce à trouver », et ouvre une tâche de recherche pour qu’un agent trouve ensuite la pièce. Une filiation déclarée se lit « selon Victor », jamais « attestée ». Un homonyme probable ne bloque pas un témoignage, il est signalé.
+
+Tout ce qu’un agent trouve et appuie sur une autre source reste une proposition « à vérifier » jusqu’à la décision du propriétaire, qui la confirme ou l’écarte sans rien modifier. Le serveur refuse un homonyme probable sans identifiant distinctif et toute validation automatique de filiation. Chaque écriture et chaque décision sont journalisées sur le poste.
 
 ## Exemple fictif
 

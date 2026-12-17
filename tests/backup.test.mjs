@@ -1,10 +1,56 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { init, plan } from "../live/collect.mjs";
 import { saveSnapshot } from "../live/backup.mjs";
+import { orderedPlan } from "../live/ordered.mjs";
+
+test("La reprise ordonnée vérifie le plan associé sans consulter la pile générale", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "lignees-order-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const db = init(":memory:");
+  t.after(() => db.close());
+  const old = plan(db, "initial");
+  old.next();
+  old.release();
+  db.exec("delete from walks");
+  const route = { roots: ["Q101", "Q102"], later: [["Q103"]] };
+  const current = orderedPlan(db, "collect", route.roots, route.later);
+  current.advance(current.next(), [["Q104"]]);
+  const next = current.next();
+  db.prepare("insert into meta values('orderedSource',?)").run(current.source);
+  const file = join(dir, "backup.sqlite"),
+    config = join(dir, "plan.json");
+  await assert.rejects(saveSnapshot(db, file + "-missing"), /Plan ordonné/);
+  writeFileSync(config, JSON.stringify({ roots: ["Q102"] }));
+  await assert.rejects(
+    saveSnapshot(db, file + "-bad", undefined, config),
+    /Plan différent/,
+  );
+  writeFileSync(config, JSON.stringify(route));
+  let report;
+  await saveSnapshot(db, file, (r) => (report = r), config);
+  assert.deepEqual(report, { mode: "ordered", pending: true, depth: 1 });
+  const backupPlan = JSON.parse(readFileSync(file + ".plan.json", "utf8"));
+  assert.deepEqual(backupPlan, route);
+  const restored = init(file);
+  try {
+    assert.deepEqual(
+      orderedPlan(
+        restored,
+        "restored",
+        backupPlan.roots,
+        backupPlan.later,
+      ).next(),
+      next,
+    );
+    assert.deepEqual(current.next(), next);
+  } finally {
+    restored.close();
+  }
+});
 
 test("Une sauvegarde reprend la branche en cours sans copier le verrou du processus", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "lignees-backup-"));

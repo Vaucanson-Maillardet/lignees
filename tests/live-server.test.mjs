@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { traversal } from "../live/traversal.mjs";
+import { initVisibility } from "../live/collect.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -51,6 +52,69 @@ async function fixture(t, options) {
   };
   return { get, request, db, port: server.address().port };
 }
+
+test("live · la réservation commune suit seulement le parcours ordonné actif", async (t) => {
+  const { get, db } = await fixture(t);
+  const first = traversal(db, "wikidata", "old");
+  first.next(() => "s1");
+  first.release();
+  const ordered = traversal(db, "wikidata:demo", "new", "wikidata");
+  ordered.next(() => "s2");
+  db.exec("insert into meta values('orderedSource','wikidata:demo')");
+  const reserved = async () =>
+    (await get("exploration")).trees
+      .filter((r) => r.reserved)
+      .map((r) => r.root);
+  assert.deepEqual(await reserved(), ["s2"]);
+  ordered.release();
+  assert.deepEqual(await reserved(), []);
+  db.exec("delete from meta where key='orderedSource'");
+  first.next(() => "s1");
+  assert.deepEqual(await reserved(), ["s1"]);
+});
+
+test("live · visites et justificatifs restent distincts des créations et des mentions", async (t) => {
+  const { get, db } = await fixture(t);
+  const ordered = traversal(db, "wikidata:demo", "agent", "wikidata");
+  ordered.finish(
+    ordered.next(() => "Q101"),
+    ["Q102", "Q103"],
+  );
+  ordered.finish(ordered.next(), ["Q103", "Q104"]);
+  initVisibility(db);
+  db.exec(`insert into meta values('orderedSource','wikidata:demo');
+    insert into people(id,name,normalized,source,facts)
+    select 'Q'||value,'Exemple'||value,'exemple'||value,'https://www.wikidata.org/w/index.php?oldid='||value,'[]' from json_each('[101,102,103,104,105,106]');
+    insert into visibility_proofs(id,source,basis) select id,source,
+    case id when 'Q102' then 'P569' when 'Q103' then 'https://fr.wikipedia.org/wiki/Exemple' when 'Q104' then 'age:1900' else 'P570' end
+    from people where id like 'Q%';
+    insert into review values('Q105','identity','test');
+    update visibility_proofs set source='ancienne' where id='Q106';`);
+  const before = await get("stats");
+  assert.equal(before.people, 10);
+  assert.deepEqual(before.progress, {
+    visits: 2,
+    pending: 2,
+    family: "Exemple101",
+    supported: 3,
+    documentedDeath: 1,
+    historical: 1,
+    article: 1,
+  });
+  db.exec("insert into review values('Q101','identity','test')");
+  ordered.finish(ordered.next(), []);
+  const after = await get("stats");
+  assert.deepEqual(after.progress, {
+    visits: 3,
+    pending: 1,
+    supported: 2,
+    documentedDeath: 0,
+    historical: 1,
+    article: 1,
+  });
+  assert.equal(after.people, before.people);
+  ordered.release();
+});
 
 test("live · mesures HTTP sans journaliser les identités", async (t) => {
   const { port } = await fixture(t);
@@ -304,6 +368,75 @@ test("File en attente, historique des mouvements et protection des références 
   assert.equal(history.events[1].added, 2);
   assert.equal(history.events[1].name, "B");
   assert(!JSON.stringify(history).includes("secret"));
+});
+
+test("La mise en garde suit la description et disparaît après correction en direct", async (t) => {
+  const { db, get } = await fixture(t);
+  db.exec(`update people set description='ancêtre mythique du lac' where id='s1';
+  update people set description='poète qui évoque un roi légendaire' where id='s2';
+  update people set description='semi-legendary king of the hills' where id='s3'`);
+  const start = await get("sync");
+  assert.equal((await get("person?id=s1")).tradition, "mythique");
+  assert.equal(start.people.find((p) => p.id === "s1").tradition, "mythique");
+  assert.equal(start.people.find((p) => p.id === "s2").tradition, undefined);
+  assert.equal(
+    start.people.find((p) => p.id === "s3").tradition,
+    "semi-légendaire",
+  );
+  assert.ok(start.people.every((p) => !("description" in p)));
+  db.exec(
+    "update people set description='poète' where id='s1'; insert into changes(id) values('s1')",
+  );
+  const patch = await get(
+    "sync?since=" +
+      start.revision +
+      "&epoch=" +
+      start.epoch +
+      "&locks=" +
+      start.locks,
+  );
+  assert.equal(patch.people.find((p) => p.id === "s1").tradition, undefined);
+});
+
+test("Une identité en examen reste anonyme sans cadenas de confidentialité", async (t) => {
+  const { db, get } = await fixture(t);
+  db.exec(
+    "insert into protected_people values('secret-id','hidden'); insert into review values('secret-id','identity','hidden')",
+  );
+  const forest = await get("forest?masked=1");
+  const p = forest.people.find((p) => p.pendingIdentity);
+  assert.equal(p.name, "Identité à vérifier");
+  assert.doesNotMatch(JSON.stringify(p), /secret-id|hidden/);
+});
+test("La notice non vérifiée d’un proche ancien reste anonyme sans le présenter comme vivant", async (t) => {
+  const { db, get, request } = await fixture(t);
+  db.exec(`insert into protected_people values('secret-antique','note-cachee'), ('secret-medieval','note-cachee'), ('secret-recent','note-cachee');
+    update people set death='-0044' where id='s3';
+    update people set death='1358' where id='s4';
+    insert into edges values('s3','secret-antique','sibling',null,'indice-1','{}'),
+       ('s4','secret-medieval','spouse',null,'indice-2','{}'), ('s1','secret-recent','parent',null,'indice-3','{}');
+    insert into queue(id,origin) values('Q8','secret-medieval')`);
+  const forest = await get("forest?masked=1");
+  const cards = forest.people.filter((p) => p.masked);
+  assert.equal(cards.filter((p) => p.name === "Fiche privée").length, 1);
+  assert.equal(
+    cards.filter((p) => p.pendingIdentity && p.name === "Identité à vérifier")
+      .length,
+    2,
+  );
+  assert.deepEqual(
+    cards,
+    (await get("catalog?masked=1")).filter((p) => p.masked),
+  );
+  const history = await get("queue-history");
+  assert.equal(history.events[0].reason, "Identité à vérifier");
+  assert.doesNotMatch(
+    JSON.stringify([forest, history]),
+    /secret-|indice-|note-cachee/,
+  );
+  for (const p of cards)
+    assert.equal((await request("/api/person?id=" + p.id)).status, 404);
+  assert.equal((await get("stats")).people, 4);
 });
 
 test("Cartes privées anonymes sans fiche ouvrable ni données de source", async (t) => {
