@@ -874,7 +874,7 @@ function familyGeometry({
   const path = (
     d,
     dashed = false,
-    color = globalThis.kinLineColor || "#709585",
+    color = globalThis.kinLineColor || "#a58d95",
   ) =>
     lines.push(
       '<path fill="none" stroke="' +

@@ -221,8 +221,8 @@ nav button[aria-pressed="true"] {
   flex: none;
 }
 #state.online:before {
-  background: #2c886a;
-  box-shadow: 0 0 0 4px #e0efe3;
+  background: #8a2a48;
+  box-shadow: 0 0 0 4px #f7ecef;
 }
 .stats {
   background: #f8f3f4;
@@ -1842,8 +1842,8 @@ header {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #2c886a;
-  box-shadow: 0 0 0 4px #e0efe3;
+  background: #8a2a48;
+  box-shadow: 0 0 0 4px #f7ecef;
   flex: none;
 }
 /* Barre de statistiques compacte */

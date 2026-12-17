@@ -2490,6 +2490,7 @@ if (
   self instanceof WorkerGlobalScope
 ) {
   importScripts("/geometry.js", "/kernel.js");
+  globalThis.kinLineColor = "#a58d95";
   self.isParent = (e) => e.kind === "parent" || e.kind === "adoptive";
   let current;
   const recent = new Map();

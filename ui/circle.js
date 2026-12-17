@@ -13,7 +13,7 @@ function drawCircle(points, lines, rows, pitch, gap) {
   const xs = [...points.values()].map(([x]) => x);
   const span = Math.max(...xs) - Math.min(...xs) + gap;
   const flatRadius = span / tau;
-  const colors = ["#c9ddce", "#f4dac2", "#cbdfee", "#e1d3e4", "#d4e5c4"];
+  const colors = ["#ecd9df", "#f4dac2", "#e6dcd6", "#e1d3e4", "#efe3d3"];
   const rings = rows.map((row, i) => {
     const y = (i - (n - 1) / 2) * pitch;
     const ordered = row
