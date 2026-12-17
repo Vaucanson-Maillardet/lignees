@@ -5,7 +5,33 @@
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { importLot } from "./deceased.mjs";
+import { importLot, localIdFor } from "./deceased.mjs";
+
+// The first migration (PR 51) cited every research entry, notes included,
+// and named a card after its first one. Recompute that identifier so a new
+// run enriches the same card instead of creating a duplicate.
+const oldLevel = (ref = "") =>
+  ref.startsWith("Source primaire")
+    ? "primaire"
+    : ref.startsWith("Source secondaire")
+      ? "secondaire"
+      : ref.startsWith("Indice")
+        ? "indice"
+        : "témoignage";
+function legacyId(r) {
+  const x = r.research?.[0];
+  const raw = x
+    ? {
+        migrated: true,
+        level: oldLevel(x.ref),
+        label: String(x.ref ?? x.title ?? "Source").replace(/^[^·]*· /, ""),
+        ...(x.url ? { url: x.url } : {}),
+      }
+    : { migrated: true, level: "témoignage", label: "Témoignage familial" };
+  const birth =
+    r.birth && /^\d{4}(-\d\d(-\d\d)?)?$/.test(r.birth) ? r.birth : null;
+  return localIdFor(r.name, birth, raw);
+}
 
 const KINDS = ["parent", "sibling", "partner", "spouse", "twin"];
 const DATE = /^\d{4}(-\d\d(-\d\d)?)?$/;
@@ -63,6 +89,7 @@ export function familyToLot(
           : undefined;
     const p = {
       key: "f" + i,
+      aliases: [legacyId(r)],
       name: r.name,
       ...(r.given ? { given: r.given } : {}),
       ...(r.family ? { family: r.family } : {}),

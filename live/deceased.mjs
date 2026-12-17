@@ -185,6 +185,15 @@ function best(facts, kind) {
     .sort((a, b) => order(a) - order(b))[0]?.date;
 }
 
+// Identifier given by importLot to a new card: exported so a converter can
+// name the identifier an earlier lot gave to the same person.
+export const localIdFor = (name, birth, rawFirstSource) =>
+  "L" +
+  hash(
+    [normalize(name), birth ?? "", hash(JSON.stringify(rawFirstSource))].join(
+      "|",
+    ),
+  );
 export function initLocal(db) {
   initVisibility(db);
   db.exec(`CREATE TABLE IF NOT EXISTS local_sources(
@@ -302,7 +311,16 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
       // Two homonyms of one lot with the same first source (no dates) must
       // not share a card: the second one gets its lot key in its identity.
       // Ids of people without such a twin stay unchanged.
-      if (!p.sameAs && taken.has(id))
+      // A card created by an earlier lot under another first source keeps
+      // its identifier: the caller names it in aliases.
+      const alias = !p.sameAs
+        ? (p.aliases ?? []).find(
+            (a) =>
+              localId.test(a) && sql("select 1 from people where id=?").get(a),
+          )
+        : undefined;
+      if (alias) id = alias;
+      else if (!p.sameAs && taken.has(id))
         id = "L" + hash([id, p.key ?? n, ...facts.map(key)].join("|"));
       taken.add(id);
       if (!localId.test(id))
@@ -539,9 +557,11 @@ export function settle(db) {
 export function withdrawLink(
   db,
   url,
-  { apply = false, now = Date.now() } = {},
+  { apply = false, now = Date.now(), only } = {},
 ) {
   if (!/^https:\/\/\S+$/.test(url)) throw Error("Lien HTTPS attendu");
+  if (only !== undefined && !localId.test(only))
+    throw Error("Identifiant de fiche attendu, par exemple L0123456789ab");
   initLocal(db);
   const report = { people: 0, links: 0, sources: 0, applied: apply };
   const bad = (c) => c?.url === url;
@@ -549,9 +569,9 @@ export function withdrawLink(
   try {
     for (const p of db
       .prepare(
-        "select id,name,facts from people where id like 'L%' and instr(facts,?)",
+        "select id,name,facts from people where id like 'L%' and instr(facts,?) and (? is null or id=?)",
       )
-      .all(url)) {
+      .all(url, only ?? null, only ?? null)) {
       const facts = [];
       for (const f of JSON.parse(p.facts)) {
         const citations = (f.citations ?? []).filter((c) => !bad(c));
@@ -581,8 +601,10 @@ export function withdrawLink(
     }
     for (const table of ["links", "edges"])
       for (const l of db
-        .prepare(`select rowid,evidence from ${table} where instr(evidence,?)`)
-        .all(url)) {
+        .prepare(
+          `select rowid,evidence from ${table} where instr(evidence,?) and (? is null or a=? or b=?)`,
+        )
+        .all(url, only ?? null, only ?? null, only ?? null)) {
         const raw = JSON.parse(l.evidence);
         const list = (Array.isArray(raw) ? raw : [raw]).map((e) => ({
           ...e,
@@ -594,10 +616,12 @@ export function withdrawLink(
         );
         report.links++;
       }
-    report.sources = Number(
-      db.prepare("delete from local_sources where instr(data,?)").run(url)
-        .changes,
-    );
+    // Withdrawn for one card only: the source stays true for the others.
+    if (only === undefined)
+      report.sources = Number(
+        db.prepare("delete from local_sources where instr(data,?)").run(url)
+          .changes,
+      );
     db.exec(apply ? "commit" : "rollback");
   } catch (e) {
     db.exec("rollback");
@@ -644,11 +668,17 @@ if (
   pathToFileURL(process.argv[1]).href === import.meta.url &&
   process.argv[3] === "--retirer-lien"
 ) {
-  const [, , file, , url, flag] = process.argv;
+  const [, , file, , url, ...rest] = process.argv;
+  const at = rest.indexOf("--fiche");
   const db = new DatabaseSync(file);
   try {
     db.exec("pragma busy_timeout=10000;pragma foreign_keys=on");
-    console.log(withdrawLink(db, url, { apply: flag === "--apply" }));
+    console.log(
+      withdrawLink(db, url, {
+        apply: rest.includes("--apply"),
+        only: at >= 0 ? rest[at + 1] : undefined,
+      }),
+    );
   } finally {
     db.close();
   }
