@@ -533,7 +533,126 @@ export function settle(db) {
   }
 }
 
+// Withdraw every citation carrying this link (a wrong or private page):
+// from facts, link evidence and the local source register. A fact left
+// without any citation is removed; revisions and proofs follow.
+export function withdrawLink(
+  db,
+  url,
+  { apply = false, now = Date.now() } = {},
+) {
+  if (!/^https:\/\/\S+$/.test(url)) throw Error("Lien HTTPS attendu");
+  initLocal(db);
+  const report = { people: 0, links: 0, sources: 0, applied: apply };
+  const bad = (c) => c?.url === url;
+  db.exec("begin immediate");
+  try {
+    for (const p of db
+      .prepare(
+        "select id,name,facts from people where id like 'L%' and instr(facts,?)",
+      )
+      .all(url)) {
+      const facts = [];
+      for (const f of JSON.parse(p.facts)) {
+        const citations = (f.citations ?? []).filter((c) => !bad(c));
+        if (f.citations?.length && !citations.length) continue;
+        facts.push({ ...f, citations });
+      }
+      const facts$ = JSON.stringify(facts);
+      const source = "lignees:" + p.id + "@" + hash(p.name + facts$);
+      const basis = localBasis(facts, new Date(now));
+      db.prepare("update people set facts=?,source=? where id=?").run(
+        facts$,
+        source,
+        p.id,
+      );
+      db.prepare("delete from visibility_proofs where id=?").run(p.id);
+      if (basis) {
+        db.prepare(
+          "insert into visibility_proofs(id,source,basis) values(?,?,?)",
+        ).run(p.id, source, basis);
+        db.prepare("delete from protected_people where id=?").run(p.id);
+      } else
+        db.prepare(
+          "insert or replace into protected_people(id,source) values(?,?)",
+        ).run(p.id, source);
+      db.prepare("insert into changes(id) values(?)").run(p.id);
+      report.people++;
+    }
+    for (const table of ["links", "edges"])
+      for (const l of db
+        .prepare(`select rowid,evidence from ${table} where instr(evidence,?)`)
+        .all(url)) {
+        const raw = JSON.parse(l.evidence);
+        const list = (Array.isArray(raw) ? raw : [raw]).map((e) => ({
+          ...e,
+          citations: (e.citations ?? []).filter((c) => !bad(c)),
+        }));
+        db.prepare(`update ${table} set evidence=? where rowid=?`).run(
+          JSON.stringify(Array.isArray(raw) ? list : list[0]),
+          l.rowid,
+        );
+        report.links++;
+      }
+    report.sources = Number(
+      db.prepare("delete from local_sources where instr(data,?)").run(url)
+        .changes,
+    );
+    db.exec(apply ? "commit" : "rollback");
+  } catch (e) {
+    db.exec("rollback");
+    throw e;
+  }
+  return report;
+}
+
+// Earlier migrations kept a link on testimonies. List them, so each one
+// can be withdrawn with withdrawLink.
+export function testimonyLinks(db) {
+  const urls = new Set();
+  const scan = (text) => {
+    for (const c of JSON.parse(text).flatMap((x) => x.citations ?? []))
+      if (["temoignage", "photo"].includes(c.type) && c.url) urls.add(c.url);
+  };
+  for (const p of db
+    .prepare("select facts from people where id like 'L%'")
+    .iterate())
+    scan(p.facts);
+  for (const table of ["links", "edges"])
+    for (const l of db
+      .prepare(`select evidence from ${table} where source like 'lignees:%'`)
+      .iterate()) {
+      const raw = JSON.parse(l.evidence);
+      scan(JSON.stringify(Array.isArray(raw) ? raw : [raw]));
+    }
+  return [...urls];
+}
+
 if (
+  process.argv[1] &&
+  pathToFileURL(process.argv[1]).href === import.meta.url &&
+  process.argv[3] === "--liens-temoignages"
+) {
+  const db = new DatabaseSync(process.argv[2], { readOnly: true });
+  try {
+    for (const url of testimonyLinks(db)) console.log(url);
+  } finally {
+    db.close();
+  }
+} else if (
+  process.argv[1] &&
+  pathToFileURL(process.argv[1]).href === import.meta.url &&
+  process.argv[3] === "--retirer-lien"
+) {
+  const [, , file, , url, flag] = process.argv;
+  const db = new DatabaseSync(file);
+  try {
+    db.exec("pragma busy_timeout=10000;pragma foreign_keys=on");
+    console.log(withdrawLink(db, url, { apply: flag === "--apply" }));
+  } finally {
+    db.close();
+  }
+} else if (
   process.argv[1] &&
   pathToFileURL(process.argv[1]).href === import.meta.url
 ) {
