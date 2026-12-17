@@ -28,7 +28,7 @@ Il réserve cette branche puis la remonte comme une filiation. Si la file est vi
 ## Parcours
 
 1. **Remonter aussi loin que possible.** Suivre la filiation de génération en génération dans la limite de la mission.
-2. **Ajouter toute personne décédée retrouvée, dans le doute mais marquée.** Dès qu’un document nomme une personne décédée, quelle qu’elle soit, l’agent l’ajoute, même sur un simple nom et même sans lien familial établi (fiche libre). Les arbres se reconstruisent au fur et à mesure que les liens apparaissent. Seules les personnes possiblement vivantes restent privées, sous cadenas. Chaque personne et chaque lien portent un champ `confidence` :
+2. **Ajouter toute personne retrouvée, dans le doute mais marquée.** Le but est un arbre mondial où personne n’est oublié. Dès qu’un document nomme une personne, quelle qu’elle soit, l’agent l’ajoute dans la base publique, même sur un simple nom et même sans lien familial établi (fiche libre). Les arbres se reconstruisent au fur et à mesure que les liens apparaissent. Seules les personnes possiblement vivantes sont masquées, sous cadenas, pour les comptes non autorisés. Le propriétaire et les comptes autorisés voient tout. Chaque personne et chaque lien portent un champ `confidence` :
    - `proven` (prouvé) : acte ou registre qui établit le fait ;
    - `probable` : plusieurs indices concordants sans acte ;
    - `hypothesis` (hypothèse) : un seul indice ou une simple mention.
@@ -38,9 +38,9 @@ Il réserve cette branche puis la remonte comme une filiation. Si la file est vi
 5. **Une source par ajout**, même pour une hypothèse, avec le lien exact, la cote, la page ou la vue et la date de consultation.
 6. **Cul-de-sac.** Quand une branche ne remonte plus, noter la personne bloquante « à explorer » avec les sources déjà essayées et la raison de l’arrêt. Puis revenir à la première personne rencontrée dans le parcours dont un parent reste inconnu, et reprendre de là.
 
-## Famille privée
+## Écrire dans la base
 
-Dans la famille privée, l’agent n’écrit que par les outils `lignees_famille_*` du [MCP local](mcp.md). Chaque ajout devient une proposition « à vérifier » que le propriétaire confirme ou écarte. Les mêmes règles de parcours, de confiance et de sources s’appliquent. Les personnes décédées de la famille privée peuvent être publiées dans l’atlas avec leurs sources. Les personnes possiblement vivantes n’en sortent jamais, pas plus que le nom d’un témoin vivant, les notes privées, les photos personnelles ou les adresses.
+Il n’y a qu’une base, publique, sans fichier familial privé séparé. L’agent écrit par les outils du [MCP local](mcp.md). Chaque ajout devient une proposition « à vérifier » que le propriétaire confirme ou écarte. Seules les personnes possiblement vivantes sont masquées, sous cadenas, pour les comptes non autorisés. Le propriétaire et les comptes autorisés voient tout. Ne jamais publier d’adresse personnelle ni de photo personnelle sans droit de réutilisation.
 
 ## Ordre des sources
 
@@ -54,7 +54,7 @@ Une sortie d’IA ne constitue jamais une source.
 
 ## Personnes vivantes
 
-Une personne née il y a moins de 100 ans sans décès sourcé est traitée comme possiblement vivante. L’agent peut l’ajouter avec `visibility: private`. Exception : une personnalité publique ou une personne ayant une fiche Wikidata reste visible, avec `external: "wikidata:Q…"` ou `publicFigure: true`. Elle apparaît dans l’arbre public sous une carte à cadenas, sans nom, date, lieu ni photo. Ne jamais inventer de décès pour lever le cadenas.
+Une personne née il y a moins de 100 ans sans décès sourcé est traitée comme possiblement vivante. L’agent l’ajoute avec `visibility: private` : elle est masquée sous cadenas pour les comptes non autorisés, visible du propriétaire. Exception : une personnalité publique ou une personne ayant une fiche Wikidata reste visible, avec `external: "wikidata:Q…"` ou `publicFigure: true`. Elle apparaît dans l’arbre public sous une carte à cadenas, sans nom, date, lieu ni photo. Ne jamais inventer de décès pour lever le cadenas.
 
 ## Rapport de fin de mission
 
