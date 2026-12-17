@@ -22,7 +22,7 @@
 #editProfile,
 .photo-pick {
   background: #e5eee7;
-  color: #165849;
+  color: #8a2a48;
   font-size: 13px;
   border-radius: 8px;
   padding: 7px 12px;
@@ -225,8 +225,8 @@ dialog:has(.families) {
 .orbit-person.selected,
 .orbit-person:hover {
   color: white;
-  background: #165849;
-  border-color: #165849;
+  background: #8a2a48;
+  border-color: #8a2a48;
   z-index: 2;
 }
 .orbit-center,
@@ -364,13 +364,13 @@ header ~ main {
     15px/1.48 "Segoe UI",
     system-ui,
     sans-serif;
-  color: #203a34;
-  background: #f8f8f4;
-  --pine: #165849;
-  --ink: #163e35;
-  --soft: #60726b;
-  --stroke: #dbe2da;
-  --pale: #e7f0e9;
+  color: #2b2523;
+  background: #f6f4f2;
+  --pine: #8a2a48;
+  --ink: #2b2523;
+  --soft: #7a706b;
+  --stroke: #ebe6e2;
+  --pale: #f7ecef;
   --paper: #fffefa;
   --gold: #ab6c3e;
 }
@@ -676,7 +676,7 @@ footer {
 .legend i {
   display: inline-block;
   width: 19px;
-  border-top: 2px solid #709585;
+  border-top: 2px solid #a58d95;
 }
 .legend .dashed {
   border-top-style: dashed;
@@ -694,7 +694,7 @@ h3 {
   font-weight: 700;
   letter-spacing: 1.5px;
   text-transform: uppercase;
-  color: #5a7267;
+  color: #7a706b;
 }
 .profile {
   padding: 23px 0 20px;
@@ -704,7 +704,7 @@ h3 {
   height: 58px;
   font-size: 22px;
   margin-bottom: 12px;
-  background: #dcece1;
+  background: #f7ecef;
 }
 h1,
 h2 {
@@ -885,7 +885,7 @@ label {
   color: white;
   border-radius: 50%;
   border: 2px solid white;
-  box-shadow: 0 0 0 5px #1658493d;
+  box-shadow: 0 0 0 5px #8a2a483d;
   width: 32px;
   height: 32px;
   padding: 0;
