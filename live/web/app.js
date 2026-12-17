@@ -853,7 +853,7 @@ function familyControls() {
     if (
       !spectator ||
       document.hidden ||
-      dialog.open ||
+      (dialog.open && dialog.dataset.passive !== "1") ||
       loading ||
       !familyMember(selected)
     )
@@ -1075,6 +1075,7 @@ function agentsPanel() {
       ) +
       "</div>",
   );
+  dialog.dataset.passive = "1";
 }
 $("#state").onclick = agentsPanel;
 function progressDetails(p, fmt) {
@@ -3202,6 +3203,8 @@ const modal = (title, body) => {
     icon("close") +
     "</button></div>" +
     body;
+  // Only informative windows let the spectator tour run underneath.
+  dialog.dataset.passive = "";
   $("#close").onclick = () => dialog.close();
   if (!dialog.open) dialog.showModal();
 };
