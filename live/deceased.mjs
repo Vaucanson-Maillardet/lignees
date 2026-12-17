@@ -933,7 +933,33 @@ export function testimonyLinks(db) {
   return [...urls];
 }
 
+
+// The owner's own card: the reader opens the tree there, on this computer only.
+// Never copied to a public edition (publish.mjs rebuilds its meta table).
+export function setOwnerCard(db, id, { apply = false } = {}) {
+  const row = db.prepare("select id,name from people where id=?").get(id);
+  if (!row) throw Error("Fiche introuvable : " + id);
+  if (apply)
+    db.prepare(
+      "insert into meta(key,value) values('owner_card',?) on conflict(key) do update set value=excluded.value",
+    ).run(id);
+  return (apply ? "Fiche d'accueil" : "Contrôle sans écriture") + ` · ${row.name} (${id})`;
+}
+
 if (
+  process.argv[1] &&
+  pathToFileURL(process.argv[1]).href === import.meta.url &&
+  process.argv[3] === "--ma-fiche"
+) {
+  const [, , file, , id, flag] = process.argv;
+  const db = new DatabaseSync(file);
+  try {
+    db.exec("pragma busy_timeout=10000");
+    console.log(setOwnerCard(db, id, { apply: flag === "--apply" }));
+  } finally {
+    db.close();
+  }
+} else if (
   process.argv[1] &&
   pathToFileURL(process.argv[1]).href === import.meta.url &&
   process.argv[3] === "--renommer"

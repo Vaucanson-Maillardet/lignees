@@ -45,6 +45,10 @@ Chaque personne reçoit un identifiant local stable `L` + 12 caractères, calcul
 
 Un nom identique (dans un ordre quelconque, ou prénom + nom de naissance) avec des années compatibles à deux ans près met la nouvelle fiche en révision d’identité : elle est écrite mais exclue de l’édition publique. Si ce sont bien deux personnes, relancer avec `distinctFrom: ["L…"]` ; si c’est la même, avec `sameAs`. Aucune fusion n’est automatique.
 
+## Fiche d’accueil du propriétaire
+
+`node live/deceased.mjs BASE --ma-fiche L… --apply` désigne la fiche du propriétaire. Sur le site local, le bouton « Ma famille » et l’ouverture du site partent de cette fiche de la base commune : il n’y a plus de copie familiale séparée une fois la famille migrée. Une édition publique ne la nomme jamais.
+
 ## Ce qui sort dans l’édition publique
 
 Les citations publiques gardent le type, le niveau et la référence (cote, lien). Le passage recopié, le nom d’un déclarant, la légende d’une photo et l’auteur d’un arbre restent dans la base locale (`local_sources`). Ne jamais écrire le nom d’une autre personne dans un champ libre : la relier par un lien. Les résidences ne sont publiées que pour une personne morte de façon sourcée ou attestée il y a plus de 123 ans.

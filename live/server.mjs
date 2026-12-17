@@ -1386,6 +1386,14 @@ export async function liveServer(
       )
         return send(403);
       res.setHeader("X-Frame-Options","DENY");
+      // After the family joined the atlas, the encrypted family copy is frozen:
+      // never serve it again, the tree is read from the base.
+      if (
+        accounts &&
+        familyMigrated() &&
+        /^\/api\/account\/(private|family)(\?|$)/.test(req.url)
+      )
+        return send(200, "null");
       if(accounts && req.url.startsWith("/api/account/")){
         if(req.headers["sec-fetch-site"]==="cross-site"&&!req.url.startsWith("/api/account/callback?"))return send(403);
         return await accounts.handle(req,res,send,new URL(req.url,"http://"+host),host);
@@ -1404,6 +1412,17 @@ export async function liveServer(
           "Cache-Control": "public, max-age=604800",
         });
         return res.end(bytes);
+      }
+      // The owner's own card opens the tree on this computer. A public edition
+      // never names it: it may be a living person.
+      if (route === "/api/home") {
+        if (edition) return send(200, "null");
+        const row = db
+          .prepare(
+            "select p.id,p.name from meta m join people p on p.id=m.value where m.key='owner_card'",
+          )
+          .get();
+        return send(200, JSON.stringify(row ? { id: row.id } : null));
       }
       if (route === "/api/family") {
         if (edition) return send(200, "null");
