@@ -875,6 +875,25 @@ function familyControls() {
     { signal: lifecycle.signal },
   );
 }
+function installHome(id) {
+  const controls = document.createElement("div");
+  controls.className = "familyAccess";
+  controls.innerHTML = '<button id="myFamily">Ma famille</button>';
+  $(".headEnd").append(controls);
+  const open = () => {
+    $('[data-tab="tree"]').click();
+    select(id);
+  };
+  $("#myFamily").onclick = open;
+  window.addEventListener("hashchange", () => {
+    if (location.hash === "#famille") open();
+  }, { signal: lifecycle.signal });
+  if (!saved && (location.hash === "#famille" || (!requested && !location.hash))) {
+    selected = id;
+    zoomToSelection = true;
+    panel(true);
+  }
+}
 async function api(name, params = {}) {
   const member=familyMember(params.id);
   if(member && name==="person")return familyProfile(member);
@@ -4621,6 +4640,13 @@ if(vault){
     panel(true);
   }
   familyPosition(selected);
+}
+else{
+  // One tree: after the family joined the atlas, "Ma famille" opens the
+  // owner's own card in the base instead of a separate copy.
+  const home=await fetch("/api/home",{cache:"no-store"}).then(r=>r.ok?r.json():null).catch(()=>null);
+  if(lifecycle.signal.aborted)return;
+  if(home?.id)installHome(home.id);
 }
 stream = new EventSource("/api/events");
 stream.onmessage = (e) => update(JSON.parse(e.data));
