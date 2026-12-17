@@ -303,7 +303,7 @@ test("Les anciennes fiches sous cadenas rejoignent la base du propriétaire", as
     "L000000000001",
     "Alex Fictif",
     "alex fictif",
-    "[]",
+    JSON.stringify([{ kind: "birth", date: "1990", confidence: "probable" }]),
   );
   db.prepare("insert into protected_people values(?,?)").run(
     "L000000000001",
@@ -312,6 +312,7 @@ test("Les anciennes fiches sous cadenas rejoignent la base du propriétaire", as
   importLot(db, { agent: "agent:test", people: [] }, { apply: true, now });
   assert.equal(db.prepare("select count(*) n from people").get().n, 1);
   assert.equal(db.prepare("select count(*) n from locked_people").get().n, 0);
+  assert.equal(db.prepare("select birth from people").get().birth, "1990");
   assert.equal(excluded(db).has("L000000000001"), true);
 });
 

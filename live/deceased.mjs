@@ -64,7 +64,9 @@ export function publicCitation(s) {
     c.label =
       "Arbre en ligne" + (s.consulted ? " · consulté le " + s.consulted : "");
   else c.label = s.label;
-  if (s.url && s.type !== "photo") c.url = s.url;
+  // A testimony or a photo never carries a link: it may point to a living
+  // person's private page.
+  if (s.url && !["photo", "temoignage"].includes(s.type)) c.url = s.url;
   return c;
 }
 // A source already checked by the family protocol, carried over as written.
@@ -495,6 +497,25 @@ export function ownerView(db) {
       row.normalized + "|",
     );
     db.prepare("delete from locked_people where id=?").run(row.id);
+  }
+  // Cards brought back from the lock lost their date columns: rebuild them.
+  for (const row of db
+    .prepare(
+      "select id,normalized,facts from people where id like 'L%' and birth is null and death is null",
+    )
+    .all()) {
+    const facts = JSON.parse(row.facts);
+    const birth = best(facts, "birth") ?? null,
+      death = best(facts, "death") ?? null;
+    if (birth || death)
+      db.prepare(
+        "update people set birth=?,death=?,fingerprint=? where id=?",
+      ).run(
+        birth,
+        death,
+        row.normalized + "|" + (birth || death || ""),
+        row.id,
+      );
   }
   settle(db);
 }
