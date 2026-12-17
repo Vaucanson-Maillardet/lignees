@@ -919,6 +919,16 @@ try {
       );
       await expect($("#wikinet footer")).not.toContainText("Lien contesté");
       await expect($("#netWatch")).toBeVisible();
+      // Foyers par génération, puis retour à la constellation.
+      await mode.selectOption("family");
+      await $("[data-net=households]").click();
+      await expect($("#wikinet > div > span")).toContainText("foyers");
+      await expect($("[data-net=households]")).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await $("[data-net=families]").click();
+      await expect($("#wikinet > div > span")).not.toContainText("foyers");
       await page.keyboard.press("Escape");
       await $("[data-tab=catalog]").click();
       await page.waitForFunction(() => catalog.length >= 510 && !renderFrame);
