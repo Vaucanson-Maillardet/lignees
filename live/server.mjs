@@ -1112,12 +1112,8 @@ function reader(db, wasm, addresses, module) {
          WHEN e.actor IS NULL THEN 'Ajout sans origine renseignée'
          WHEN p.id IS NOT NULL THEN NULL
          WHEN EXISTS(SELECT 1 FROM review WHERE id=e.actor AND reason='identity') THEN 'Identité à vérifier'
-         ${
-           supportsLocks
-             ? `WHEN EXISTS(SELECT 1 FROM protected_people h WHERE h.id=e.actor AND (${pendingIdentity})) THEN 'Identité à vérifier'
-         WHEN EXISTS(SELECT 1 FROM protected_people WHERE id=e.actor) THEN 'Fiche privée'`
-             : ""
-         }
+         ${supportsLocks ? `WHEN EXISTS(SELECT 1 FROM protected_people h WHERE h.id=e.actor AND (${pendingIdentity})) THEN 'Identité à vérifier'
+         WHEN EXISTS(SELECT 1 FROM protected_people WHERE id=e.actor) THEN 'Fiche privée'` : ""}
          WHEN EXISTS(SELECT 1 FROM queue WHERE id=e.actor AND state='unresolved') THEN 'Référence non résolue'
          ELSE 'Référence sans fiche' END AS reason
          FROM queue_events e LEFT JOIN people p ON p.id=e.actor
@@ -1178,9 +1174,7 @@ function reader(db, wasm, addresses, module) {
         return eventsFor(id, false);
       case "/api/forest":
         return {
-          people: sql(
-            "SELECT id,name,birth,death,description FROM people ORDER BY rowid",
-          )
+          people: sql("SELECT id,name,birth,death,description FROM people ORDER BY rowid")
             .all()
             .map(treeCard),
           links: drawable(
@@ -1391,10 +1385,7 @@ export async function liveServer(
       return false;
     }
   };
-  const accounts =
-    !edition &&
-    accountDir &&
-    localAccounts(accountDir, filename + ".family.enc", localPreview);
+  const accounts = !edition && accountDir && localAccounts(accountDir, filename+".family.enc", localPreview);
   const server = createServer(async (req, res) => {
     const send = (code, data = "", type = "application/json") => {
       res.writeHead(code, { "Content-Type": type + "; charset=utf-8" });
@@ -1411,7 +1402,7 @@ export async function liveServer(
         (req.headers.origin && req.headers.origin !== "http://" + host)
       )
         return send(403);
-      res.setHeader("X-Frame-Options", "DENY");
+      res.setHeader("X-Frame-Options","DENY");
       // After the family joined the atlas, the encrypted family copy is frozen:
       // never serve it again, the tree is read from the base.
       if (
@@ -1420,19 +1411,9 @@ export async function liveServer(
         /^\/api\/account\/(private|family)(\?|$)/.test(req.url)
       )
         return send(200, "null");
-      if (accounts && req.url.startsWith("/api/account/")) {
-        if (
-          req.headers["sec-fetch-site"] === "cross-site" &&
-          !req.url.startsWith("/api/account/callback?")
-        )
-          return send(403);
-        return await accounts.handle(
-          req,
-          res,
-          send,
-          new URL(req.url, "http://" + host),
-          host,
-        );
+      if(accounts && req.url.startsWith("/api/account/")){
+        if(req.headers["sec-fetch-site"]==="cross-site"&&!req.url.startsWith("/api/account/callback?"))return send(403);
+        return await accounts.handle(req,res,send,new URL(req.url,"http://"+host),host);
       }
       if (req.method !== "GET") return send(405);
       const { pathname: route, searchParams: q } = new URL(
@@ -1468,36 +1449,17 @@ export async function liveServer(
         const [family, info] = await Promise.all([
           readFile(filename + ".family.enc", "utf8"),
           stat(filename + ".family.enc"),
-        ]).catch((e) => {
-          if (e.code !== "ENOENT") throw e;
-          return [];
-        });
+        ]).catch(e => { if (e.code !== "ENOENT") throw e; return []; });
         if (!family) return send(200, "null");
         const { count, links, iv, box } = JSON.parse(family);
-        if (
-          !Number.isInteger(count) ||
-          count < 1 ||
-          count > 10000 ||
-          !Array.isArray(links) ||
-          links.some(
-            (edge) =>
-              !Array.isArray(edge) ||
-              edge.length !== 3 ||
-              edge.some((n) => !Number.isInteger(n) || n < 0) ||
-              edge[0] >= count ||
-              edge[1] >= count ||
-              edge[2] > 5,
-          ) ||
-          ![iv, box].every(
-            (v) => typeof v === "string" && /^[A-Za-z0-9+/]+=*$/.test(v),
-          )
-        )
+        if (!Number.isInteger(count) || count < 1 || count > 10000 ||
+            !Array.isArray(links) || links.some(edge => !Array.isArray(edge) ||
+              edge.length !== 3 || edge.some(n => !Number.isInteger(n) || n < 0) ||
+              edge[0] >= count || edge[1] >= count || edge[2] > 5) ||
+            ![iv,box].every(v => typeof v === "string" && /^[A-Za-z0-9+/]+=*$/.test(v)))
           return send(500, "null");
         // rev lets an open page notice an agent write and reload the family.
-        return send(
-          200,
-          JSON.stringify({ count, links, rev: Math.floor(info.mtimeMs) }),
-        );
+        return send(200, JSON.stringify({ count, links, rev: Math.floor(info.mtimeMs) }));
       }
       if (route === "/layout.wasm") {
         const bytes = layout;
@@ -1550,10 +1512,9 @@ export async function liveServer(
         ].map((p) => new URL(p, import.meta.url));
         if (route === "/api/ui") {
           if (accounts) files.push(filename + ".family.enc");
-          const version =
-            (await Promise.all(files.map((f) => stat(f))))
-              .map((s) => s.mtimeMs)
-              .join("-") + (accounts && localPreview ? "-preview" : "");
+          const version = (await Promise.all(files.map((f) => stat(f))))
+            .map((s) => s.mtimeMs)
+            .join("-") + (accounts && localPreview ? "-preview" : "");
           return send(200, JSON.stringify({ version }));
         }
         const scripts = await Promise.all(
@@ -1643,16 +1604,11 @@ if (
 ) {
   if (!process.argv[2])
     throw Error("Usage : node live/server.mjs chemin-base-publique");
-  const localDir =
-    process.env.LIGNEES_ACCOUNT_DIR ||
-    resolve(homedir(), "Documents", "Lignees-personnel");
-  const configured = await readFile(process.argv[2] + ".family.enc").then(
-    () => true,
-    () => false,
-  );
-  const server = await liveServer(process.argv[2], 900, {
+  const localDir = process.env.LIGNEES_ACCOUNT_DIR || resolve(homedir(),"Documents","Lignees-personnel");
+  const configured = await readFile(process.argv[2]+".family.enc").then(()=>true,()=>false);
+  const server = await liveServer(process.argv[2],900,{
     accountDir: configured ? localDir : null,
-    localPreview: process.argv.includes("--local-family-preview"),
+    localPreview: process.argv.includes("--local-family-preview")
   });
   server.listen(43873, "127.0.0.1", () =>
     console.log("http://127.0.0.1:43873/"),
