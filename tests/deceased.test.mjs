@@ -245,3 +245,35 @@ test("Le fichier famille rejoint la base commune", async () => {
     ),
   );
 });
+
+test("Le collecteur suit toute personne croisée, pas seulement la famille", async () => {
+  const { crossedPeople, ingest } = await import("../live/collect.mjs");
+  const human = {
+    mainsnak: { datavalue: { value: { id: "Q5" } } },
+    rank: "normal",
+  };
+  const ref = (id) => ({
+    mainsnak: { datavalue: { value: { id } } },
+    rank: "normal",
+  });
+  const e = {
+    id: "Q100",
+    lastrevid: 1,
+    labels: { fr: { value: "Personne fictive" } },
+    claims: {
+      P31: [human],
+      P22: [ref("Q101")],
+      P1290: [ref("Q102")],
+      P802: [ref("Q103")],
+      P19: [ref("Q104")],
+    },
+  };
+  assert.deepEqual(crossedPeople(e).sort(), ["Q101", "Q102", "Q103"]);
+  const db = init(":memory:");
+  ingest(db, e);
+  const p = (id) =>
+    db.prepare("select priority from queue where id=?").get(id)?.priority;
+  assert.equal(p("Q102"), 1);
+  assert.equal(p("Q103"), 1);
+  assert.equal(p("Q104"), 9);
+});
