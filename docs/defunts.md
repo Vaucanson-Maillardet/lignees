@@ -20,6 +20,14 @@ node live/deceased.mjs BASE_LOCALE --liens-a-relever lot-1.json lot-2.json …  
 node live/deceased.mjs BASE_LOCALE lot-1.json --apply                          # relève les liens de ce lot
 ```
 
+Pour retirer une seule relation sur décision (par exemple un père pris dans un arbre en ligne quand l’acte en nomme un autre) :
+
+```sh
+node live/deceased.mjs BASE_LOCALE --retirer-relation PARENT ENFANT parent [--apply]   # ou A B spouse|divorce|sibling
+```
+
+Une relation appuyée sur un acte n’est retirée qu’avec `--force`.
+
 ```json
 {
   "agent": "agent:recherche-lorme",

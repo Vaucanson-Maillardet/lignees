@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { init } from "../live/collect.mjs";
-import { importLot, localBasis } from "../live/deceased.mjs";
+import { importLot, localBasis, removeRelation } from "../live/deceased.mjs";
 import { visibility, excluded } from "../live/eligibility.mjs";
 
 const now = Date.parse("2026-12-17T00:00:00Z");
@@ -791,4 +791,33 @@ test("Un lien en attente garde ses preuves et les apporte au raccord", async () 
   const l = JSON.parse(db.prepare("select evidence from links").get().evidence);
   assert.equal(l[0].confidence, "proven");
   assert.equal(db.prepare("select count(*) n from edges").get().n, 0);
+});
+
+test("Retirer une relation : seulement sur décision, un acte exige --force", () => {
+  const db = init(":memory:");
+  importLot(db, lot(), { apply: true, now });
+  const id = (name) =>
+    db.prepare("select id from people where name=?").get(name).id;
+  const [paul, jeanne, alex] = [
+    id("Paul Lorme"),
+    id("Jeanne Lorme"),
+    id("Alex Fictif"),
+  ];
+  const count = () => db.prepare("select count(*) n from links").get().n;
+  const before = count();
+  assert.throws(
+    () => removeRelation(db, paul, jeanne, "parent", { apply: true }),
+    /acte/,
+  );
+  assert.equal(
+    removeRelation(db, paul, jeanne, "parent", { force: true }).applied,
+    false,
+  );
+  assert.equal(count(), before);
+  removeRelation(db, paul, jeanne, "parent", { apply: true, force: true });
+  assert.equal(count(), before - 1);
+  // A sibling relation is found in either order.
+  removeRelation(db, alex, paul, "sibling", { apply: true });
+  assert.equal(count(), before - 2);
+  assert.throws(() => removeRelation(db, alex, paul, "sibling"), /introuvable/);
 });
