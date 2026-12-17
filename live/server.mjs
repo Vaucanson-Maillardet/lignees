@@ -491,6 +491,35 @@ function reader(db, wasm, addresses, module) {
         .map((row) => [row.key, row.value]),
     );
     const people = count("people");
+    // Research agents write through deceased.mjs, not through a Wikidata
+    // lease: their recent writes are the activity of an agent-fed base.
+    const hasLocalLog = sql(
+      "SELECT 1 FROM sqlite_master WHERE name='local_log'",
+    ).get();
+    const writers = hasLocalLog
+      ? sql(
+          "SELECT count(DISTINCT agent) n FROM local_log WHERE seq>(SELECT coalesce(max(seq),0)-5000 FROM local_log) AND at>unixepoch()-900",
+        ).get().n
+      : 0;
+    const leases = sql("SELECT 1 FROM sqlite_master WHERE name='leases'").get()
+      ? count("leases WHERE expires>unixepoch()")
+      : 0;
+    let status =
+      [
+        "Exploration Wikidata",
+        "Nouvelle tentative Wikidata",
+        "Pause · mémoire",
+        "Pause · processeur",
+      ].includes(meta.status) &&
+      sql("SELECT 1 FROM sqlite_master WHERE name='leases'").get() &&
+      !sql(
+        "SELECT 1 FROM leases WHERE source='wikidata' AND expires>unixepoch()",
+      ).get()
+        ? "Pause · collecte arrêtée"
+        : meta.status || "En attente";
+    // A stopped Wikidata walk is not a pause of the site when agents fill it.
+    if (hasLocalLog && !leases && /^Pause ·/.test(status))
+      status = writers ? "Ajouts des agents de recherche" : "En attente";
     return {
       people,
       progress: orderedProgress(meta.orderedSource),
@@ -519,24 +548,11 @@ function reader(db, wasm, addresses, module) {
         : 0,
       revision: revision(),
       epoch,
-      status:
-        [
-          "Exploration Wikidata",
-          "Nouvelle tentative Wikidata",
-          "Pause · mémoire",
-          "Pause · processeur",
-        ].includes(meta.status) &&
-        sql("SELECT 1 FROM sqlite_master WHERE name='leases'").get() &&
-        !sql(
-          "SELECT 1 FROM leases WHERE source='wikidata' AND expires>unixepoch()",
-        ).get()
-          ? "Pause · collecte arrêtée"
-          : meta.status || "En attente",
+      status,
       target: Number(meta.target || 10000),
-      // Active collection leases only. No owner or source name leaves the server.
-      agents: sql("SELECT 1 FROM sqlite_master WHERE name='leases'").get()
-        ? count("leases WHERE expires>unixepoch()")
-        : 0,
+      // Active collection leases and research agents that wrote in the last
+      // 15 minutes. No owner or source name leaves the server.
+      agents: leases + writers,
     };
   }
   function graph(id, depth, limit) {
