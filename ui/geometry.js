@@ -870,7 +870,12 @@ function familyGeometry({
   for (const p of points.values()) p[0] -= (left + right) / 2;
   if (positionsOnly) return { points, rows, left, right };
   const lines = [];
-  const path = (d, dashed = false, color = "#709585") =>
+  // L’atlas public peut imposer sa couleur de trait ; le lecteur local garde la sienne.
+  const path = (
+    d,
+    dashed = false,
+    color = globalThis.kinLineColor || "#709585",
+  ) =>
     lines.push(
       '<path fill="none" stroke="' +
         color +

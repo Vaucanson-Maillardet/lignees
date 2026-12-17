@@ -119,7 +119,7 @@ function radial({ components, loose }) {
         '<path d="' +
         d +
         '" stroke="' +
-        ["#eee3e6", "#f5eade", "#e6edf2", "#eee6f0"][i % 4] +
+        ["#eee3e6", "#f5eade", "#f0e9e4", "#eee6f0"][i % 4] +
         '" stroke-width="' +
         spacing * 0.86 * scale +
         '" fill="none"/>';
@@ -313,7 +313,7 @@ function routeOverview(nodes, links, focus = null, ranges = null) {
     branches.get(key).push(child);
   }
   const path = (d, dashed = false) =>
-    '<path fill="none" stroke="#8d7e78" stroke-width="1.8" ' +
+    '<path fill="none" stroke="#a58d95" stroke-width="1.8" ' +
     (dashed ? 'stroke-dasharray="5 5" ' : "") +
     'd="' +
     d +
@@ -877,7 +877,7 @@ function descentPaths(c, visible, window) {
   const strong = (i) => c.direct?.[i];
   const path = (d, bold, dash = false) =>
     '<path fill="none" stroke="' +
-    (bold ? "#701b36" : "#8d7e78") +
+    (bold ? "#701b36" : "#a58d95") +
     '" stroke-width="' +
     (bold ? "4.4" : "1.8") +
     '" ' +
@@ -1297,7 +1297,7 @@ function forestCard(p, x, y, k, active, angle = 0, forceCompact = false) {
   if (p.masked) return lockedCard(p, x, y, k, angle);
   const color = p.tradition ? "#b35a08" : active ? "#ba5625" : p.isolated ? "#bb7539" : "#72273f";
   const label = p.name + (p.tradition ? " · Figure " + p.tradition : "");
-  const title = esc(label + " · " + life(p));
+  const title = esc([label, life(p)].filter(Boolean).join(" · "));
   const compact =
     k < 0.32 && (forceCompact || !(zoomToSelection && tab === "tree"));
   if (compact)
@@ -2008,7 +2008,7 @@ function emphasizePaths(svg, at) {
       const strong = (path) =>
         path
           .replace('stroke-width="1.8"', 'stroke-width="4.4"')
-          .replace("#8d7e78", "#701b36");
+          .replace("#a58d95", "#701b36");
       if (group.includes("Gémellité")) {
         group = group.replace(
           /<path fill="none" [^>]+?d="M([-\d.]+) [-\d.]+ L([-\d.]+) ([-\d.]+)"\/>/g,
