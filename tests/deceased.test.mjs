@@ -486,3 +486,43 @@ test("Retirer un lien d'une seule fiche", async () => {
   assert.ok(facts("Paul Lorme").includes("example.org/w"));
   assert.ok(r.public.length);
 });
+
+test("Fusionner deux fiches sur décision du propriétaire", async () => {
+  const { mergeCards } = await import("../live/deceased.mjs");
+  const db = init(":memory:");
+  const l = lot();
+  l.sources.i = {
+    type: "base",
+    base: "Insee",
+    record: "fictif-2",
+    consulted: "2026-12-02",
+  };
+  l.people.push({
+    key: "j2",
+    name: "Jeanne Marie Lorme",
+    birth: { date: "1842-03-07", confidence: "proven", sources: ["i"] },
+    death: { date: "1910-01-02", confidence: "proven", sources: ["i"] },
+  });
+  importLot(db, l, { apply: true, now });
+  const id = (n) => db.prepare("select id from people where name=?").get(n).id;
+  const keep = id("Jeanne Lorme"),
+    drop = id("Jeanne Marie Lorme");
+  const r = mergeCards(db, keep, drop, { apply: true, now });
+  assert.equal(r.facts, 2);
+  const row = db.prepare("select birth,death from people where id=?").get(keep);
+  assert.equal(row.death, "1910-01-02");
+  assert.equal(
+    db.prepare("select count(*) n from people where id=?").get(drop).n,
+    0,
+  );
+  assert.equal(
+    db.prepare("select id from aliases where alias=?").get(drop).id,
+    keep,
+  );
+  assert.equal(
+    db.prepare("select count(*) n from links where a=? or b=?").get(keep, keep)
+      .n,
+    1,
+  );
+  assert.equal(visibility(db, excluded(db)).has(keep), true);
+});
