@@ -29,6 +29,14 @@ export function visibility(current, blocked, onProof) {
     .iterate()) {
     if (
       !blocked.has(id) &&
+      /^L[0-9a-f]{12}$/.test(id) &&
+      source.startsWith("lignees:" + id + "@") &&
+      ["death", "birth100", "attested"].includes(basis)
+    ) {
+      proofs.set(id, source);
+      onProof?.(basis === "death" ? "P570" : "P569");
+    } else if (
+      !blocked.has(id) &&
       /^Q[1-9][0-9]*$/.test(id) &&
       revision.test(source) &&
       (["P570", "P569", "P1317", "P2031"].includes(basis) ||
