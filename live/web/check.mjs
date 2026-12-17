@@ -550,6 +550,12 @@ try {
       });
       expect(sectors).toEqual([512, 4]);
       await expect($("#stage circle[data-id=iris]")).toBeVisible();
+      // Éventail des ancêtres, puis retour aux anneaux.
+      await $("#styles [data-style=fan]").click();
+      await expect($("#stage [data-id=iris] path")).toBeVisible();
+      await expect($("#caption")).toContainText("génération");
+      await $("#styles [data-style=rings]").click();
+      await expect($("#stage circle[data-id=iris]")).toBeVisible();
       for (let i = 0; i < 5; i++) await $("#plus").click();
       await expect($("#stage rect").first()).toBeVisible();
       await $("[data-tab=time]").click();

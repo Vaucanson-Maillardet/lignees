@@ -1,3 +1,120 @@
+// Éventail des ancêtres : la personne au centre, ses parents puis chaque
+// génération d'ancêtres en demi-couronnes. Côté père à gauche, en bordeaux,
+// côté mère à droite, en gris chaud. Une case vide signale un ancêtre inconnu.
+function ancestorFan() {
+  stage.removeAttribute("aria-busy");
+  stage.dataset.shape = "fan";
+  const people = new Map(graph.people.map((p) => [p.id, p]));
+  const parents = new Map();
+  for (const l of graph.links) {
+    if (!isParent(l) || !people.has(l.from)) continue;
+    if (!parents.has(l.to)) parents.set(l.to, []);
+    parents.get(l.to).push(l);
+  }
+  const pair = (id) => {
+    const ls = parents.get(id) || [];
+    let father = ls.find((l) => l.role === "father")?.from,
+      mother = ls.find((l) => l.role === "mother")?.from;
+    for (const l of ls)
+      if (l.from !== father && l.from !== mother) {
+        if (!father) father = l.from;
+        else if (!mother) mother = l.from;
+      }
+    return [father, mother];
+  };
+  // slots[g][i] : ancêtre à la génération g, case i (père en 2i, mère en 2i+1).
+  const slots = [[selected]];
+  for (let g = 1; g <= 8; g++) {
+    const row = new Array(2 ** g).fill(null);
+    let known = false;
+    slots[g - 1].forEach((id, i) => {
+      if (!id) return;
+      const [f, m] = pair(id);
+      row[2 * i] = f || "";
+      row[2 * i + 1] = m || "";
+      known ||= !!(f || m);
+    });
+    slots.push(row);
+    if (!known) break;
+  }
+  const G = slots.length - 1;
+  const scale = pos.k * (pos.ring || 1);
+  const R = Math.max(120, Math.min(width / 2 - 24, height - 96));
+  const r0 = R * 0.17,
+    band = (R - r0) / Math.max(1, G);
+  const cx = width / 2 + pos.x,
+    cy = height - 62 + pos.y;
+  const pt = (r, a) => (r * Math.cos(a)).toFixed(1) + " " + (-r * Math.sin(a)).toFixed(1);
+  const father = ["#8a2a48", "#9d4560", "#b0687e", "#c4909f", "#d8b9c2"],
+    mother = ["#6f6560", "#857b76", "#9c938e", "#b5aea9", "#cdc8c5"];
+  let html = "";
+  for (let g = 1; g <= G; g++) {
+    const n = 2 ** g,
+      a = r0 + (g - 1) * band,
+      b = a + band - 1.5;
+    slots[g].forEach((id, i) => {
+      if (id === null) return;
+      const a0 = Math.PI - (i * Math.PI) / n,
+        a1 = Math.PI - ((i + 1) * Math.PI) / n;
+      const d =
+        "M" + pt(b, a0) + " A" + b + " " + b + " 0 0 1 " + pt(b, a1) +
+        " L" + pt(a, a1) + " A" + a + " " + a + " 0 0 0 " + pt(a, a0) + " Z";
+      const p = id && people.get(id);
+      const shade = Math.min(4, Math.floor(((g - 1) * 5) / Math.max(G, 5)));
+      const fill = !p ? "#f1ecea" : (i < n / 2 ? father : mother)[shade];
+      const ink = !p ? "#7a706b" : shade < 3 ? "#ffffff" : "#2b2523";
+      const mid = (a0 + a1) / 2,
+        rm = (a + b) / 2,
+        arc = ((rm * Math.PI) / n) * scale,
+        depth = band * scale;
+      let text = "";
+      if (p && !p.masked) {
+        const name = p.name || "";
+        const radial = arc < 90;
+        const room = (radial ? depth : arc) - 12,
+          size = Math.max(9, Math.min(14, (radial ? arc : depth) * 0.45));
+        const max = Math.floor(room / (size * 0.55));
+        if (max >= 3 && (radial ? arc : depth) >= 11) {
+          const label = name.length > max ? name.slice(0, max - 1).trimEnd() + "…" : name;
+          const deg = (-mid * 180) / Math.PI;
+          const rot = radial ? (mid > Math.PI / 2 ? deg + 180 : deg) : deg + 90;
+          text =
+            '<text transform="translate(' + pt(rm, mid) + ") rotate(" + rot.toFixed(1) +
+            ") scale(" + (1 / scale).toFixed(4) + ')" text-anchor="middle" dy="0.35em" font-size="' +
+            size.toFixed(1) + '" fill="' + ink + '">' + esc(label) + "</text>";
+        }
+      }
+      html +=
+        "<g" +
+        (p
+          ? ' role="button" tabindex="0" data-id="' + esc(id) + '" aria-label="' + esc(p.name) + '"'
+          : ' aria-hidden="true"') +
+        '><path d="' + d + '" fill="' + fill + '" stroke="#ffffff" stroke-width="' +
+        (1.5 / scale).toFixed(2) + '"' + (p ? "" : ' stroke-dasharray="4 3"') + "/>" +
+        (p ? "<title>" + esc(named(p)) + "</title>" : "<title>Ancêtre inconnu, piste à explorer</title>") +
+        text + "</g>";
+    });
+  }
+  const me = people.get(selected);
+  const center = me
+    ? '<g role="button" tabindex="0" data-id="' + esc(me.id) + '" aria-label="' + esc(me.name) + '">' +
+      '<path d="M' + pt(r0 - 3, Math.PI) + " A" + (r0 - 3) + " " + (r0 - 3) + " 0 0 1 " + pt(r0 - 3, 0) +
+      ' Z" fill="#ffffff" stroke="#8a2a48" stroke-width="' + (2 / scale).toFixed(2) + '"/>' +
+      '<text text-anchor="middle" y="' + (-r0 * 0.42).toFixed(1) + '" font-size="' +
+      (Math.min(16, r0 * 0.2) / scale).toFixed(1) + '" font-weight="650" fill="#2b2523">' +
+      esc(cardLabel(me.name)) + "</text>" +
+      '<text text-anchor="middle" y="' + (-r0 * 0.15).toFixed(1) + '" font-size="' +
+      (Math.min(13, r0 * 0.16) / scale).toFixed(1) + '" fill="#7a706b">' + esc(cardYears(me)) + "</text></g>"
+    : "";
+  stage.innerHTML =
+    '<g transform="translate(' + cx.toFixed(1) + " " + cy.toFixed(1) + ") scale(" + scale + ')">' +
+    html + center + "</g>";
+  const known = slots.slice(1).flat().filter(Boolean).length;
+  $("#caption").textContent =
+    G > 0 && known
+      ? known + " ancêtre" + (known === 1 ? "" : "s") + " sur " + G + " génération" + (G === 1 ? "" : "s")
+      : "Aucun parent connu pour cette fiche";
+}
 // Bend the same orthogonal branches onto generation rings. Each family
 // occupies its own sector. Unlinked records stay outside the generations.
 function radial({ components, loose }) {
@@ -2434,6 +2551,14 @@ function visiblePoints(layout, x, y, k, w, h) {
 }
 let familyOverview;
 function tree() {
+  if (
+    tab === "circle" &&
+    viewStyle("circle", [
+      ["rings", "Anneaux des générations"],
+      ["fan", "Éventail des ancêtres"],
+    ]) === "fan"
+  )
+    return ancestorFan();
   const focused = tab === "circle" ? pos.k > 1 : zoomToSelection;
   const inFamily = tab === "tree" && typeof familyMember === "function" && !!familyMember(selected);
   const wholeFamily = inFamily && !focused;

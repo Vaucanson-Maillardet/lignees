@@ -968,7 +968,8 @@ function select(id, automatic = false) {
   }
   familyPosition(id);
   zoomToSelection = true;
-  if (tab === "circle" && id === selected) {
+  const fan = tab === "circle" && viewStyles.circle === "fan";
+  if (tab === "circle" && id === selected && !fan) {
     pos = { x: 0, y: 0, k: Math.max(pos.k, 2.8) };
     fit = false;
     draw();
@@ -994,7 +995,7 @@ function select(id, automatic = false) {
   }
   fit = true;
   arc = 0;
-  pos = { x: 0, y: 0, k: tab === "circle" ? Math.max(2.8, pos.k) : 1 };
+  pos = { x: 0, y: 0, k: tab === "circle" && !fan ? Math.max(2.8, pos.k) : 1 };
   requestVersion++;
   level = 2;
   selectedRefresh = true;
