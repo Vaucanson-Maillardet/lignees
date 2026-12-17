@@ -829,7 +829,13 @@ function familyControls() {
       (next && vault && next.rev !== vault.rev) ||
       (ui?.version && familyUI && ui.version !== familyUI);
     if (!changed) return;
+    // A burst of agent writes must not keep resetting the spectator tour:
+    // reload at most every 30 seconds, the next poll catches the rest.
+    const last = Number(sessionStorage.getItem("lignees-family-reload")) || 0;
+    if (Date.now() - last < 30000) return;
+    sessionStorage.setItem("lignees-family-reload", String(Date.now()));
     if (selected) sessionStorage.setItem("lignees-reselect", selected);
+    sessionStorage.setItem("lignees-spectator", String(spectator));
     location.reload();
   };
   let familyUI;
@@ -4361,10 +4367,12 @@ if(vault){
   familyControls();
   const back=sessionStorage.getItem("lignees-reselect");
   if(back)sessionStorage.removeItem("lignees-reselect");
+  const tour=sessionStorage.getItem("lignees-spectator");
+  sessionStorage.removeItem("lignees-spectator");
   if(back&&familyMember(back)){
     selected=back;
     zoomToSelection=true;
-    follow(true);
+    follow(tour!=="false");
     panel(true);
   }else if((location.hash==="#famille" || (account.localPreview&&!requested&&!location.hash))&&!saved){
     selected=familyPeople[0].id;
