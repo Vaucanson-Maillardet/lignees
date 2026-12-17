@@ -465,6 +465,11 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
       }
     }
     settle(db);
+    // The family file now lives in the atlas: the reader stops overlaying it.
+    if (lot.familyMigration === true)
+      sql(
+        "insert or replace into meta(key,value) values('family_migrated',?)",
+      ).run(new Date(now).toISOString().slice(0, 10));
     db.exec(apply ? "commit" : "rollback");
   } catch (e) {
     db.exec("rollback");

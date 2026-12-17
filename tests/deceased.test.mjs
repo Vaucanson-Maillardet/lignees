@@ -314,3 +314,45 @@ test("Les anciennes fiches sous cadenas rejoignent la base du propriétaire", as
   assert.equal(db.prepare("select count(*) n from locked_people").get().n, 0);
   assert.equal(excluded(db).has("L000000000001"), true);
 });
+
+test("Une fois la famille dans l'atlas, le lecteur ne la superpose plus", async (t) => {
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { liveServer } = await import("../live/server.mjs");
+  const dir = fs.mkdtempSync(join(tmpdir(), "lignees-"));
+  const file = join(dir, "atlas.sqlite");
+  const db = init(file);
+  fs.writeFileSync(
+    file + ".family.enc",
+    JSON.stringify({ count: 1, links: [], iv: "AAAA", box: "AAAA" }),
+  );
+  const get = async () => {
+    const server = await liveServer(file, 900, {});
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const body = await (
+      await fetch("http://127.0.0.1:" + server.address().port + "/api/family")
+    ).json();
+    await new Promise((r) => {
+      server.close(r);
+      server.closeAllConnections();
+    });
+    return body;
+  };
+  assert.equal((await get()).count, 1);
+  importLot(
+    db,
+    { agent: "agent:test", familyMigration: true, people: [] },
+    { apply: true, now },
+  );
+  db.close();
+  assert.equal(await get(), null);
+  t.after(() =>
+    fs.rmSync(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    }),
+  );
+});

@@ -1354,6 +1354,15 @@ export async function liveServer(
       "source-sans-3-latin-ext",
     ].map((name) => "/fonts/" + name + "-wght-normal.woff2"),
   );
+  const familyMigrated = () => {
+    try {
+      return !!db
+        .prepare("select 1 from meta where key='family_migrated'")
+        .get();
+    } catch {
+      return false;
+    }
+  };
   const accounts = !edition && accountDir && localAccounts(accountDir, filename+".family.enc", localPreview);
   const server = createServer(async (req, res) => {
     const send = (code, data = "", type = "application/json") => {
@@ -1393,6 +1402,9 @@ export async function liveServer(
       }
       if (route === "/api/family") {
         if (edition) return send(200, "null");
+        // Once the family has joined the atlas, there is one tree: the
+        // family file is no longer drawn on top of it as duplicates.
+        if (familyMigrated()) return send(200, "null");
         const [family, info] = await Promise.all([
           readFile(filename + ".family.enc", "utf8"),
           stat(filename + ".family.enc"),

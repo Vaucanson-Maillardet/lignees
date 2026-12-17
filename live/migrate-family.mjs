@@ -117,7 +117,7 @@ export function familyToLot(
         sources: src,
       });
   }
-  return { agent, sources, people, links: out };
+  return { agent, familyMigration: true, sources, people, links: out };
 }
 
 if (
