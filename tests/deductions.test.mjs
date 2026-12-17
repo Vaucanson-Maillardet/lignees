@@ -141,6 +141,19 @@ test("a deduced birth only lifts the padlock beyond the longevity record", () =>
   assert.match(messages(r.errors), /possiblement vivante/);
 });
 
+test("public figures and Wikidata items are never padlocked", () => {
+  const people = [
+    { ...person("lea"), external: "wikidata:Q123" },
+    { ...person("tom"), publicFigure: true },
+  ];
+  const r = run(
+    graph(people, [fact("lea", "birth", "1980"), fact("tom", "birth", "1985")]),
+  );
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.status.get("lea"), "public");
+  assert.equal(r.status.get("tom"), "public");
+});
+
 test("a dateless confirmed death lifts the padlock", () => {
   const data = graph([person("ines")], []);
   data.facts.push({

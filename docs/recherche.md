@@ -54,7 +54,7 @@ Une sortie d’IA ne constitue jamais une source.
 
 ## Personnes vivantes
 
-Une personne née il y a moins de 100 ans sans décès sourcé est traitée comme possiblement vivante. L’agent peut l’ajouter avec `visibility: private`. Elle apparaît dans l’arbre public sous une carte à cadenas, sans nom, date, lieu ni photo. Ne jamais inventer de décès pour lever le cadenas.
+Une personne née il y a moins de 100 ans sans décès sourcé est traitée comme possiblement vivante. L’agent peut l’ajouter avec `visibility: private`. Exception : une personnalité publique ou une personne ayant une fiche Wikidata reste visible, avec `external: "wikidata:Q…"` ou `publicFigure: true`. Elle apparaît dans l’arbre public sous une carte à cadenas, sans nom, date, lieu ni photo. Ne jamais inventer de décès pour lever le cadenas.
 
 ## Rapport de fin de mission
 

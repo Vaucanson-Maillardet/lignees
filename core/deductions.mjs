@@ -11,6 +11,9 @@ export const LIMITS = {
   soft: { parentMin: 14, motherMax: 55, parentMax: 80, life: 105 },
 };
 export const LIVING_THRESHOLD = 100;
+// A public figure, or a person with a Wikidata item, is never padlocked.
+export const publicFigure = (p) =>
+  p.publicFigure === true || /^wikidata:Q\d+$/i.test(p.external ?? "");
 export const CONFIDENCE = ["proven", "probable", "hypothesis"];
 
 const year = (date, end) => Math.floor(interval(date)[end ? 1 : 0] / 10000);
@@ -237,11 +240,13 @@ export function deduce(input, options = {}) {
     const birth = hard.vars.get(p.id + ":birth");
     const state = dead.has(p.id)
       ? "deceased"
-      : birth.declared && birth.hi <= now - threshold
-        ? "historical"
-        : !birth.declared && birth.hi < now - LIMITS.hard.life
-          ? "presumed"
-          : "living";
+      : publicFigure(p)
+        ? "public"
+        : birth.declared && birth.hi <= now - threshold
+          ? "historical"
+          : !birth.declared && birth.hi < now - LIMITS.hard.life
+            ? "presumed"
+            : "living";
     status.set(p.id, state);
     if (state === "presumed")
       deductions.push({
@@ -254,7 +259,7 @@ export function deduce(input, options = {}) {
       issue(
         errors,
         p.id,
-        `Personne possiblement vivante marquée publique : passer « visibility » à « private » pour l’afficher sous cadenas, ou sourcer un décès`,
+        `Personne possiblement vivante marquée publique : passer « visibility » à « private » pour l’afficher sous cadenas, sourcer un décès, ou indiquer sa fiche Wikidata (« external »: « wikidata:Q… ») si c’est une personnalité publique`,
       );
   }
   return { errors, warnings, deductions, status };
