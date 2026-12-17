@@ -3490,6 +3490,7 @@ function draw() {
         }[tab],
       );
       $("#events").hidden = tab !== "time";
+      $("#styles").hidden = true;
       stage.toggleAttribute("hidden", tab === "time");
       $(".zoom").hidden = tab === "time";
       if (tab === "catalog") directory();
@@ -3968,6 +3969,8 @@ function timelineRow(e, i) {
   const date = eventDate(e) || "Non daté";
   return (
     '<button class="row ' +
+    (i % 2 ? "right " : "left ") +
+    (e.kind === "birthPlace" || e.kind === "deathPlace" ? "vital " : "") +
     (showAll && e.id === selected ? "selected" : "") +
     '" data-index="' +
     i +
@@ -4041,9 +4044,57 @@ function paintChronology(list, force = false, focusIndex) {
       .querySelector('[data-index="' + focus + '"]')
       ?.focus({ preventScroll: true });
 }
+// Chaque vue propose deux styles. Le choix reste mémorisé dans ce navigateur.
+const viewStyles = {};
+function viewStyle(key, options) {
+  if (!viewStyles[key]) {
+    let stored = null;
+    try {
+      stored = localStorage.getItem("lignees.style." + key);
+    } catch {}
+    viewStyles[key] = options.some(([value]) => value === stored)
+      ? stored
+      : options[0][0];
+  }
+  const box = $("#styles");
+  box.hidden = false;
+  box.innerHTML = options
+    .map(
+      ([value, label]) =>
+        '<button type="button" data-style="' +
+        value +
+        '" aria-pressed="' +
+        (viewStyles[key] === value) +
+        '">' +
+        esc(label) +
+        "</button>",
+    )
+    .join("");
+  box.onclick = (e) => {
+    const value = e.target.closest("[data-style]")?.dataset.style;
+    if (!value || value === viewStyles[key]) return;
+    viewStyles[key] = value;
+    try {
+      localStorage.setItem("lignees.style." + key, value);
+    } catch {}
+    chronology = null;
+    fit = true;
+    draw();
+  };
+  return viewStyles[key];
+}
 function timeline() {
   fit = false;
   const list = $("#events");
+  if (
+    viewStyle("time", [
+      ["story", "Fil d’une vie"],
+      ["lives", "Frise des vies"],
+    ]) === "lives"
+  )
+    return lifeFrieze(list);
+  list.classList.remove("frieze");
+  list.classList.add("story");
   const scope = showAll ? "all" : selected;
   if (chronology?.source !== places || chronology.scope !== scope) {
     const entries = places.slice().sort(dated);
@@ -4111,6 +4162,156 @@ function timeline() {
     requestVersion++;
     refresh();
   });
+}
+// Frise des vies : une barre de la naissance au décès sur une règle des
+// siècles. Seules les lignes visibles sont dans la page.
+const friezeRow = 30;
+function lifeFrieze(list) {
+  list.classList.remove("story", "windowed");
+  list.classList.add("frieze");
+  const scope = (showAll ? "all:" : "kin:") + selected;
+  if (
+    chronology?.frieze &&
+    chronology.source === graph &&
+    chronology.places === places &&
+    chronology.scope === scope
+  )
+    return paintFrieze(list);
+  const now = new Date().getFullYear();
+  let people = graph.people;
+  if (!showAll) {
+    // La personne, ses proches et les proches de ses proches.
+    const near = new Set([selected]);
+    for (let step = 0; step < 2; step++)
+      for (const l of graph.links)
+        if (near.has(l.from) !== near.has(l.to)) {
+          if (step === 1 && !isParent(l)) continue;
+          near.add(l.from);
+          near.add(l.to);
+        }
+    people = people.filter((p) => near.has(p.id));
+  }
+  const rows = [];
+  for (const p of people) {
+    if (p.masked) continue;
+    let b = Number(year(p.birth) || NaN),
+      d = Number(year(p.death) || NaN);
+    if (!Number.isFinite(b) && !Number.isFinite(d)) continue;
+    const openStart = !Number.isFinite(b),
+      openEnd = !Number.isFinite(d);
+    if (openStart) b = d - 60;
+    if (openEnd) d = Math.min(b + 80, now);
+    rows.push({ p, b, d: Math.max(d, b + 1), openStart, openEnd });
+  }
+  rows.sort(
+    (x, y) => x.b - y.b || x.d - y.d || frenchOrder.compare(x.p.name, y.p.name),
+  );
+  const lo = rows.length ? Math.min(...rows.map((r) => r.b)) : now - 100,
+    hi = rows.length ? Math.max(...rows.map((r) => r.d)) : now;
+  const span = hi - lo,
+    step = span > 1200 ? 200 : span > 500 ? 100 : span > 160 ? 50 : 25,
+    start = Math.floor((lo - 2) / step) * step,
+    end = Math.ceil((hi + 2) / step) * step;
+  const events = new Map();
+  if (!showAll)
+    for (const e of places) {
+      const y = Number(year(e.gregorian || e.date) || NaN);
+      // La barre commence et finit déjà à la naissance et au décès.
+      if (!Number.isFinite(y) || e.kind === "birthPlace" || e.kind === "deathPlace")
+        continue;
+      if (!events.has(e.id)) events.set(e.id, []);
+      events.get(e.id).push({ y, title: kinds[e.kind] || "Événement", e });
+    }
+  chronology = {
+    frieze: true,
+    source: graph,
+    places,
+    scope,
+    rows,
+    start,
+    end,
+    step,
+    events,
+  };
+  list.onkeydown = null;
+  list.onscroll = () => {
+    if (tab === "time" && chronology?.frieze) paintFrieze(list);
+  };
+  const focus = rows.findIndex((r) => r.p.id === selected);
+  paintFrieze(list, true);
+  list.scrollTop = Math.max(0, (focus - 3) * friezeRow);
+  paintFrieze(list, true);
+  $("#caption").textContent =
+    rows.length + " vie" + (rows.length === 1 ? "" : "s") + " datée" + (rows.length === 1 ? "" : "s");
+  action(showAll ? "Proches seulement" : "Toutes les fiches", () => {
+    showAll = !showAll;
+    chronology = null;
+    requestVersion++;
+    refresh();
+  });
+}
+function paintFrieze(list, force = false) {
+  const { rows, start, end, step, events } = chronology;
+  const first = Math.max(0, Math.floor(list.scrollTop / friezeRow) - 10),
+    last = Math.min(
+      rows.length,
+      first + Math.ceil(list.clientHeight / friezeRow) + 20,
+    );
+  if (!force && first === chronology.first && last === chronology.last) return;
+  chronology.first = first;
+  chronology.last = last;
+  const at = (y) => (((y - start) / (end - start)) * 100).toFixed(3) + "%";
+  let ticks = "",
+    lines = "";
+  for (let y = start; y <= end; y += step) {
+    ticks += '<span style="left:' + at(y) + '">' + y + "</span>";
+    lines += '<i style="left:' + at(y) + '"></i>';
+  }
+  let html = "";
+  for (let i = first; i < last; i++) {
+    const { p, b, d, openStart, openEnd } = rows[i];
+    const dots = (events.get(p.id) || [])
+      .map(
+        (e) =>
+          '<b style="left:' +
+          (((e.y - b) / (d - b)) * 100).toFixed(2) +
+          '%" title="' +
+          esc(e.y + " · " + e.title + (e.e.label ? " · " + e.e.label : "")) +
+          '"></b>',
+      )
+      .join("");
+    html +=
+      '<button class="life' +
+      (p.id === selected ? " selected" : "") +
+      (openStart ? " openStart" : "") +
+      (openEnd ? " openEnd" : "") +
+      '" data-id="' +
+      esc(p.id) +
+      '" style="top:' +
+      i * friezeRow +
+      "px;left:" +
+      at(b) +
+      ";width:calc(" +
+      (((d - b) / (end - start)) * 100).toFixed(3) +
+      '% + 2px)" title="' +
+      esc(named(p)) +
+      '"><span>' +
+      esc(p.name) +
+      "</span>" +
+      dots +
+      "</button>";
+  }
+  list.innerHTML =
+    '<div class="ruler">' +
+    ticks +
+    "</div>" +
+    '<div class="lives" style="height:' +
+    Math.max(1, rows.length) * friezeRow +
+    'px">' +
+    lines +
+    html +
+    "</div>" +
+    (rows.length ? "" : '<p class="sub">Aucune date de naissance ou de décès connue.</p>');
 }
 const kinds = {
   birthPlace: "Naissance",

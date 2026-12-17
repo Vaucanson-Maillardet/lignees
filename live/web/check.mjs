@@ -593,6 +593,12 @@ try {
           return result;
         }),
       ).toEqual([true, "row5001", 0, "row9999"]);
+      // Frise des vies : une barre par vie datée, la sélection en évidence.
+      await $("#styles [data-style=lives]").click();
+      await expect($("#events .life.selected")).toHaveCount(1);
+      await expect($("#caption")).toContainText("vie");
+      await $("#styles [data-style=story]").click();
+      await expect($("#events .row").first()).toBeVisible();
       await $("[data-tab=map]").click();
       await expect($("#stage [data-geography=ready] path")).toBeAttached();
       expect(
