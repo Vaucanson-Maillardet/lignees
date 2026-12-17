@@ -633,3 +633,84 @@ test("À confiance égale, la date la plus précise alimente la fiche", async ()
     "1926-09-25",
   );
 });
+
+test("Anti-doublon : tirets, accents, dates « avant » et parents en trop", async () => {
+  const { renameCard } = await import("../live/deceased.mjs");
+  const db = init(":memory:");
+  const l = lot();
+  l.people = [
+    {
+      key: "a",
+      name: "Jean Baptiste Belisson",
+      birth: { date: "1735", confidence: "proven", sources: ["a1"] },
+    },
+    {
+      key: "c",
+      name: "Anne Guyon",
+      death: { date: "1805", confidence: "proven", sources: ["a1"] },
+    },
+    {
+      key: "k",
+      name: "Enfant Fictif",
+      birth: { date: "1760", confidence: "proven", sources: ["a1"] },
+    },
+  ];
+  l.links = [
+    {
+      kind: "parent",
+      parent: "a",
+      child: "k",
+      role: "father",
+      sources: ["a1"],
+    },
+  ];
+  const first = importLot(db, l, { apply: true, now });
+  const child = first.public[2];
+  const second = importLot(
+    db,
+    {
+      agent: "agent:test",
+      sources: {
+        b: {
+          type: "web",
+          url: "https://example.org/b",
+          consulted: "2026-12-01",
+        },
+      },
+      people: [
+        {
+          key: "a2",
+          name: "Jean-Baptiste Bélisson",
+          birth: {
+            date: "1748",
+            approx: "avant",
+            confidence: "probable",
+            sources: ["b"],
+          },
+        },
+        {
+          key: "c2",
+          name: "Guyon Anne",
+          death: {
+            date: "1828",
+            approx: "avant",
+            confidence: "probable",
+            sources: ["b"],
+          },
+        },
+      ],
+      links: [
+        { kind: "parent", parent: "a2", child, role: "father", sources: ["b"] },
+      ],
+    },
+    { apply: true, now },
+  );
+  assert.equal(second.review.length, 2);
+  assert.deepEqual(second.warnings, [{ child, parents: 2 }]);
+  const id = first.public[1];
+  renameCard(db, id, "Anne Terrasse", { apply: true });
+  const row = db.prepare("select name,facts from people where id=?").get(id);
+  assert.equal(row.name, "Anne Terrasse");
+  assert.ok(row.facts.includes("Anne Guyon"));
+  assert.equal(visibility(db, excluded(db)).has(id), true);
+});

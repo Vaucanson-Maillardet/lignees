@@ -30,6 +30,7 @@ const KINDS = {
   title: "Titre ou fonction",
   sex: "Sexe",
   mention: "Mention",
+  alias: "Autre graphie",
 };
 const DATE = /^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$/;
 const APPROX = ["vers", "avant", "après"];
@@ -228,14 +229,35 @@ function variants(p, name) {
   if (p.maiden && p.given) v.add(normalize(p.given + " " + p.maiden));
   return [...v];
 }
+// Possible years of a dated fact: « avant 1748 » is compatible with 1735.
+function range(f) {
+  if (!f) return null;
+  const y = year(f.date);
+  if (f.approx === "vers") return [y - 10, y + 10];
+  if (f.approx === "avant") return [-Infinity, y];
+  if (f.approx === "après") return [y, Infinity];
+  return [y, y];
+}
 function span(facts) {
   const y = (k) => facts.find((f) => f.kind === k && f.date && trusted(f));
-  return [y("birth") ?? y("baptism"), y("death") ?? y("burial")].map((f) =>
-    f ? year(f.date) : null,
-  );
+  return [y("birth") ?? y("baptism"), y("death") ?? y("burial")].map(range);
 }
 const compatible = (a, b) =>
-  a.every((v, i) => v === null || b[i] === null || Math.abs(v - b[i]) <= 2);
+  a.every(
+    (v, i) => !v || !b[i] || (v[0] - 2 <= b[i][1] && b[i][0] - 2 <= v[1]),
+  );
+// Name key for homonyms: accents, hyphens, apostrophes and order ignored.
+export const nameKey = (s) =>
+  s
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(" ")
+    .filter(Boolean)
+    .sort()
+    .join(" ");
 
 // Read every row of the lot, check it, then write it in one transaction.
 // Without apply, the transaction is rolled back: nothing changes.
@@ -266,7 +288,20 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
   initLocal(db);
   const sql = (q) => db.prepare(q);
   const keys = new Map();
+  // Local cards by name key, to catch « Jean-Baptiste Bélisson » against
+  // « Jean Baptiste Belisson ».
+  const byName = new Map();
+  const index = (id, name) => {
+    const k = nameKey(name);
+    if (!byName.has(k)) byName.set(k, new Set());
+    byName.get(k).add(id);
+  };
+  for (const row of db
+    .prepare("select id,name from people where id like 'L%'")
+    .iterate())
+    index(row.id, row.name);
   const taken = new Set();
+  const children = new Set();
   db.exec("begin immediate");
   try {
     ownerView(db);
@@ -345,11 +380,25 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
       const distinct = new Set(p.distinctFrom ?? []);
       const forms = variants(p, display);
       const marks = forms.map(() => "?").join(",");
-      const twins = [
-        ...sql(
+      const found = new Map(
+        sql(
           `select id,facts from people where normalized in (${marks}) and id<>?`,
-        ).all(...forms, id),
-      ].filter(
+        )
+          .all(...forms, id)
+          .map((o) => [o.id, o]),
+      );
+      const facts$of = sql("select id,facts from people where id=?");
+      for (const k of new Set(
+        [display, ...forms, p.maiden && p.given ? p.given + " " + p.maiden : ""]
+          .filter(Boolean)
+          .map(nameKey),
+      ))
+        for (const other of byName.get(k) ?? [])
+          if (other !== id && !found.has(other)) {
+            const o = facts$of.get(other);
+            if (o) found.set(other, o);
+          }
+      const twins = [...found.values()].filter(
         (o) =>
           !distinct.has(o.id) &&
           compatible(span(merged), span(JSON.parse(o.facts))),
@@ -359,6 +408,7 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
       const source = "lignees:" + id + "@" + hash(display + facts$);
       const basis = localBasis(merged, new Date(now));
       keys.set(p.key ?? String(n + 1), id);
+      index(id, display);
       // Added facts never remove a basis: a public card never goes back.
       // Everyone is a card in the one base. The owner's local site shows all
       // of them; a lock only hides a card from public editions (publish.mjs).
@@ -430,6 +480,7 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
         role = null;
       if (kind === "parent") {
         [a, b] = [ref(l.parent), ref(l.child)];
+        children.add(b);
         if (l.role !== undefined && !["father", "mother"].includes(l.role))
           throw Error("Rôle attendu father ou mother · " + field);
         role = l.role ?? null;
@@ -487,6 +538,17 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
         );
         report.lockedLinks++;
       }
+    }
+    // A child with more than two parents, or two fathers or two mothers,
+    // is usually a duplicate parent: say so in the report.
+    report.warnings = [];
+    for (const { b, n, roles } of sql(
+      `select b,count(*) n,group_concat(coalesce(role,'')) roles from links
+       where kind='parent' and b in (select value from json_each(?)) group by b`,
+    ).all(JSON.stringify([...keys.values(), ...children]))) {
+      const r = roles.split(",").filter(Boolean);
+      if (n > 2 || new Set(r).size < r.length)
+        report.warnings.push({ child: b, parents: n });
     }
     settle(db);
     // The family file now lives in the atlas: the reader stops overlaying it.
@@ -703,6 +765,58 @@ export function demoteFact(
     throw e;
   }
 }
+// Correct the name of a card (a misread surname). The former reading stays
+// on the card as « Autre graphie ».
+export function renameCard(db, id, name, { apply = false } = {}) {
+  if (!localId.test(id)) throw Error("Identifiant local attendu");
+  const clean = text(name, 160, "nom");
+  if (!clean) throw Error("Nom requis");
+  db.exec("begin immediate");
+  try {
+    const p = db
+      .prepare("select name,birth,death,facts from people where id=?")
+      .get(id);
+    if (!p) throw Error("Fiche introuvable");
+    const facts = JSON.parse(p.facts);
+    const alias = {
+      kind: "alias",
+      label: KINDS.alias,
+      rank: "normal",
+      confidence: "probable",
+      citations: [],
+      value: p.name,
+    };
+    alias.source = "lignees:" + id + "#" + hash(key(alias));
+    if (!facts.some((f) => key(f) === key(alias))) facts.push(alias);
+    const facts$ = JSON.stringify(facts);
+    const source = "lignees:" + id + "@" + hash(clean + facts$);
+    const normalized = normalize(clean);
+    db.prepare(
+      "update people set name=?,normalized=?,fingerprint=?,facts=?,source=? where id=?",
+    ).run(
+      clean,
+      normalized,
+      normalized + "|" + (p.birth || p.death || ""),
+      facts$,
+      source,
+      id,
+    );
+    db.prepare("update visibility_proofs set source=? where id=?").run(
+      source,
+      id,
+    );
+    db.prepare("update protected_people set source=? where id=?").run(
+      source,
+      id,
+    );
+    db.prepare("insert into changes(id) values(?)").run(id);
+    db.exec(apply ? "commit" : "rollback");
+    return { from: p.name, to: clean, applied: apply };
+  } catch (e) {
+    db.exec("rollback");
+    throw e;
+  }
+}
 export function mergeCards(
   db,
   keep,
@@ -822,6 +936,19 @@ export function testimonyLinks(db) {
 if (
   process.argv[1] &&
   pathToFileURL(process.argv[1]).href === import.meta.url &&
+  process.argv[3] === "--renommer"
+) {
+  const [, , file, , id, name, flag] = process.argv;
+  const db = new DatabaseSync(file);
+  try {
+    db.exec("pragma busy_timeout=10000;pragma foreign_keys=on");
+    console.log(renameCard(db, id, name, { apply: flag === "--apply" }));
+  } finally {
+    db.close();
+  }
+} else if (
+  process.argv[1] &&
+  pathToFileURL(process.argv[1]).href === import.meta.url &&
   process.argv[3] === "--retrograder-fait"
 ) {
   const [, , file, , id, kind, date, ...rest] = process.argv;
@@ -900,6 +1027,8 @@ if (
       console.log(
         `Doublon possible · ${d.name} (${d.id}) ~ ${d.candidates.join(", ")}`,
       );
+    for (const w of r.warnings ?? [])
+      console.log(`Parents en trop · ${w.child} a ${w.parents} parents`);
   } finally {
     db.close();
   }
