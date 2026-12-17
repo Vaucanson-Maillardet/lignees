@@ -13,6 +13,13 @@ node live/deceased.mjs BASE_LOCALE lot.json          # contrôle, rien n’est �
 node live/deceased.mjs BASE_LOCALE lot.json --apply  # écriture en une transaction
 ```
 
+Un lien déjà dans la base et relu dans un autre lot n’est plus ignoré : la nouvelle source s’ajoute à ses preuves et sa confiance monte (probable → prouvé avec un acte), jamais ne descend. Le rapport affiche « Lien relevé ». Pour retrouver les liens qu’une version précédente a laissés trop bas :
+
+```sh
+node live/deceased.mjs BASE_LOCALE --liens-a-relever lot-1.json lot-2.json …  # liste, rien n’est écrit
+node live/deceased.mjs BASE_LOCALE lot-1.json --apply                          # relève les liens de ce lot
+```
+
 ```json
 {
   "agent": "agent:recherche-lorme",

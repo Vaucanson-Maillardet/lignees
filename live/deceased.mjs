@@ -284,6 +284,8 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
     existing: [],
     links: 0,
     lockedLinks: 0,
+    // Links already known whose level rose with this lot.
+    raised: [],
   };
   initLocal(db);
   const sql = (q) => db.prepare(q);
@@ -515,26 +517,44 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
         )
           report.lockedLinks++;
         else report.links++;
-        sql(
-          "insert into links values(?,?,?,?,?,json_array(json(?))) on conflict(a,b,kind) do update set role=coalesce(links.role,excluded.role), evidence=case when instr(links.evidence,?) then links.evidence else json_insert(links.evidence,'$[#]',json(?)) end",
-        ).run(
-          a,
-          b,
-          kind,
-          role,
-          url,
-          JSON.stringify(evidence),
-          url,
-          JSON.stringify(evidence),
-        );
+        const prior = sql(
+          "select role,evidence from links where a=? and b=? and kind=?",
+        ).get(a, b, kind);
+        if (prior) {
+          // The same relation read again in another document: keep the new
+          // proof and raise the level instead of ignoring it.
+          const m = mergeEvidence(prior.evidence, [evidence]);
+          if (m.changed || (role && !prior.role))
+            sql(
+              "update links set role=coalesce(role,?),evidence=? where a=? and b=? and kind=?",
+            ).run(role, m.evidence, a, b, kind);
+          if (m.raised) report.raised.push({ a, b, kind, ...m.raised });
+        } else
+          sql("insert into links values(?,?,?,?,?,json_array(json(?)))").run(
+            a,
+            b,
+            kind,
+            role,
+            url,
+            JSON.stringify(evidence),
+          );
       } else {
+        const pending = sql(
+          "select role,evidence from edges where source=?",
+        ).get(url);
+        let stored = JSON.stringify(evidence);
+        if (pending?.evidence) {
+          const m = mergeEvidence("[" + pending.evidence + "]", [evidence]);
+          stored = JSON.stringify(JSON.parse(m.evidence)[0]);
+          if (m.raised) report.raised.push({ a, b, kind, ...m.raised });
+        }
         sql("insert or replace into edges values(?,?,?,?,?,?)").run(
           a,
           b,
           kind,
-          role,
+          role ?? pending?.role ?? null,
           url,
-          JSON.stringify(evidence),
+          stored,
         );
         report.lockedLinks++;
       }
@@ -604,6 +624,47 @@ export function ownerView(db) {
   }
   settle(db);
 }
+// Strongest level among the local proofs of a link (Wikidata claims carry none).
+const levelOf = (list) =>
+  list
+    .map((e) => CONFIDENCE.indexOf(e.confidence))
+    .filter((i) => i >= 0)
+    .sort((x, y) => x - y)
+    .map((i) => CONFIDENCE[i])[0];
+// Two documents may prove the same relation. Every citation is kept and the
+// level only goes up: a new proof is never dropped because the link exists.
+export function mergeEvidence(stored, entries) {
+  const list = JSON.parse(stored || "[]");
+  const before = JSON.stringify(list);
+  const from = levelOf(list);
+  for (const e of entries) {
+    const old = list.find((x) => x.source === e.source);
+    if (!old) {
+      list.push(e);
+      continue;
+    }
+    const seen = new Set((old.citations ?? []).map((c) => JSON.stringify(c)));
+    for (const c of e.citations ?? [])
+      if (!seen.has(JSON.stringify(c))) {
+        seen.add(JSON.stringify(c));
+        (old.citations ??= []).push(c);
+      }
+    const rank = (c) => {
+      const i = CONFIDENCE.indexOf(c);
+      return i < 0 ? CONFIDENCE.length : i;
+    };
+    if (e.confidence && rank(e.confidence) < rank(old.confidence))
+      old.confidence = e.confidence;
+    if (!old.date && e.date) old.date = e.date;
+  }
+  const to = levelOf(list);
+  const evidence = JSON.stringify(list);
+  return {
+    evidence,
+    changed: evidence !== before,
+    raised: from && to && from !== to ? { from, to } : null,
+  };
+}
 // A pending local link becomes a relation once both cards exist.
 export function settle(db) {
   for (const e of db
@@ -611,9 +672,24 @@ export function settle(db) {
       "select e.* from edges e join people x on x.id=e.a join people y on y.id=e.b where e.source like 'lignees:%'",
     )
     .all()) {
-    db.prepare(
-      "insert into links values(?,?,?,?,?,json_array(json(?))) on conflict(a,b,kind) do nothing",
-    ).run(e.a, e.b, e.kind, e.role, e.source, e.evidence);
+    const prior = db
+      .prepare("select evidence from links where a=? and b=? and kind=?")
+      .get(e.a, e.b, e.kind);
+    if (prior) {
+      const m = mergeEvidence(prior.evidence, [JSON.parse(e.evidence)]);
+      if (m.changed)
+        db.prepare(
+          "update links set role=coalesce(role,?),evidence=? where a=? and b=? and kind=?",
+        ).run(e.role, m.evidence, e.a, e.b, e.kind);
+    } else
+      db.prepare("insert into links values(?,?,?,?,?,json_array(json(?)))").run(
+        e.a,
+        e.b,
+        e.kind,
+        e.role,
+        e.source,
+        e.evidence,
+      );
     db.prepare("delete from edges where source=?").run(e.source);
   }
 }
@@ -856,9 +932,18 @@ export function mergeCards(
           db
             .prepare("select 1 from links where a=? and b=? and kind=?")
             .get(x, y, l.kind);
-        if (exists)
+        if (exists) {
+          // Keep the dropped card's proofs on the surviving link.
+          const kept = db
+            .prepare("select evidence from links where a=? and b=? and kind=?")
+            .get(x, y, l.kind);
+          const m = mergeEvidence(kept.evidence, JSON.parse(l.evidence));
+          if (m.changed)
+            db.prepare(
+              "update links set evidence=? where a=? and b=? and kind=?",
+            ).run(m.evidence, x, y, l.kind);
           db.prepare(`delete from ${table} where rowid=?`).run(l.rowid);
-        else
+        } else
           db.prepare(`update ${table} set a=?,b=? where rowid=?`).run(
             x,
             y,
@@ -933,7 +1018,6 @@ export function testimonyLinks(db) {
   return [...urls];
 }
 
-
 // The owner's own card: the reader opens the tree there, on this computer only.
 // Never copied to a public edition (publish.mjs rebuilds its meta table).
 export function setOwnerCard(db, id, { apply = false } = {}) {
@@ -943,7 +1027,10 @@ export function setOwnerCard(db, id, { apply = false } = {}) {
     db.prepare(
       "insert into meta(key,value) values('owner_card',?) on conflict(key) do update set value=excluded.value",
     ).run(id);
-  return (apply ? "Fiche d'accueil" : "Contrôle sans écriture") + ` · ${row.name} (${id})`;
+  return (
+    (apply ? "Fiche d'accueil" : "Contrôle sans écriture") +
+    ` · ${row.name} (${id})`
+  );
 }
 
 if (
@@ -1017,6 +1104,29 @@ if (
 } else if (
   process.argv[1] &&
   pathToFileURL(process.argv[1]).href === import.meta.url &&
+  process.argv[3] === "--liens-a-relever"
+) {
+  // Links an earlier version left at a lower level although a lot proved
+  // them: each lot is replayed without writing, and the links it would
+  // raise are listed. Re-apply the lot with --apply to raise them.
+  const [, , file, , ...lots] = process.argv;
+  if (!lots.length)
+    throw Error("node live/deceased.mjs BASE --liens-a-relever LOT.json…");
+  const db = new DatabaseSync(file);
+  try {
+    db.exec("pragma busy_timeout=10000;pragma foreign_keys=on");
+    for (const f of lots) {
+      const r = importLot(db, JSON.parse(readFileSync(f, "utf8")));
+      console.log(`${f} · ${r.raised.length} liens à relever`);
+      for (const l of r.raised)
+        console.log(`  ${l.a} ${l.kind} ${l.b} : ${l.from} → ${l.to}`);
+    }
+  } finally {
+    db.close();
+  }
+} else if (
+  process.argv[1] &&
+  pathToFileURL(process.argv[1]).href === import.meta.url &&
   process.argv[3] === "--retirer-lien"
 ) {
   const [, , file, , url, ...rest] = process.argv;
@@ -1055,6 +1165,10 @@ if (
       );
     for (const w of r.warnings ?? [])
       console.log(`Parents en trop · ${w.child} a ${w.parents} parents`);
+    for (const l of r.raised)
+      console.log(
+        `Lien relevé · ${l.a} ${l.kind} ${l.b} : ${l.from} → ${l.to}`,
+      );
   } finally {
     db.close();
   }
