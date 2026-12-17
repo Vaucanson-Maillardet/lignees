@@ -812,6 +812,29 @@ function familyControls() {
     }
   };
   const poll = setInterval(verify, 15000);
+  // Live family: an agent write changes the encrypted file. Reload it while
+  // keeping the selected person, so a spectator sees the tree grow.
+  const watchFamily = async () => {
+    if (!familyOpen || document.hidden || dialog.open || loading) return;
+    const next = await fetch("/api/family", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+    // After a reader restart with new code, the hot swap below skips an open
+    // family: reload instead, so the page switches to the new version alone.
+    const ui = await fetch("/api/ui", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+    familyUI ??= ui?.version;
+    const changed =
+      (next && vault && next.rev !== vault.rev) ||
+      (ui?.version && familyUI && ui.version !== familyUI);
+    if (!changed) return;
+    if (selected) sessionStorage.setItem("lignees-reselect", selected);
+    location.reload();
+  };
+  let familyUI;
+  const familyPoll = setInterval(watchFamily, 5000);
+  lifecycle.signal.addEventListener("abort", () => clearInterval(familyPoll));
   const rateTimer=setInterval(()=>{if(stats && familyMember(selected)) familyRate()},3000);
   window.addEventListener("focus", verify, { signal: lifecycle.signal });
   lifecycle.signal.addEventListener("abort", () => {

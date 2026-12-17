@@ -1393,8 +1393,10 @@ export async function liveServer(
       }
       if (route === "/api/family") {
         if (edition) return send(200, "null");
-        const family = await readFile(filename + ".family.enc", "utf8")
-          .catch(e => { if (e.code !== "ENOENT") throw e; });
+        const [family, info] = await Promise.all([
+          readFile(filename + ".family.enc", "utf8"),
+          stat(filename + ".family.enc"),
+        ]).catch(e => { if (e.code !== "ENOENT") throw e; return []; });
         if (!family) return send(200, "null");
         const { count, links, iv, box } = JSON.parse(family);
         if (!Number.isInteger(count) || count < 1 || count > 10000 ||
@@ -1403,7 +1405,8 @@ export async function liveServer(
               edge[0] >= count || edge[1] >= count || edge[2] > 5) ||
             ![iv,box].every(v => typeof v === "string" && /^[A-Za-z0-9+/]+=*$/.test(v)))
           return send(500, "null");
-        return send(200, JSON.stringify({ count, links }));
+        // rev lets an open page notice an agent write and reload the family.
+        return send(200, JSON.stringify({ count, links, rev: Math.floor(info.mtimeMs) }));
       }
       if (route === "/layout.wasm") {
         const bytes = layout;

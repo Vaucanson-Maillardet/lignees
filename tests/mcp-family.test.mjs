@@ -65,6 +65,12 @@ test(
     });
     const port = server.address().port;
     assert.ok(fs.existsSync(join(dir, "agent.jeton")));
+    // An open page compares rev to notice agent writes on disk.
+    const public1 = await (
+      await fetch("http://127.0.0.1:" + port + "/api/family")
+    ).json();
+    assert.equal(public1.count, 2);
+    assert.ok(Number.isInteger(public1.rev) && public1.rev > 0);
     // Without the token, the edit route stays closed.
     const anonymous = await fetch(
       "http://127.0.0.1:" + port + "/api/account/family",
