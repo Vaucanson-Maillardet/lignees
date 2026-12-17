@@ -28,6 +28,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run lint
       - run: npm run check
+      - run: npm run validate
       - if: matrix.os == 'ubuntu-latest' && matrix.node == 24
         run: |
           npm run build:native

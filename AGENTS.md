@@ -1,6 +1,6 @@
 # Contribuer à Lignées avec un agent
 
-Avant de créer ou compléter une fiche, appliquer le [guide de saisie des personnes et des relations](docs/saisie.md).
+Avant de créer ou compléter une fiche, appliquer le [guide de saisie des personnes et des relations](docs/saisie.md), les [règles de recherche](docs/recherche.md) et les [règles obligatoires de contribution](CONTRIBUTING.md#règles-obligatoires). Signer chaque commit avec `git commit -s`.
 
 Pour reprendre les pistes publiques, suivre la [campagne active](campagnes/atlas-167a941cfe11/README.md). Vérifier la réservation sur la branche principale. Ne pas traiter un autre lot ni changer de source sans coordination. Les tests utilisent exclusivement des données fictives.
 
@@ -11,7 +11,7 @@ Lire et appliquer la [stratégie d’exploration et les limites de charge](docs/
 Ce dépôt public contient le code et une démonstration fictive. Pour les essais, travailler avec les données fictives de `examples/` ou des jeux synthétiques. Pour une campagne autorisée, utiliser la copie publique hors du dépôt. Ne publier aucune identité réelle, adresse, relation, capture privée, archive ou URL sociale personnelle dans les tests, journaux, issues, commits ou PR.
 
 1. Lire [l’architecture](docs/architecture.md) et [les règles de preuve](docs/contributions.md).
-2. Installer avec `npm ci --ignore-scripts`. Préserver le fichier de verrouillage et les versions exactes. Exécuter `npm run lint` et `npm run check`. Vérifier une modification visuelle avec `npm run test:ui` sur Chromium installé.
+2. Installer avec `npm ci --ignore-scripts`. Préserver le fichier de verrouillage et les versions exactes. Exécuter `npm run lint`, `npm run check` et `npm run validate`. Vérifier une modification visuelle avec `npm run test:ui` sur Chromium installé.
 3. Écrire un test sur données synthétiques pour chaque évolution du modèle. Modifier le plus court chemin dans `engine/path.wat` et les calculs de placement, de réseau et de parenté dans `engine/layout.rs`. Après tout changement Rust, régénérer le module avec `npm run build:engine`. Conserver les tests de comparaison avec l’algorithme de référence.
 4. Filtrer les données dans `core/projection.mjs` avant la génération du lecteur. Toute donnée envoyée au navigateur doit être considérée comme lisible. Vérifier le HTML brut.
 5. Conserver les propositions en lecture seule. Ne jamais fusionner des identités ni valider une filiation automatiquement. Documenter les limites et tests réellement exécutés dans la PR.

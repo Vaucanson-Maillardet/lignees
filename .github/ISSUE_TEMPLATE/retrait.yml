@@ -1,0 +1,24 @@
+name: Demander un retrait
+description: Demander le masquage ou le retrait d’une fiche, sans donnée personnelle.
+title: "[Retrait] "
+labels: [retrait]
+body:
+  - type: markdown
+    attributes:
+      value: Ce ticket est public. N’écrivez ni nom, ni date, ni lieu, ni motif. Pour donner des détails, suivez la procédure de retrait (docs/retrait.md).
+  - type: input
+    id: fiche
+    attributes:
+      label: Identifiant de la fiche
+    validations:
+      required: true
+  - type: dropdown
+    id: demande
+    attributes:
+      label: Demande
+      options:
+        - Masquer sous cadenas
+        - Retirer la fiche
+        - Corriger une information
+    validations:
+      required: true
