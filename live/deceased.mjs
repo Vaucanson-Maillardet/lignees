@@ -630,6 +630,103 @@ export function withdrawLink(
   return report;
 }
 
+// Merge two local cards of the same person, only on the owner's decision
+// (never automatically). The kept card receives the facts, the relations
+// and an alias for the removed identifier.
+export function mergeCards(
+  db,
+  keep,
+  drop,
+  { apply = false, now = Date.now() } = {},
+) {
+  if (!localId.test(keep) || !localId.test(drop) || keep === drop)
+    throw Error("Deux identifiants locaux différents attendus");
+  initLocal(db);
+  const report = { facts: 0, links: 0, applied: apply };
+  db.exec("begin immediate");
+  try {
+    const a = db.prepare("select name,facts from people where id=?").get(keep);
+    const b = db.prepare("select facts from people where id=?").get(drop);
+    if (!a || !b) throw Error("Fiche introuvable");
+    const merged = JSON.parse(a.facts);
+    const seen = new Set(merged.map(key));
+    for (const f of JSON.parse(b.facts))
+      if (!seen.has(key(f))) {
+        seen.add(key(f));
+        merged.push({ ...f, source: "lignees:" + keep + "#" + hash(key(f)) });
+        report.facts++;
+      }
+    for (const table of ["links", "edges"])
+      for (const l of db
+        .prepare(`select rowid,* from ${table} where a=? or b=?`)
+        .all(drop, drop)) {
+        let x = l.a === drop ? keep : l.a,
+          y = l.b === drop ? keep : l.b;
+        if (x === y) {
+          db.prepare(`delete from ${table} where rowid=?`).run(l.rowid);
+          continue;
+        }
+        if (l.kind !== "parent" && x > y) [x, y] = [y, x];
+        const exists =
+          table === "links" &&
+          db
+            .prepare("select 1 from links where a=? and b=? and kind=?")
+            .get(x, y, l.kind);
+        if (exists)
+          db.prepare(`delete from ${table} where rowid=?`).run(l.rowid);
+        else
+          db.prepare(`update ${table} set a=?,b=? where rowid=?`).run(
+            x,
+            y,
+            l.rowid,
+          );
+        report.links++;
+      }
+    const facts$ = JSON.stringify(merged);
+    const source = "lignees:" + keep + "@" + hash(a.name + facts$);
+    const birth = best(merged, "birth") ?? null,
+      death = best(merged, "death") ?? null;
+    const normalized = normalize(a.name);
+    db.prepare(
+      "update people set facts=?,source=?,birth=?,death=?,fingerprint=? where id=?",
+    ).run(
+      facts$,
+      source,
+      birth,
+      death,
+      normalized + "|" + (birth || death || ""),
+      keep,
+    );
+    for (const t of ["visibility_proofs", "protected_people", "review"])
+      db.prepare(`delete from ${t} where id in (?,?)`).run(keep, drop);
+    db.prepare("delete from people where id=?").run(drop);
+    db.prepare("insert or replace into aliases(alias,id) values(?,?)").run(
+      drop,
+      keep,
+    );
+    const basis = localBasis(merged, new Date(now));
+    if (basis)
+      db.prepare(
+        "insert into visibility_proofs(id,source,basis) values(?,?,?)",
+      ).run(keep, source, basis);
+    else
+      db.prepare("insert into protected_people(id,source) values(?,?)").run(
+        keep,
+        source,
+      );
+    db.prepare("insert into changes(id) values(?)").run(keep);
+    db.prepare("insert into local_log(agent,id,action) values(?,?,?)").run(
+      "proprietaire",
+      keep,
+      "fusion de " + drop,
+    );
+    db.exec(apply ? "commit" : "rollback");
+  } catch (e) {
+    db.exec("rollback");
+    throw e;
+  }
+  return report;
+}
 // Earlier migrations kept a link on testimonies. List them, so each one
 // can be withdrawn with withdrawLink.
 export function testimonyLinks(db) {
@@ -653,6 +750,19 @@ export function testimonyLinks(db) {
 }
 
 if (
+  process.argv[1] &&
+  pathToFileURL(process.argv[1]).href === import.meta.url &&
+  process.argv[3] === "--fusionner"
+) {
+  const [, , file, , keep, drop, flag] = process.argv;
+  const db = new DatabaseSync(file);
+  try {
+    db.exec("pragma busy_timeout=10000;pragma foreign_keys=on");
+    console.log(mergeCards(db, keep, drop, { apply: flag === "--apply" }));
+  } finally {
+    db.close();
+  }
+} else if (
   process.argv[1] &&
   pathToFileURL(process.argv[1]).href === import.meta.url &&
   process.argv[3] === "--liens-temoignages"
