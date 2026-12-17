@@ -426,6 +426,10 @@ dialog .route {
     font-size: 12px;
   }
 }
+#stage.moving {
+  transform-origin: 0 0;
+  will-change: transform;
+}
 #stage.dragging {
   cursor: grabbing;
 }

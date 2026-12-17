@@ -1966,7 +1966,8 @@ function draw() {
       if (gestureBase) {
         gestureBase = null;
         clearTimeout(settleTimer);
-        stage.removeAttribute("viewBox");
+        stage.style.transform = "";
+        stage.classList.remove("moving");
       }
       width = workspace.clientWidth;
       height = workspace.clientHeight;
@@ -2031,15 +2032,14 @@ function cameraFrame() {
   const scale = ring ? pos.ring || 1 : pos.k;
   const r = gestureBase.k / scale;
   const midY = ring ? (height - 44) / 2 : height / 2;
-  stage.setAttribute(
-    "viewBox",
-    [
-      width / 2 + gestureBase.x - (width / 2 + pos.x) * r,
-      midY + gestureBase.y - (midY + pos.y) * r,
-      width * r,
-      height * r,
-    ].join(" "),
-  );
+  // Move the last drawing as one composited layer. Rebuilding or repainting
+  // thousands of SVG elements on each pointer event made large trees stutter.
+  const left = width / 2 + gestureBase.x - (width / 2 + pos.x) * r,
+    top = midY + gestureBase.y - (midY + pos.y) * r;
+  gestureBase.view = { x: left, y: top, r };
+  stage.classList.add("moving");
+  stage.style.transform =
+    "translate(" + -left / r + "px," + -top / r + "px) scale(" + 1 / r + ")";
   stage.dataset.zoom = pos.k;
   stage.dataset.x = pos.x;
   stage.dataset.y = pos.y;
@@ -2116,7 +2116,7 @@ stage.onpointerup = stage.onpointercancel = () => {
 stage.onwheel = (e) => {
   e.preventDefault();
   follow(false);
-  const b = stage.getBoundingClientRect();
+  const b = workspace.getBoundingClientRect();
   const px = e.clientX - b.left,
     py = e.clientY - b.top;
   if (tab === "circle" && pos.k === 1) {
@@ -2130,7 +2130,7 @@ stage.onwheel = (e) => {
       );
     if (next > 2.5) {
       const ratio = gestureBase ? gestureBase.k / old : 1;
-      const box = stage.viewBox.baseVal;
+      const box = gestureBase?.view || { x: 0, y: 0 };
       const x = px * ratio + box.x,
         y = py * ratio + box.y;
       let nearest = null,
