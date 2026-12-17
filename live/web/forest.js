@@ -290,7 +290,8 @@ function routeOverview(nodes, links, focus = null, ranges = null) {
     branches = new Map(),
     shown = new Set(),
     skipped = new Map();
-  const segmentGroups = [],
+  const segmentRows = new Map(),
+    tallSegments = [],
     lines = [];
   const partners = (e) => e.kind === "spouse" || e.kind === "divorce";
   const idsOf = (e) => [e.from, e.to];
@@ -383,7 +384,18 @@ function routeOverview(nodes, links, focus = null, ranges = null) {
     for (const rect of segments) {
       const [l, t, r, d] = rect;
       placed(l, r, t, d, rect);
-      if (focus) segmentGroups.push(rect);
+      if (focus) {
+        // Bucket by height so a sibling bar only scans its own row.
+        const first = Math.floor((t - 10) / 100),
+          last = Math.floor((d + 10) / 100);
+        if (last - first > 64) tallSegments.push(rect);
+        else
+          for (let k = first; k <= last; k++) {
+            const band = segmentRows.get(k);
+            if (band) band.push(rect);
+            else segmentRows.set(k, [rect]);
+          }
+      }
       if (ranges) {
         left = Math.min(left, l);
         right = Math.max(right, r);
@@ -496,7 +508,10 @@ function routeOverview(nodes, links, focus = null, ranges = null) {
       const y = a.y + offset;
       let min = -Infinity,
         max = Infinity;
-      for (const [l, t, r, d] of segmentGroups) {
+      for (const [l, t, r, d] of [
+        ...(segmentRows.get(Math.floor(y / 100)) || []),
+        ...tallSegments,
+      ]) {
         if (t > y + 10 || d < y - 10) continue;
         if (r < cx) min = Math.max(min, r + 10);
         else if (l > cx) max = Math.min(max, l - 10);
@@ -509,7 +524,7 @@ function routeOverview(nodes, links, focus = null, ranges = null) {
         (c) =>
           c.x > min &&
           c.x < max &&
-          !segmentGroups.some(
+          !placed(c.x - 10, c.x + 10, y - 10, c.y - 10).some(
             ([l, t, r, d]) =>
               l - 10 <= c.x && r + 10 >= c.x && d >= y - 10 && t < c.y - 10,
           ),
@@ -994,14 +1009,15 @@ function forestLayout(model, anchorFamily = false, overview = false) {
       const twin = neighbors[i].find((e) => e.kind === "twin");
       return twin && birth(other(twin, i));
     }
+    // Sorting compares the same people many times. Parse each date once.
+    const years = new Float64Array(members.length),
+      padded = members.map((_, i) => {
+        const a = age(i);
+        years[i] = Number(a.match(/^-?\d+/)[0]);
+        return a.padEnd(10, "9");
+      });
     function byAge(i, j) {
-      const a = age(i),
-        b = age(j);
-      return (
-        Number(a.match(/^-?\d+/)[0]) - Number(b.match(/^-?\d+/)[0]) ||
-        a.padEnd(10, "9").localeCompare(b.padEnd(10, "9")) ||
-        i - j
-      );
+      return years[i] - years[j] || padded[i].localeCompare(padded[j]) || i - j;
     }
     const geo = familyGeometry({
       people: members.map((p, id) => ({ id })),
@@ -2879,13 +2895,11 @@ function compactDescendants(id, people, edges, core, spouse) {
   }
   const svg = routeOverview(nodes, rendered, id);
   if (!clearDrawing({ nodes, svg })) return;
+  const drawn = new Set(rendered);
   const seen = new Set([id]);
   for (const p of seen)
     for (const e of edges.get(p)) {
-      if (
-        !rendered.includes(e) ||
-        (!isParent(e) && !spouse(e) && e.kind !== "sibling")
-      )
+      if (!drawn.has(e) || (!isParent(e) && !spouse(e) && e.kind !== "sibling"))
         continue;
       const q = e.from === p ? e.to : e.from;
       if (!at.get(p).p.hiddenIds?.includes(q)) seen.add(q);
@@ -2902,7 +2916,7 @@ function compactDescendants(id, people, edges, core, spouse) {
   const deferred = links.filter(
     (e) =>
       isParent(e) &&
-      (!rendered.includes(e) || at.get(e.from).p.hiddenIds?.includes(e.to)),
+      (!drawn.has(e) || at.get(e.from).p.hiddenIds?.includes(e.to)),
   );
   return {
     components: [
