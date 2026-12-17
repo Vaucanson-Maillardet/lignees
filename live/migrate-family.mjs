@@ -9,6 +9,8 @@ import { importLot } from "./deceased.mjs";
 
 const KINDS = ["parent", "sibling", "partner", "spouse", "twin"];
 const DATE = /^\d{4}(-\d\d(-\d\d)?)?$/;
+// Only entries written from a typed source count. A research note (a lead,
+// an identity to check) never proves anything and is never cited.
 const levelOf = (ref = "") =>
   ref.startsWith("Source primaire")
     ? "primaire"
@@ -16,7 +18,9 @@ const levelOf = (ref = "") =>
       ? "secondaire"
       : ref.startsWith("Indice")
         ? "indice"
-        : "témoignage";
+        : ref.startsWith("Témoignage")
+          ? "témoignage"
+          : null;
 
 export function familyToLot(
   { rows, links },
@@ -28,6 +32,7 @@ export function familyToLot(
     for (const [j, x] of (r.research ?? []).entries()) {
       const id = "r" + i + "_" + j;
       const level = levelOf(x.ref);
+      if (!level) continue;
       sources[id] = {
         migrated: true,
         level,
@@ -117,6 +122,37 @@ export function familyToLot(
         sources: src,
       });
   }
+  // Kin deduced in the family file (« parent commun supposé ») become
+  // probable links marked as deduced, never attested ones.
+  for (const [b, r] of rows.entries())
+    for (const { from: a, kind } of r.deductions ?? []) {
+      if (!Number.isInteger(a) || !rows[a] || a === b) continue;
+      if (!["parent", "sibling", "spouse"].includes(kind)) continue;
+      const src = "d" + b;
+      sources[src] ??= {
+        migrated: true,
+        level: "témoignage",
+        label: "Lien déduit dans l’arbre familial · à confirmer",
+      };
+      out.push(
+        kind === "parent"
+          ? {
+              kind,
+              parent: "f" + a,
+              child: "f" + b,
+              ...(rows[a].role ? { role: rows[a].role } : {}),
+              confidence: "probable",
+              sources: [src],
+            }
+          : {
+              kind,
+              a: "f" + a,
+              b: "f" + b,
+              confidence: "probable",
+              sources: [src],
+            },
+      );
+    }
   return { agent, familyMigration: true, sources, people, links: out };
 }
 

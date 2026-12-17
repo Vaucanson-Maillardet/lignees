@@ -357,3 +357,64 @@ test("Une fois la famille dans l'atlas, le lecteur ne la superpose plus", async 
     }),
   );
 });
+
+test("Une note de recherche n'est jamais citée, un lien se retire partout", async () => {
+  const { familyToLot } = await import("../live/migrate-family.mjs");
+  const { withdrawLink, testimonyLinks } = await import("../live/deceased.mjs");
+  const rows = [
+    {
+      name: "Alex Fictif",
+      birth: "1990",
+      research: [
+        {
+          ref: "Témoignage de Quelqu’un · pièce à trouver",
+          title: "Témoignage",
+        },
+        {
+          ref: "Piste professionnelle · identité à vérifier",
+          url: "https://example.org/piste",
+        },
+      ],
+    },
+    {
+      name: "Sam Fictif",
+      birth: "1992",
+      deductions: [{ from: 0, kind: "sibling", reason: "x" }],
+    },
+  ];
+  const converted = familyToLot({ rows, links: [] });
+  assert.ok(!JSON.stringify(converted).includes("example.org/piste"));
+  assert.equal(converted.links.length, 1);
+  const db = init(":memory:");
+  const bad = lot();
+  bad.sources.w = {
+    type: "web",
+    url: "https://example.org/erreur",
+    consulted: "2026-12-01",
+  };
+  bad.people[0].birth.sources.push("w");
+  bad.links[0].sources.push("w");
+  importLot(db, bad, { apply: true, now });
+  const r = withdrawLink(db, "https://example.org/erreur", {
+    apply: true,
+    now,
+  });
+  assert.equal(r.people, 1);
+  assert.equal(r.links, 1);
+  const all = JSON.stringify([
+    db.prepare("select * from people").all(),
+    db.prepare("select * from links").all(),
+    db.prepare("select * from local_sources").all(),
+  ]);
+  assert.ok(!all.includes("example.org/erreur"));
+  assert.equal(visibility(db, excluded(db)).size, 2);
+  db.prepare("update people set facts=? where name='Paul Lorme'").run(
+    JSON.stringify([
+      {
+        kind: "mention",
+        citations: [{ type: "temoignage", url: "https://example.org/t" }],
+      },
+    ]),
+  );
+  assert.deepEqual(testimonyLinks(db), ["https://example.org/t"]);
+});
