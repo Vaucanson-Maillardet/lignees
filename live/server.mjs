@@ -500,6 +500,11 @@ function reader(db, wasm, addresses, module) {
       duplicates: Number(meta.duplicates || 0),
       queue: count("queue WHERE state='pending'"),
       last:
+        // A card written by a research agent is the newest arrival, even
+        // while an ordered Wikidata walk is running.
+        sql(
+          "SELECT p.id,p.name FROM (SELECT id FROM changes ORDER BY seq DESC LIMIT 1) c JOIN people p ON p.id=c.id WHERE p.id LIKE 'L%'",
+        ).get() ||
         (meta.orderedSource &&
           sql(
             "SELECT p.id,p.name FROM visited v JOIN people p ON p.id=v.id WHERE v.source=? ORDER BY v.rowid DESC LIMIT 1",

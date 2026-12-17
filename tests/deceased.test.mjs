@@ -526,3 +526,41 @@ test("Fusionner deux fiches sur décision du propriétaire", async () => {
   );
   assert.equal(visibility(db, excluded(db)).has(keep), true);
 });
+
+test("Le spectateur suit une fiche écrite par un agent", async (t) => {
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { liveServer } = await import("../live/server.mjs");
+  const dir = fs.mkdtempSync(join(tmpdir(), "lignees-"));
+  t.after(() =>
+    fs.rmSync(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    }),
+  );
+  const file = join(dir, "atlas.sqlite");
+  const db = init(file);
+  const { traversal } = await import("../live/traversal.mjs");
+  traversal(db, "wikidata", "x").release();
+  db.exec("insert into meta values('orderedSource','wikidata')");
+  importLot(db, lot(), { apply: true, now });
+  const newest = db
+    .prepare(
+      "select c.id from changes c join people p using(id) order by seq desc limit 1",
+    )
+    .get().id;
+  db.close();
+  const server = await liveServer(file, 900, {});
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const stats = await (
+    await fetch("http://127.0.0.1:" + server.address().port + "/api/stats")
+  ).json();
+  await new Promise((r) => {
+    server.close(r);
+    server.closeAllConnections();
+  });
+  assert.equal(stats.last.id, newest);
+});
