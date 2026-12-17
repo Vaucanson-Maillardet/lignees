@@ -34,6 +34,8 @@ const fields = {
   P1412: ["language", "Langue"],
   P742: ["alias", "Pseudonyme"],
   P509: ["cause", "Cause du décès"],
+  P97: ["title", "Titre"],
+  P1636: ["baptism", "Baptême"],
 };
 const family = {
   P22: ["parent", "father"],

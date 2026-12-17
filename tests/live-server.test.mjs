@@ -159,7 +159,11 @@ test("live · seules les ressources du lecteur public sont accessibles", async (
   );
   assert.match(await (await request("/")).text(), /world-atlas\s+Copyright/);
   assert.ok((await (await request("/world.json")).json()).length > 100);
+  const countries = await (await request("/countries.json")).json();
+  assert.ok(countries.length > 100);
+  assert.ok(countries.every((rings) => rings.every((ring) => ring.length > 2)));
   const stats = await get("stats");
+  assert.equal(stats.agents, 0);
   assert.deepEqual(
     [
       stats.people,

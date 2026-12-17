@@ -156,7 +156,10 @@ test("Identité sans décès, visibilité et dates inconnues", async () => {
       .n,
     0,
   );
-  const person = entry("Q12", { P551: [claim({ id: "Q99" }, "home")] });
+  const person = entry("Q12", {
+    P551: [claim({ id: "Q99" }, "home")],
+    P140: [claim({ id: "Q98" }, "faith")],
+  });
   for (const url of [
     "https://commons.wikimedia.org/wiki/Example",
     "https://fr.wikipedia.org/wiki/Example",

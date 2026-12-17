@@ -26,13 +26,41 @@ const strokes = {
     "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M12 9a3 3 0 1 1-3 3 3 3 0 0 1 3-3",
   close: "M5 5l14 14M5 19 19 5",
   next: "M9 5l7 7-7 7",
+  agent:
+    "M12 3v3M6 6h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM9 11v2M15 11v2M9 16h6",
   spectate: "M2 12Q12 -3 22 12Q12 27 2 12ZM12 9a3 3 0 1 1-3 3 3 3 0 0 1 3-3",
   out: "M11 5H4v15h15v-7M10 14 21 3M14 3h7v7",
   birth:
     "M3 10h18v1a7 6 0 0 1-7 6h-4a7 6 0 0 1-7-6zM3 10V4a6 6 0 0 1 6 6M8 17l-2 3m10-3 2 3M2 19q10 5 20 0",
   death: "M5 18V9a7 7 0 0 1 14 0v9M3 18h18v3H3zM9 10h6M12 7v7",
   pin: "M12 22S4 14 4 10a8 8 0 0 1 16 0c0 4-8 12-8 12M12 7a3 3 0 1 1-3 3 3 3 0 0 1 3-3",
+  given:
+    "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2M9 9a2 2 0 1 1 0 4 2 2 0 0 1 0-4M5.5 16q3.5-4 7 0M15 10h3M15 14h3",
+  birthName: "M4 4h7l9 9-7 7-9-9zM8.5 7a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3",
+  alias:
+    "M5 6h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7l-4 3v-3H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2M8 11.5h8",
+  title: "M3 18h18M4 18 3 8l5 4 4-7 4 7 5-4-1 10",
+  country: "M5 21V4M5 5c4-2.5 7 2.5 12 0v8c-5 2.5-8-2.5-12 0",
+  language:
+    "M12 3a9 9 0 1 1-9 9 9 9 0 0 1 9-9M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18",
+  baptism:
+    "M12 3c3.5 4.3 5.5 7.3 5.5 10.2a5.5 5.5 0 0 1-11 0C6.5 10.3 8.5 7.3 12 3M9.5 14a2.6 2.6 0 0 0 2.5 2.5",
+  spouse: "M12 7a7 7 0 1 1-7 7 7 7 0 0 1 7-7M8.5 5 12 2l3.5 3L12 7z",
+  divorce: "M8 5.5a8 8 0 0 0 0 14M16 5.5a8 8 0 0 1 0 14M13.5 3 11 12h3l-2.5 9",
+  cause: "M3 12h4l2-5 3.5 10 2.5-5h6",
+  education: "M2 9l10-5 10 5-10 5zM6 11.5V16q6 4.8 12 0v-4.5M22 9v5",
+  occupation:
+    "M5 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7M3 13h18",
+  office:
+    "M12 4a5 5 0 1 1-5 5 5 5 0 0 1 5-5M9 13.5 7.5 21l4.5-2.5 4.5 2.5-1.5-7.5",
+  workPlace:
+    "M4 21V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v16M14 10h5a1 1 0 0 1 1 1v10M2 21h20M7.5 8h3M7.5 12h3M7.5 16h3",
+  gnd: "M4 4h16v5H4zM5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4",
+  commons:
+    "M4 8h3l1.5-2.5h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1M12 9.5a3.5 3.5 0 1 1-3.5 3.5 3.5 3.5 0 0 1 3.5-3.5",
 };
+strokes.archive = strokes.gnd;
+strokes.burial = strokes.pin;
 const esc = (s) =>
   String(s ?? "")
     .replaceAll("&", "&amp;")
@@ -409,7 +437,8 @@ async function accountPanel(mode = account.name ? "home" : "login") {
   const google = account.google
     ? btn(
         "google",
-        owner ? "Associer mon compte Google" : "Continuer avec Google",
+        '<svg class="googleMark" viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><path fill="#4285f4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.92c1.7-1.57 2.68-3.88 2.68-6.62z"/><path fill="#34a853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.33-1.58-5.04-3.71H.96v2.33A9 9 0 0 0 9 18z"/><path fill="#fbbc05" d="M3.96 10.71a5.4 5.4 0 0 1 0-3.42V4.96H.96a9 9 0 0 0 0 8.08l3-2.33z"/><path fill="#ea4335" d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.58A9 9 0 0 0 .96 4.96l3 2.33C4.67 5.16 6.66 3.58 9 3.58z"/></svg>' +
+          (owner ? "Associer mon compte Google" : "Continuer avec Google"),
       )
     : "<small>Connexion Google non configurée sur ce serveur.</small>";
   const password = (id, label) =>
@@ -747,7 +776,7 @@ function familyControls() {
   controls.className = "familyAccess";
   controls.innerHTML =
     '<button id="myFamily">Ma famille</button><button id="accessFamily"></button>';
-  $(".brand").after(controls);
+  $(".headEnd").append(controls);
   $("#myFamily").onclick = () => {
     familyTour();
   };
@@ -758,7 +787,7 @@ function familyControls() {
     $("#myFamily").title="Aperçu local · noms visibles sans connexion sur ce PC";
     $("#accessFamily").title="Aperçu familial local actif";
   }
-  $("#accessFamily").textContent = account.name ? "Mon compte" : "Connexion";
+  $("#accessFamily").textContent = account.name ? "Mon compte" : "Se connecter";
   document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-verdict]");
     if (b && account.owner) ownerVerdict(b);
@@ -888,6 +917,8 @@ function setStatus(text, online) {
 function empty(text) {
   $("#empty").textContent = text;
   $("#empty").hidden = !text;
+  // Une attente se montre par une animation, pas seulement par une phrase.
+  $("#empty").classList.toggle("loading", /^(Chargement|En attente)/.test(text));
 }
 function reset() {
   pos = { x: 0, y: 0, k: 1 };
@@ -973,6 +1004,46 @@ document.addEventListener(
   },
   { signal: lifecycle.signal },
 );
+// Panneau des agents : combien cherchent, à quel rythme, ce qu’il reste à explorer.
+function agentsPanel() {
+  const c = stats || {},
+    n = $("#state").classList.contains("online") ? Number(c.agents) || 0 : 0;
+  const card = (key, title, text) =>
+    '<div class="agentCard"><span class="agentIcon">' +
+    icon(key, 18) +
+    "</span><div><b>" +
+    esc(title) +
+    "</b><span>" +
+    esc(text) +
+    "</span></div>" +
+    (key === "agent" ? '<i class="pulse"></i>' : "") +
+    "</div>";
+  modal(
+    "Agents en recherche",
+    '<p class="sub">' +
+      esc(
+        n
+          ? "Ils enrichissent l’atlas en ce moment, une filiation chacun."
+          : "Aucun agent ne cherche en ce moment.",
+      ) +
+      '</p><div class="agentCards">' +
+      Array.from({ length: Math.min(n, 12) }, (_, i) =>
+        card("agent", "Agent " + (i + 1), "Suit une filiation"),
+      ).join("") +
+      (n > 12
+        ? card("agent", "+ " + (n - 12) + " autres", "En recherche")
+        : "") +
+      card("time", "État", $("#state").dataset.label || "En attente") +
+      card("book", "Rythme", (c.rate ?? 0) + " fiches par minute") +
+      card(
+        "find",
+        "Pistes à explorer",
+        format.format(c.queue ?? 0) + " références en attente",
+      ) +
+      "</div>",
+  );
+}
+$("#state").onclick = agentsPanel;
 function progressDetails(p, fmt) {
   const branch =
     p.visits == null
@@ -1073,10 +1144,19 @@ function renderStats(counts,id){
     review: "À vérifier",
     exhausted: "Pistes épuisées",
   };
-  if(!member)setStatus(
-    states[String(counts.status).toLowerCase()] || counts.status || "En direct",
-    !String(counts.status).startsWith("Pause ·") && counts.status !== "paused",
+  const stateLabel =
+    states[String(counts.status).toLowerCase()] || counts.status || "En direct";
+  const online =
+    !String(counts.status).startsWith("Pause ·") && counts.status !== "paused";
+  const agents = online ? Number(counts.agents) || 0 : 0;
+  if (!member)
+  setStatus(
+    agents
+      ? agents + (agents > 1 ? " agents en recherche" : " agent en recherche")
+      : stateLabel,
+    online,
   );
+  $("#state").dataset.label = stateLabel;
   $("#totalStats").title = counts.protectedCount
     ? format.format(counts.protectedCount) +
       " fiches protégées en plus des fiches visibles"
@@ -1263,12 +1343,12 @@ async function queueSeries(before = 0, all = false) {
             y({ total: v }) +
             "H" +
             (plotWidth - 13) +
-            '" stroke="#dfe7df"/>',
+            '" stroke="#e5e2e1"/>',
         )
         .join("") +
       '<path d="' +
       graph +
-      '" fill="none" stroke="#155746" stroke-width="2.5"/>' +
+      '" fill="none" stroke="#701b36" stroke-width="2.5"/>' +
       points
         .map(
           (p, i) =>
@@ -1279,7 +1359,7 @@ async function queueSeries(before = 0, all = false) {
             '" r="' +
             (i === points.length - 1 ? 5 : 3) +
             '" fill="' +
-            (p.added < p.removed ? "#ba5625" : "#155746") +
+            (p.added < p.removed ? "#ba5625" : "#701b36") +
             '"><title>' +
             time(p.at) +
             " · " +
@@ -1420,6 +1500,8 @@ const titles = {
   alias: "Autres noms",
   country: "Citoyenneté",
   gender: "Genre",
+  title: "Titres",
+  baptism: "Baptême",
   language: "Langues",
   religion: "Religion ou conviction",
   maiden: "Nom de jeune fille",
@@ -1900,7 +1982,28 @@ function languageMark(f) {
     Q13218: "ZA",
     Q9246: "MN",
   };
-  const code = flags[f.target];
+  return mark(flags[f.target], factText(f), "");
+}
+function countryMark(f) {
+  const flags = {
+    Q142: "FR",
+    Q145: "GB",
+    Q174193: "GB",
+    Q183: "DE",
+    Q159: "RU",
+    Q55: "NL",
+    Q28: "HU",
+    Q38: "IT",
+    Q29: "ES",
+    Q36: "PL",
+    Q212: "UA",
+    Q34: "SE",
+    Q35: "DK",
+    Q20: "NO",
+  };
+  return mark(flags[f.target], factText(f), "");
+}
+function mark(code, text, fallback) {
   const stripes = {
     DE: ["#222", "#d9202c", "#faca24"],
     RU: ["white", "#154ea4", "#d52b1e"],
@@ -1947,16 +2050,306 @@ function languageMark(f) {
     ? '<svg class="flag" width="21" height="14" viewBox="0 0 30 20" aria-hidden="true">' +
       body +
       "</svg>"
-    : code
-      ? String.fromCodePoint(...[...code].map((c) => 127397 + c.charCodeAt(0)))
-      : "🌐";
+    : fallback;
   return (
     '<span class="lang" title="' +
-    esc(factText(f)) +
+    esc(text) +
     '">' +
     symbol +
-    esc(factText(f)) +
+    esc(text) +
     "</span>"
+  );
+}
+// Une ligne de fiche a toujours la même forme : pictogramme, intitulé, valeur,
+// date à droite et preuves au clic. Une rubrique vide reste une ligne grisée.
+function profileLine(key, title, body, more = "", date = "", note = "") {
+  const head =
+    '<span class="stamp">' +
+    icon(strokes[key] ? key : "pin", 18) +
+    '</span><span class="eventInfo"><span class="when"><b>' +
+    esc(title) +
+    "</b>" +
+    (date ? "<time>" + esc(date) + "</time>" : "") +
+    "</span>" +
+    (body
+      ? "<span>" + body + "</span>"
+      : date
+        ? ""
+        : '<span class="unknown">Non renseigné</span>') +
+    (note ? "<small>" + esc(note) + "</small>" : "") +
+    "</span>";
+  return body || date
+    ? '<details class="milestone" data-event="' +
+        esc(key) +
+        '"><summary>' +
+        head +
+        (more ? icon("next", 14) : "") +
+        "</summary>" +
+        more +
+        "</details>"
+    : '<div class="milestone missing" data-event="' +
+        esc(key) +
+        '"><div class="lineHead">' +
+        head +
+        "</div></div>";
+}
+function faithSymbol(items) {
+  const live = items.filter((f) => f.rank !== "deprecated");
+  const labels = [...new Set(live.map((f) => norm(factText(f))))];
+  if (labels.length !== 1) return "";
+  const text = labels[0];
+  const sign = /orthodox/.test(text)
+    ? "☦"
+    : /cathol|protest|anglic|luth[ée]r|calvin|chr[ée]ti|christ|baptis|m[ée]thodis|presbyt/.test(
+          text,
+        )
+      ? "✝"
+      : /juda|juif|juive/.test(text)
+        ? "✡"
+        : /islam|sunni|chiism|chiit|musulman/.test(text)
+          ? "☪"
+          : /bouddh/.test(text)
+            ? "☸"
+            : /hindou/.test(text)
+              ? "ॐ"
+              : "";
+  return sign
+    ? '<span class="sex faith" title="' +
+        esc(factText(live[0])) +
+        '">' +
+        sign +
+        "</span>"
+    : "";
+}
+let fullProfile = false,
+  countries = null;
+function loadCountries() {
+  if (countries) return;
+  countries = [];
+  fetch("/countries.json")
+    .then((r) => r.json())
+    .then((data) => {
+      countries = data.map((rings) => {
+        let a = 180,
+          b = -180,
+          c = 90,
+          d = -90;
+        for (const [x, y] of rings.flat()) {
+          a = Math.min(a, x);
+          b = Math.max(b, x);
+          c = Math.min(c, y);
+          d = Math.max(d, y);
+        }
+        return { rings, box: [a, c, b, d] };
+      });
+      if (person && detail.dataset.key === person.id) profile(person);
+    })
+    .catch(() => {});
+}
+const inside = (rings, x, y) =>
+  rings.some((ring) => {
+    let hit = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i],
+        [xj, yj] = ring[j];
+      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi)
+        hit = !hit;
+    }
+    return hit;
+  });
+// Carte de fiche : pays colorés selon le séjour, une épingle par lieu.
+// « A vécu » reprend les résidences déclarées, « A été » les autres lieux.
+function placesCard(facts) {
+  const spots = new Map();
+  const kinds = {
+    residence: "Résidence",
+    birthPlace: "Naissance",
+    deathPlace: "Décès",
+    burial: "Sépulture",
+    workPlace: "Travail",
+  };
+  for (const f of facts) {
+    const g = f.place;
+    if (
+      !kinds[f.kind] ||
+      f.rank === "deprecated" ||
+      f.alternative ||
+      g?.lat == null ||
+      g.lon == null
+    )
+      continue;
+    const key = g.lat + "," + g.lon;
+    const spot = spots.get(key) || {
+      name: String(g.label || "").split(",")[0],
+      lat: g.lat,
+      lon: g.lon,
+      lived: false,
+      why: new Set(),
+    };
+    if (f.kind === "residence") spot.lived = true;
+    spot.why.add(
+      kinds[f.kind] +
+        (f.kind === "residence" && duration(f) ? " · " + duration(f) : ""),
+    );
+    spots.set(key, spot);
+  }
+  const points = [...spots.values()].sort((a, b) => b.lat - a.lat);
+  if (!points.length) return "";
+  loadCountries();
+  const W = 360,
+    H = 220,
+    pad = 40;
+  let x0 = Math.min(...points.map((q) => q.lon)),
+    x1 = Math.max(...points.map((q) => q.lon)),
+    y0 = Math.min(...points.map((q) => q.lat)),
+    y1 = Math.max(...points.map((q) => q.lat));
+  const kx = Math.cos((((y0 + y1) / 2) * Math.PI) / 180) || 1,
+    span = 6;
+  if ((x1 - x0) * kx < span) {
+    const c = (x0 + x1) / 2;
+    x0 = c - span / kx / 2;
+    x1 = c + span / kx / 2;
+  }
+  if (y1 - y0 < span) {
+    const c = (y0 + y1) / 2;
+    y0 = c - span / 2;
+    y1 = c + span / 2;
+  }
+  const k = Math.min(
+    (W - 2 * pad) / ((x1 - x0) * kx),
+    (H - 2 * pad) / (y1 - y0),
+  );
+  const cx = (x0 + x1) / 2,
+    cy = (y0 + y1) / 2;
+  const X = (lon) => W / 2 + (lon - cx) * kx * k,
+    Y = (lat) => H / 2 - (lat - cy) * k;
+  const view = [
+    cx - W / 2 / (kx * k),
+    cy - H / 2 / k,
+    cx + W / 2 / (kx * k),
+    cy + H / 2 / k,
+  ];
+  let land = "";
+  for (const c of countries || []) {
+    const [a, b, d, e] = c.box;
+    if (d < view[0] || a > view[2] || e < view[1] || b > view[3]) continue;
+    const here = points.filter(
+      (q) =>
+        q.lon >= a &&
+        q.lon <= d &&
+        q.lat >= b &&
+        q.lat <= e &&
+        inside(c.rings, q.lon, q.lat),
+    );
+    land +=
+      '<path class="land' +
+      (here.some((q) => q.lived) ? " lived" : here.length ? " been" : "") +
+      '" d="' +
+      c.rings
+        .map(
+          (ring) =>
+            "M" +
+            ring
+              .map(([x, y]) => X(x).toFixed(1) + " " + Y(y).toFixed(1))
+              .join("L") +
+            "Z",
+        )
+        .join("") +
+      '"/>';
+  }
+  const taken = points.map((q) => [
+    X(q.lon) - 8,
+    Y(q.lat) - 20,
+    X(q.lon) + 8,
+    Y(q.lat) + 1,
+  ]);
+  const free = (b) =>
+    !taken.some(
+      (o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1],
+    );
+  const pins = points
+    .map((q) => {
+      const x = X(q.lon),
+        y = Y(q.lat),
+        w = q.name.length * 7 + 6;
+      let label = "";
+      for (const right of [x < W - 90, !(x < W - 90)]) {
+        const box = right
+          ? [x + 9, y - 19, x + 9 + w, y - 3]
+          : [x - 9 - w, y - 19, x - 9, y - 3];
+        if (box[0] > 2 && box[2] < W - 2 && free(box)) {
+          taken.push(box);
+          label =
+            '<text x="' +
+            (x + (right ? 10 : -10)) +
+            '" y="' +
+            (y - 7) +
+            '" text-anchor="' +
+            (right ? "start" : "end") +
+            '">' +
+            esc(q.name) +
+            "</text>";
+          break;
+        }
+      }
+      return (
+        "<g><title>" +
+        esc(q.name + " · " + [...q.why].join(", ")) +
+        '</title><path class="' +
+        (q.lived ? "pinLived" : "pinBeen") +
+        '" transform="translate(' +
+        x.toFixed(1) +
+        " " +
+        y.toFixed(1) +
+        ')" d="M0 0C-5.5-6-7-9-7-12.5a7 7 0 0 1 14 0C7-9 5.5-6 0 0z"/><circle cx="' +
+        x.toFixed(1) +
+        '" cy="' +
+        (y - 12.5).toFixed(1) +
+        '" r="2.6"/>' +
+        label +
+        "</g>"
+      );
+    })
+    .join("");
+  const list = (title, cls, items) =>
+    items.length
+      ? '<div><h4><i class="' +
+        cls +
+        '"></i>' +
+        title +
+        "</h4><ul>" +
+        items
+          .map(
+            (q) =>
+              "<li><b>" +
+              esc(q.name) +
+              "</b><span>" +
+              esc([...q.why].join(" · ")) +
+              "</span></li>",
+          )
+          .join("") +
+        "</ul></div>"
+      : "";
+  return (
+    '<div class="placesCard"><svg viewBox="0 0 ' +
+    W +
+    " " +
+    H +
+    '" role="img" aria-label="Carte des lieux de la personne">' +
+    land +
+    pins +
+    '</svg><div class="placesKey">' +
+    list(
+      "A vécu",
+      "keyLived",
+      points.filter((q) => q.lived),
+    ) +
+    list(
+      "A été",
+      "keyBeen",
+      points.filter((q) => !q.lived),
+    ) +
+    "</div></div>"
   );
 }
 function religionMark(f) {
@@ -2110,7 +2503,8 @@ function profile(p) {
       fn(el, parent + ":" + n);
     }
   };
-  if (same) foldKeys((el, key) => toggles.set(key, el.open));
+  if (same && detail.dataset.full === String(fullProfile))
+    foldKeys((el, key) => toggles.set(key, el.open));
   const facts = p.facts || [],
     links = (p.links || [])
       .filter((l) => l.other)
@@ -2141,8 +2535,9 @@ function profile(p) {
     fields.delete(k);
     return list;
   };
-  const lives = ["birth", "death"]
-    .map((k) =>
+  const lives = Object.fromEntries(
+    ["birth", "death"].map((k) => [
+      k,
       eventLine(
         k,
         titles[k],
@@ -2152,8 +2547,8 @@ function profile(p) {
         p[k + "Gregorian"],
         p[k + "Julian"],
       ),
-    )
-    .join("");
+    ]),
+  );
   const graves = [
     ...groupBy(take("burial"), (f) => f.target || norm(factText(f))).values(),
   ];
@@ -2259,9 +2654,29 @@ function profile(p) {
       "</div>";
   }
   const field = (k) => factList(k, take(k));
-  const section = (key, title, keys) =>
-    fold(key, title, keys.map(field).join(""));
   const name = capital(p.headingName || p.name);
+  const relative = familyMember(p.id);
+  // Fiche de famille : chaque note de recherche rejoint la ligne qu’elle documente.
+  const research = relative ? [...(p.research || [])] : [];
+  const researchNote = (r) =>
+    '<div class="evidence"><b>' +
+    esc(r.title) +
+    "</b><small>" +
+    esc(r.detail) +
+    "</small>" +
+    (r.url ? source(r.url, r.ref) : "") +
+    "</div>";
+  const notesFor = (test) => {
+    const hits = research.filter((r) => test.test(norm(r.title)));
+    for (const r of hits) research.splice(research.indexOf(r), 1);
+    return hits.map(researchNote).join("");
+  };
+  const withNotes = (html, notes, key, title) =>
+    !notes
+      ? html
+      : html
+        ? html.replace(/<\/details>$/, notes + "</details>")
+        : profileLine(key, title, "Recherche en cours", notes);
   const description = tidy(p.description);
   const subtitle = french(p.descriptionFr ?? description).replace(
     /\s*\((\d{3,4})\s*[-–—]\s*(\d{3,4})\)$/,
@@ -2314,85 +2729,223 @@ function profile(p) {
       f.reviewOf &&
       given.some((g) => g.source === f.reviewOf),
   );
-  const identity =
-    compactField("given", "Prénoms", given) +
-    (givenReview ? '<p class="bio">' + esc(givenReview.value) + "</p>" : "") +
-    compactField("familyName", "Nom", familyNames) +
-    compactField("maiden", "Nom de jeune fille", maiden) +
-    compactField("birthName", "À la naissance", variants) +
-    compactField("language", "Langues", languages, languageMark) +
-    compactField("religion", "Religion", religions, religionMark) +
-    compactField("office", "Titres et fonctions", offices);
-  const career = section("career", "Parcours", [
-    "occupation",
-    "education",
-    "workPlace",
+  const groups = (list) => [
+    ...groupBy(list, (f) => f.target || norm(factText(f))).values(),
+  ];
+  // Même ordre et mêmes lignes pour toutes les fiches, quelle que soit la source.
+  const line = (key, title, items, render, joiner = " · ", note = "") => {
+    const sets = groups(items);
+    return profileLine(
+      key,
+      title,
+      sets
+        .map((g) => {
+          const periods = [...new Set(g.map(duration).filter(Boolean))];
+          return (
+            (render ? render(g[0]) : esc(factText(g[0]))) +
+            (g.every((f) => f.rank === "deprecated") ? " · contesté" : "") +
+            (periods.length && !render
+              ? " <small>" + esc(periods.join(" · ")) + "</small>"
+              : "")
+          );
+        })
+        .join(joiner),
+      sets.map(proof).join(""),
+      "",
+      note,
+    );
+  };
+  const faith = religions,
+    baptism = take("baptism"),
+    jobs = take("occupation"),
+    homes = take("residence"),
+    works = take("workPlace");
+  const unionNotes = notesFor(/^(mariage|union|divorce|pacs)/);
+  const unions = (buckets.get("Unions") || []).map((ls, i) => {
+    const q = ls[0].other,
+      split = ls.some((l) => l.kind === "divorce");
+    return profileLine(
+      split ? "divorce" : "spouse",
+      (split ? "Divorce" : ls[0].kind === "partner" ? "Union" : "Mariage") +
+        " avec " +
+        q.name,
+      "",
+      ls
+        .flatMap((l) => (l.sources?.length ? l.sources : [l.source]))
+        .filter(Boolean)
+        .map((url) => source(url, "Source"))
+        .join("") +
+        ls
+          .filter((l) => l.familyProof)
+          .map((l) => '<p class="bio">' + esc(l.familyProof) + "</p>")
+          .join("") +
+        (i ? "" : unionNotes),
+      life(q),
+    );
+  });
+  const card = (rows) => {
+    const shown = rows.filter(
+      (r) => r && (fullProfile || !r.includes('class="milestone missing"')),
+    );
+    return shown.length
+      ? '<div class="milestones">' + shown.join("") + "</div>"
+      : "";
+  };
+  const block = (title, body) =>
+    body ? '<h3 class="lineTitle">' + title + "</h3>" + body : "";
+  const event = (k, title, html) => html || profileLine(k, title, "");
+  const identity = card([
+    line("given", "Prénoms", given, null, " ", givenReview?.value),
+    line("maiden", "Nom de jeune fille", maiden),
+    line("birthName", "Nom de naissance", variants),
+    line("alias", "Autres noms", take("alias")),
+    line("title", "Titres", take("title")),
+    line("country", "Citoyenneté", take("country"), countryMark, " "),
+    line("language", "Langues parlées", languages, languageMark, " "),
+    // Sans symbole connu, la conviction garde sa ligne pour ne pas disparaître.
+    faith.length && !faithSymbol(faith)
+      ? line("religion", "Conviction", faith, religionMark)
+      : "",
   ]);
-  const residences = section("residences", "Résidences", ["residence"]);
-  const context = section("death", "Circonstances du décès", ["cause"]);
-  const sources = fold(
-    "records",
-    "Archives et références",
-    proof([...sex, ...repeated, ...deferred]) +
-      ["gnd", "archive", "commons"].map(field).join(""),
+  const milestones = card([
+    event(
+      "birth",
+      "Naissance",
+      withNotes(lives.birth, notesFor(/^naissance/), "birth", "Naissance"),
+    ),
+    baptism.length
+      ? profileLine(
+          "baptism",
+          "Baptême",
+          "",
+          proof(baptism),
+          euro(baptism.find((f) => f.rank !== "deprecated")?.date),
+        )
+      : profileLine("baptism", "Baptême", ""),
+    ...(unions.length
+      ? unions
+      : [
+          unionNotes
+            ? profileLine("spouse", "Mariage", "Recherche en cours", unionNotes)
+            : profileLine("spouse", "Mariage", ""),
+        ]),
+    event(
+      "death",
+      "Décès",
+      withNotes(lives.death, notesFor(/^d[ée]c[èe]s/), "death", "Décès"),
+    ),
+    line("cause", "Cause du décès", take("cause")),
+    event("burial", "Sépulture", resting),
+  ]);
+  const career = card([
+    line("education", "Formation", take("education")),
+    line("occupation", "Professions", jobs),
+    line("office", "Fonctions", offices),
+    line("workPlace", "Lieux de travail", works),
+  ]);
+  const placesMap = placesCard([...facts]);
+  const lodgings =
+    !placesMap && homes.length ? card([line("pin", "Résidences", homes)]) : "";
+  const originUrl =
+    p.source ||
+    (/^Q[1-9]\d*$/.test(p.id) ? "https://www.wikidata.org/wiki/" + p.id : "");
+  const origin = p.source
+    ? sourceName(p.source)
+    : originUrl
+      ? "Wikidata"
+      : "Famille";
+  const records = card([
+    line("archive", "Notices d’autorité", take("archive")),
+    line("gnd", "Identifiant GND", take("gnd")),
+    line("commons", "Photographies", take("commons")),
+    profileLine(
+      "book",
+      "Source de la fiche",
+      esc(origin),
+      '<div class="evidence"><div>' +
+        (originUrl ? source(originUrl, origin) : "") +
+        '<button id="discovery">' +
+        (relative ? "Réseau familial ↗" : "Réseau Wikidata ↗") +
+        "</button></div></div>" +
+        proof([...sex, ...faith, ...familyNames, ...repeated, ...deferred]),
+    ),
+  ]);
+  // Ce qui ne documente aucune ligne précise garde le même format de ligne.
+  const inquiries = card(
+    research.map((r) =>
+      profileLine(
+        /nom|homonyme/.test(norm(r.title)) ? "given" : "find",
+        r.title,
+        esc(r.detail),
+        r.url ? '<div class="evidence">' + source(r.url, r.ref) + "</div>" : "",
+      ),
+    ),
   );
-  const names = section("names", "Autres noms et citoyenneté", [
-    "alias",
-    "country",
-  ]);
   const rest = [...fields.keys()].map(field).join("");
+  const job = [
+    ...new Set(
+      jobs
+        .filter((f) => f.rank !== "deprecated")
+        .map((f) => capital(factText(f))),
+    ),
+  ]
+    .slice(0, 2)
+    .join(" · ");
   detail.dataset.key = p.id;
+  detail.dataset.full = fullProfile;
   detail.innerHTML =
     '<div class="personHead"><button id="portrait" title="Photo d’identité locale" aria-label="Gérer la photo d’identité">' +
     portrait(p) +
     "</button>" +
     "<div><h1>" +
     esc(name) +
-    "</h1><span>" +
+    '</h1><span class="lifeLine">' +
     esc(life(p)) +
     " " +
     sexSymbol(sex) +
-    '</span></div><button id="dismiss" aria-label="Fermer la fiche">' +
+    faithSymbol(faith) +
+    "</span>" +
+    (job ? '<span class="jobLine">' + esc(job) + "</span>" : "") +
+    '</div><button id="dismiss" aria-label="Fermer la fiche">' +
     icon("close", 17) +
     "</button></div>" +
     (p.tradition
       ? '<aside class="traditionNotice" role="note"><strong><span aria-hidden="true">⚠</span> Figure ' +
         esc(p.tradition) +
-        '</strong>La source fait référence à une tradition. La présence de cette figure dans l’arbre ne prouve pas une filiation historique.</aside>'
+        "</strong>La source fait référence à une tradition. La présence de cette figure dans l’arbre ne prouve pas une filiation historique.</aside>"
       : "") +
-    (summary ? '<p class="bio">' + esc(summary) + "</p>" : "") +
-    (p.suggestedName ? '<p class="bio"><strong>Nom suggéré · à confirmer</strong></p>' : "") +
-    (familyMember(p.id) && p.research?.length ? fold("familySources","Sources et incertitudes",
-      p.research.map(r=>'<div class="evidence"><b>'+esc(r.title)+'</b><small>'+esc(r.detail)+'</small>'+
-        (r.url?source(r.url,r.ref):"")+'</div>').join(""),p.research.length,true) : "") +
+    (summary && norm(summary) !== norm(job)
+      ? '<p class="bio">' + esc(summary) + "</p>"
+      : "") +
+    (p.suggestedName
+      ? '<p class="bio"><strong>Nom suggéré · à confirmer</strong></p>'
+      : "") +
     (inference?.value && !p.death
       ? '<p class="bio">' + esc(inference.value) + " · Date inconnue</p>"
       : "") +
-    '<div class="personActions"><button id="compare" aria-label="Comparer deux personnes">' +
-    icon("compare", 16) +
-    "Comparer</button>" +
-    (p.source
-      ? source(p.source, sourceName(p.source))
-      : /^Q[1-9]\d*$/.test(p.id)
-        ? source("https://www.wikidata.org/wiki/" + p.id, "Wikidata")
-        : "") +
-    "</div>" +
-    (familyMember(p.id)
-      ? reviewPanel(familyMember(p.id)) + testimonyPanel(familyMember(p.id))
-      : "") +
-    '<button id="discovery">Réseau Wikidata ↗</button>' +
-    (identity ? '<div class="identityList">' + identity + "</div>" : "") +
-    (lives || resting
-      ? '<div class="milestones">' + lives + resting + "</div>"
-      : "") +
-    (family
-      ? fold("family", "Famille", family, relatives.size, true)
-      : '<p class="noKin">Aucun lien familial documenté.</p>') +
-    names +
-    career +
-    residences +
-    context +
-    sources +
+    (relative ? reviewPanel(relative) + testimonyPanel(relative) : "") +
+    block(
+      "Identité",
+      identity && '<div class="identityList">' + identity + "</div>",
+    ) +
+    block("Repères de vie", milestones) +
+    block("Parcours", career) +
+    block("Lieux", placesMap + lodgings) +
+    block(
+      "Famille",
+      family
+        ? '<div class="kinCard">' + family + "</div>"
+        : fullProfile
+          ? '<p class="noKin">Aucun lien familial documenté.</p>'
+          : "",
+    ) +
+    block("Recherches", inquiries) +
+    block("Archives", records) +
+    '<button id="fullProfile" aria-pressed="' +
+    fullProfile +
+    '">' +
+    (fullProfile ? "Masquer les lignes vides" : "Voir la fiche complète") +
+    "</button>" +
     (p.quality
       ? fold(
           "quality",
@@ -2431,14 +2984,19 @@ function profile(p) {
   detail.scrollTop = prev;
   $("#dismiss").onclick = () => panel(false);
   $("#discovery").onclick = () => openWeb(p.id);
-  $("#compare").onclick = () => search(true);
-  if(familyMember(p.id)){
+  $("#fullProfile").onclick = () => {
+    fullProfile = !fullProfile;
+    profile(p);
+  };
+  if (relative) {
     for (const button of detail.querySelectorAll("[data-route]"))
-      button.onclick = () => { follow(false); compare(button.dataset.route); };
-    $("#portrait").disabled=true;
-    $("#portrait").title="Fiche privée";
-    $("#discovery").textContent="Réseau familial ↗";
-  }else bindPortrait(p);
+      button.onclick = () => {
+        follow(false);
+        compare(button.dataset.route);
+      };
+    $("#portrait").disabled = true;
+    $("#portrait").title = "Fiche privée";
+  } else bindPortrait(p);
 }
 let syncedView = null;
 function mergeEvents(previous, patch, g) {
@@ -3183,19 +3741,19 @@ function cardLabel(name) {
 function node(p, x, y, k) {
   if (p.masked) return lockedCard(p, x, y, k, 0, 78);
   const active = p.id === selected;
-  const fill = active ? "#165849" : p.isolated ? "#ffebd4" : "#fffefa",
-    ink = active ? "white" : "#193f36";
+  const fill = active ? "#701c37" : p.isolated ? "#ffebd4" : "#fffefa",
+    ink = active ? "white" : "#562132";
   const body =
     k < 0.25
       ? '<circle r="' +
         (active ? 9 : 5) +
         '" fill="' +
-        (active ? "#c06f38" : "#287661") +
+        (active ? "#c06f38" : "#762841") +
         '"/>'
       : '<rect x="-86" y="-39" width="172" height="78" rx="12" fill="' +
         fill +
         '" stroke="' +
-        (active ? "#0c4237" : "#bdcec1") +
+        (active ? "#58152a" : "#cac4c1") +
         '"/>' +
         '<text fill="' +
         ink +
@@ -3203,7 +3761,7 @@ function node(p, x, y, k) {
     esc(cardLabel(p.name)) +
         "</text>" +
         '<text fill="' +
-        (active ? "#d9ece2" : "#546f62") +
+        (active ? "#ecd9df" : "#695f5a") +
         '" font-size="13" y="18">' +
         esc(cardYears(p)) +
         "</text>";
@@ -3227,8 +3785,8 @@ function node(p, x, y, k) {
   );
 }
 function clusterCard(x, y, w, h, n, active, free, targetX = x, targetY = y) {
-  const fill = active ? "#165849" : free ? "#fbe6cb" : "#dcece5";
-  const color = active ? "white" : free ? "#85420d" : "#18594b";
+  const fill = active ? "#701c37" : free ? "#fbe6cb" : "#ecdce1";
+  const color = active ? "white" : free ? "#85420d" : "#711e39";
   const label = n.toLocaleString("fr-FR");
   return `<g role="button" tabindex="0" data-cluster="${n}" data-x="${targetX}" data-y="${targetY}" aria-label="Zoomer sur ${label} fiches" style="cursor:zoom-in"><rect x="${x - w / 2 + 1}" y="${y - h / 2 + 1}" width="${Math.max(1, w - 2)}" height="${Math.max(1, h - 2)}" rx="5" fill="${fill}"/>${w > label.length * 7 + 6 && h > 17 ? '<text text-anchor="middle" x="' + x + '" y="' + (y + 4) + '" fill="' + color + '" font-size="12">' + label + "</text>" : ""}<title>${label} fiches</title></g>`;
 }
@@ -3338,7 +3896,7 @@ function directory() {
           '" r="' +
           Math.min(7, k * 34) +
           '" fill="' +
-          (p.id === selected ? "#172d21" : p.isolated ? "#bb6829" : "#328271") +
+          (p.id === selected ? "#471b29" : p.isolated ? "#bb6829" : "#82314b") +
           '"/></g>';
       else html += node(p, x, y, k);
     }
@@ -3567,7 +4125,7 @@ function atlasLayers() {
   let base = stage.querySelector("[data-geography]");
   if (!base) {
     stage.innerHTML =
-      '<g data-geography=""><rect x="-180" y="-90" width="360" height="180" fill="#e1eff0"/><path fill="#bdd5c7" stroke="#719a86" stroke-width=".34" vector-effect="non-scaling-stroke"/></g><g data-markers=""></g>';
+      '<g data-geography=""><rect x="-180" y="-90" width="360" height="180" fill="#f0e1e5"/><path fill="#e1b1c0" stroke="#91817a" stroke-width=".34" vector-effect="non-scaling-stroke"/></g><g data-markers=""></g>';
     base = stage.firstElementChild;
   }
   if (world && base.dataset.geography !== "ready") {
@@ -3682,12 +4240,12 @@ function atlas() {
       '</title><circle r="' +
       (events.length > 1 ? 13 : 7) +
       '" fill="' +
-      (events.some((p) => p.id === selected) ? "#bd6639" : "#165849") +
+      (events.some((p) => p.id === selected) ? "#bd6639" : "#701c37") +
       '" stroke="white" stroke-width="2"/><text text-anchor="middle" y="4" font-size="11" fill="white">' +
       (events.length > 1 ? events.length : "") +
       "</text>" +
       (showLabel
-        ? '<text y="-18" fill="#183e32" text-anchor="middle" font-size="13">' +
+        ? '<text y="-18" fill="#552031" text-anchor="middle" font-size="13">' +
           esc(title) +
           "</text>"
         : "") +
@@ -4826,7 +5384,7 @@ function openMetrics(kind) {
         chart =
           '<svg role="img" aria-label="Évolution du total" viewBox="0 0 800 160"><polygon points="8,156 ' +
           points +
-          ' 792,156" fill="#e6f3eb"/><polyline fill="none" stroke="#165849" stroke-width="3" points="' +
+          ' 792,156" fill="#f3e6ea"/><polyline fill="none" stroke="#701c37" stroke-width="3" points="' +
           points +
           '"/>' +
           markers +
