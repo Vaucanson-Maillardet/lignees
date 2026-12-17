@@ -277,3 +277,24 @@ test("Le collecteur suit toute personne croisée, pas seulement la famille", asy
   assert.equal(p("Q103"), 1);
   assert.equal(p("Q104"), 9);
 });
+
+test("Deux homonymes sans date d'une même source restent deux fiches", () => {
+  const db = init(":memory:");
+  const l = lot();
+  l.people = [
+    {
+      key: "a",
+      name: "Antoine Lorme",
+      mentions: [{ date: "1660", approx: "vers", sources: ["a1"] }],
+    },
+    {
+      key: "b",
+      name: "Antoine Lorme",
+      mentions: [{ date: "1690", approx: "vers", sources: ["a1"] }],
+    },
+  ];
+  l.links = [{ kind: "parent", parent: "a", child: "b", sources: ["a1"] }];
+  const r = importLot(db, l, { apply: true, now });
+  assert.equal(new Set([...r.public, ...r.locked]).size, 2);
+  assert.equal(r.links, 1);
+});

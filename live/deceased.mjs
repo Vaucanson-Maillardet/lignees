@@ -251,6 +251,7 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
   initLocal(db);
   const sql = (q) => db.prepare(q);
   const keys = new Map();
+  const taken = new Set();
   db.exec("begin immediate");
   try {
     for (const [i, s] of sources)
@@ -295,6 +296,12 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
               sources.get(first).key,
             ].join("|"),
           );
+      // Two homonyms of one lot with the same first source (no dates) must
+      // not share a card: the second one gets its lot key in its identity.
+      // Ids of people without such a twin stay unchanged.
+      if (!p.sameAs && taken.has(id))
+        id = "L" + hash([id, p.key ?? n, ...facts.map(key)].join("|"));
+      taken.add(id);
       if (!localId.test(id))
         throw Error("sameAs attend un identifiant local · " + field);
       const prior =
