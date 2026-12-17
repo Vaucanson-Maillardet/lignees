@@ -1131,6 +1131,7 @@ function update(counts) {
   )
     queueSeries(0, !!Number(plot.dataset.all));
   renderStats(counts,selected);
+  if (old && counts.last?.id && old.last?.id !== counts.last.id) lastArrival = Date.now();
   if (spectator && !familyMember(selected) && old && counts.last?.id && old.last?.id !== counts.last.id) {
     select(counts.last.id, true);
     return;
@@ -1233,8 +1234,42 @@ $("#spectate").onclick = () => {
     return;
   }
   follow(!spectator);
-  if (spectator && stats?.last && !familyMember(selected)) select(stats.last.id, true);
+  // While the collection is paused, the newest record never changes: start
+  // the tour from the person on screen instead of freezing on the last one.
+  if (spectator && stats?.last && !familyMember(selected) &&
+      (!selected || !/pause|arrêt|stopped|done|idle/i.test(stats?.status || "")))
+    select(stats.last.id, true);
 };
+// Spectator tour of the atlas: when no new person has arrived for a while,
+// walk to the next person of the tree on screen, without coming back until
+// every visible person has been shown.
+let lastArrival = 0;
+const toured = new Set();
+const atlasTour = setInterval(() => {
+  if (
+    !spectator ||
+    document.hidden ||
+    (dialog.open && dialog.dataset.passive !== "1") ||
+    loading ||
+    !selected ||
+    familyMember(selected) ||
+    Date.now() - lastArrival < 6500
+  )
+    return;
+  const people = (graph?.people || []).filter(
+    (p) => p.id !== selected && !p.masked && !String(p.id).startsWith("lock-"),
+  );
+  if (!people.length) return;
+  toured.add(selected);
+  let next = people.find((p) => !toured.has(p.id));
+  if (!next) {
+    toured.clear();
+    next = people[0];
+  }
+  toured.add(next.id);
+  select(next.id, true);
+}, 6500);
+lifecycle.signal.addEventListener("abort", () => clearInterval(atlasTour));
 let queueRequest = 0;
 function openQueue() {
   modal(
