@@ -4,6 +4,8 @@ const stage = $("#stage"),
   workspace = $("#workspace"),
   detail = $("#detail"),
   dialog = $("dialog");
+// Traits de parenté de l’arbre, dans la palette du site.
+globalThis.kinLineColor = "#a58d95";
 const strokes = {
   network: "M5 18L12 5 19 18ZM12 5V18",
   locate:
@@ -107,10 +109,11 @@ function life(p) {
   }
   if (birth) return "° " + birth;
   if (death) return "† " + death;
-  if(p.reportedDeath)return "Décès signalé";
-  if(p.suggestedName)return "Nom à confirmer";
-  return "Années non précisées";
+  if (p.suggestedName) return "Nom à confirmer";
+  // Sans date connue, la fiche ne montre rien plutôt qu’une mention d’attente.
+  return "";
 }
+const named = (p) => [p.name, life(p)].filter(Boolean).join(" · ");
 function cardYears(p) {
   const compact = life(p)
     .replace(/(?:Vers|Date présumée|Probablement) /g, "≈")
@@ -881,7 +884,7 @@ function row(p, sub) {
     esc(p.name) +
     (p.tradition ? '<small class="traditionLabel">⚠ Figure ' + esc(p.tradition) + '</small>' : '') +
     "<small>" +
-    esc(sub ?? (life(p) || p.description || p.id)) +
+    esc(sub ?? life(p)) +
     "</small></span>" +
     icon("next", 16) +
     "</button>"
@@ -2610,7 +2613,7 @@ function profile(p) {
               q,
               [...extra, life(q)]
                 .filter(
-                  (x) => x && (x !== "Années non précisées" || !extra.length),
+                  (x) => x,
                 )
                 .join(" · "),
             ) +
@@ -3404,7 +3407,9 @@ function showHidden(badge) {
         );
         return row(
           p,
-          [...new Set(edges.map((l) => relation(l, id))), life(p)].join(" · "),
+          [...new Set(edges.map((l) => relation(l, id))), life(p)]
+            .filter(Boolean)
+            .join(" · "),
         );
       })
       .join(""),
@@ -3777,7 +3782,7 @@ function node(p, x, y, k) {
     ") scale(" +
     (k < 0.25 ? 1 : k) +
     ')"><title>' +
-    esc(p.name + " · " + life(p)) +
+    esc(named(p)) +
     "</title>" +
     body +
     (k >= 0.25 ? traditionBadge(p, -26) : "") +
@@ -3888,7 +3893,7 @@ function directory() {
           '" tabindex="0" role="button" aria-label="' +
           esc(p.name) +
           '"><title>' +
-          esc(p.name + " · " + life(p)) +
+          esc(named(p)) +
           '</title><circle cx="' +
           x +
           '" cy="' +

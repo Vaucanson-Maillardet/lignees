@@ -330,7 +330,7 @@ main {
   min-width: 0;
   background:
     radial-gradient(#ddd9d7 0.8px, transparent 1px) 0 0/19px 19px,
-    #f6f7f2;
+    var(--bg);
 }
 .tools {
   gap: 9px;
@@ -344,7 +344,7 @@ main {
 .primary {
   background: var(--paper);
   border: 1px solid #ded9d7;
-  box-shadow: 0 2px 6px #19372b08;
+  box-shadow: 0 2px 6px #3b1a2408;
   border-radius: 9px;
 }
 #find,
@@ -659,12 +659,12 @@ dialog {
   max-width: 94vw;
   width: 520px;
   max-height: 86dvh;
-  box-shadow: 0 16px 70px #14281e36;
+  box-shadow: 0 16px 70px #2b152036;
   padding: 23px;
   color: var(--ink);
 }
 dialog::backdrop {
-  background: #122c245c;
+  background: #2b15205c;
 }
 dialog input {
   background: white;
