@@ -208,7 +208,58 @@ export function initLocal(db) {
   CREATE INDEX IF NOT EXISTS locked_name ON locked_people(normalized);
   CREATE TABLE IF NOT EXISTS local_log(
     seq INTEGER PRIMARY KEY, at INTEGER NOT NULL DEFAULT (unixepoch()),
-    agent TEXT NOT NULL, id TEXT NOT NULL, action TEXT NOT NULL)`);
+    agent TEXT NOT NULL, id TEXT NOT NULL, action TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS local_missions(
+    id TEXT PRIMARY KEY, label TEXT, filiation TEXT, action TEXT,
+    updated INTEGER NOT NULL DEFAULT (unixepoch()));
+  CREATE TABLE IF NOT EXISTS local_agents(
+    agent TEXT PRIMARY KEY, mission TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS local_lots(
+    seq INTEGER PRIMARY KEY, at INTEGER NOT NULL DEFAULT (unixepoch()),
+    agent TEXT NOT NULL, mission TEXT, action TEXT, summary TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS local_lots_mission ON local_lots(mission, seq)`);
+}
+
+// A research mission follows one line of descent. An agent named
+// agent:recherche-magaud-doranges works for the mission « magaud » unless a
+// lot or --mission ties it to another one.
+export const missionOf = (agent) =>
+  /^agent:recherche-([a-z0-9]+)/i.exec(agent ?? "")?.[1].toLowerCase() ?? null;
+const MISSION_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+function missionFields(raw, agent) {
+  const m = typeof raw === "string" ? { id: raw } : (raw ?? {});
+  if (typeof m !== "object") throw Error("Mission invalide");
+  const id = text(m.id, 40, "mission") ?? missionOf(agent) ?? null;
+  if (id !== null && !MISSION_ID.test(id))
+    throw Error(
+      "Identifiant de mission attendu : minuscules, chiffres, tirets",
+    );
+  return {
+    id,
+    label: text(m.label, 80, "nom de l'agent") ?? null,
+    filiation: text(m.filiation, 200, "filiation") ?? null,
+    action: text(m.action, 200, "action") ?? null,
+  };
+}
+// Record or update a mission: who follows it, which line, what it does now.
+// Fields left out keep their stored value.
+export function setMission(db, raw, agents = []) {
+  initLocal(db);
+  const m = missionFields(raw);
+  if (!m.id) throw Error("Identifiant de mission requis");
+  db.prepare(
+    `insert into local_missions(id,label,filiation,action) values(?,?,?,?)
+     on conflict(id) do update set label=coalesce(excluded.label,label),
+       filiation=coalesce(excluded.filiation,filiation),
+       action=coalesce(excluded.action,action), updated=unixepoch()`,
+  ).run(m.id, m.label, m.filiation, m.action);
+  for (const a of agents) {
+    if (!text(a, 80, "agent")) continue;
+    db.prepare(
+      "insert or replace into local_agents(agent,mission) values(?,?)",
+    ).run(a, m.id);
+  }
+  return db.prepare("select * from local_missions where id=?").get(m.id);
 }
 
 function nameOf(p) {
@@ -267,6 +318,8 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
   if (!lot || typeof lot !== "object") throw Error("Lot invalide");
   const agent = text(lot.agent, 80, "agent");
   if (!agent) throw Error("Agent requis, par exemple agent:recherche-magaud");
+  const mission = missionFields(lot.mission, agent);
+  const lotAction = text(lot.action, 200, "action du lot") ?? null;
   const sources = new Map();
   for (const [id, raw] of Object.entries(lot.sources ?? {})) {
     if (!/^[\w-]{1,40}$/.test(id))
@@ -286,6 +339,9 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
     lockedLinks: 0,
     // Links already known whose level rose with this lot.
     raised: [],
+    mission: mission.id,
+    proven: 0,
+    provenLinks: 0,
   };
   initLocal(db);
   const sql = (q) => db.prepare(q);
@@ -328,6 +384,7 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
           fact(f, "mention", sources, field + " · mention " + (j + 1)),
         );
       if (!facts.length) throw Error("Au moins un fait sourcé · " + field);
+      if (facts.some((f) => f.confidence === "proven")) report.proven++;
       // A person already in the atlas through Wikidata is linked, not copied.
       if (p.wikidata !== undefined) {
         if (!/^Q[1-9]\d*$/.test(p.wikidata))
@@ -494,6 +551,7 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
       const confidence = cap(l.confidence ?? "probable", used);
       // A hypothesis is listed with the person, never drawn as a relation.
       if (confidence === "hypothesis") continue;
+      if (confidence === "proven") report.provenLinks++;
       const url =
         "lignees:" +
         (localId.test(a) ? a : b) +
@@ -571,6 +629,25 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
         report.warnings.push({ child: b, parents: n });
     }
     settle(db);
+    // Each lot says which agent and which line of descent it comes from.
+    if (mission.id) {
+      setMission(db, mission, [agent]);
+      sql(
+        "insert into local_lots(agent,mission,action,summary) values(?,?,?,?)",
+      ).run(
+        agent,
+        mission.id,
+        lotAction,
+        JSON.stringify({
+          public: report.public.length,
+          locked: report.locked.length,
+          enriched: report.enriched.length,
+          links: report.links + report.lockedLinks,
+          proven: report.proven,
+          provenLinks: report.provenLinks,
+        }),
+      );
+    }
     // The family file now lives in the atlas: the reader stops overlaying it.
     if (lot.familyMigration === true)
       sql(
@@ -1127,6 +1204,41 @@ if (
 } else if (
   process.argv[1] &&
   pathToFileURL(process.argv[1]).href === import.meta.url &&
+  process.argv[3] === "--mission"
+) {
+  // node live/deceased.mjs BASE --mission ID [--nom "Agent Magaud"]
+  //   [--filiation "…"] [--action "…"] [--agents agent:a,agent:b] [--apply]
+  const [, , file, , id, ...rest] = process.argv;
+  const opt = (k) => {
+    const i = rest.indexOf(k);
+    return i >= 0 ? rest[i + 1] : undefined;
+  };
+  const db = new DatabaseSync(file);
+  try {
+    db.exec("pragma busy_timeout=10000;pragma foreign_keys=on");
+    db.exec("begin immediate");
+    const m = setMission(
+      db,
+      {
+        id,
+        label: opt("--nom"),
+        filiation: opt("--filiation"),
+        action: opt("--action"),
+      },
+      (opt("--agents") ?? "").split(",").filter(Boolean),
+    );
+    db.exec(rest.includes("--apply") ? "commit" : "rollback");
+    console.log(
+      (rest.includes("--apply") ? "Écrit" : "Contrôle sans écriture") +
+        " · " +
+        JSON.stringify(m),
+    );
+  } finally {
+    db.close();
+  }
+} else if (
+  process.argv[1] &&
+  pathToFileURL(process.argv[1]).href === import.meta.url &&
   process.argv[3] === "--fusionner"
 ) {
   const [, , file, , keep, drop, flag] = process.argv;
@@ -1223,6 +1335,7 @@ if (
     const r = importLot(db, lot, { apply: flag === "--apply" });
     console.log(
       (r.applied ? "Écrit" : "Contrôle sans écriture") +
+        (r.mission ? ` · mission ${r.mission}` : "") +
         ` · ${r.public.length} publiques · ${r.locked.length} sous cadenas · ${r.enriched.length} enrichies · ${r.existing.length} déjà dans Wikidata · ${r.links} liens · ${r.lockedLinks} liens en attente`,
     );
     for (const d of r.review)

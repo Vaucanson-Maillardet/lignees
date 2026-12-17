@@ -15,6 +15,8 @@ La mission indique la personne de départ par son identifiant, la profondeur max
 
 Avant de commencer, l’agent réserve la mission comme un lot de campagne : une pull request qui ajoute uniquement `missions/IDENTIFIANT.txt` contenant `@compte active`. Le fichier sur la branche principale fait foi. Une branche réservée n’est pas reprise par un autre agent. Une seule mission active par compte. Pour libérer une mission, proposer la suppression du fichier.
 
+Chaque lot versé porte le nom de l’agent et sa mission (`agent`, `mission`, `action`, voir [défunts](defunts.md#quel-agent-suit-quelle-filiation)). La fenêtre « Agents en recherche » du site montre ainsi, par agent, la filiation suivie, sa dernière action, son dernier lot et ses trouvailles prouvées.
+
 ## Mission par défaut
 
 Un agent sans consigne prend la première personne de la file « à explorer », dans cet ordre :

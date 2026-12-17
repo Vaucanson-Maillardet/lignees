@@ -37,6 +37,7 @@ import { fileURLToPath } from "node:url";
 import { feature } from "topojson-client";
 import { compile } from "../scripts/compile.mjs";
 import { makeGraph } from "../engine/graph.mjs";
+import { missionOf } from "./deceased.mjs";
 
 async function world() {
   const data = JSON.parse(
@@ -555,6 +556,112 @@ function reader(db, wasm, addresses, module) {
       agents: leases + writers,
     };
   }
+  // Which agent follows which line of descent, what it did last, its last
+  // lot and the people it proved. A card under a lock is counted, never named.
+  function missions() {
+    const has = (name) =>
+      sql("SELECT 1 FROM sqlite_master WHERE name=?").get(name);
+    if (!has("local_log")) return { missions: [] };
+    const locked = has("protected_people")
+      ? "EXISTS(SELECT 1 FROM protected_people h WHERE h.id=p.id)"
+      : "0";
+    const tied = new Map(
+      has("local_agents")
+        ? sql("SELECT agent,mission FROM local_agents")
+            .all()
+            .map((r) => [r.agent, r.mission])
+        : [],
+    );
+    const info = new Map(
+      has("local_missions")
+        ? sql("SELECT * FROM local_missions")
+            .all()
+            .map((r) => [r.id, r])
+        : [],
+    );
+    const byMission = new Map();
+    for (const r of sql(
+      "SELECT agent,max(seq) seq,max(at) at,count(*) n FROM local_log GROUP BY agent",
+    ).all()) {
+      const id = tied.get(r.agent) ?? missionOf(r.agent);
+      if (!id) continue;
+      const m = byMission.get(id) ?? { agents: [], seq: 0, at: 0, writes: 0 };
+      m.agents.push(r.agent);
+      if (r.seq > m.seq) [m.seq, m.at] = [r.seq, r.at];
+      m.writes += r.n;
+      byMission.set(id, m);
+    }
+    for (const id of info.keys())
+      if (!byMission.has(id))
+        byMission.set(id, { agents: [], seq: 0, at: 0, writes: 0 });
+    const title = (id) => id.charAt(0).toUpperCase() + id.slice(1);
+    const named = (r) =>
+      r && {
+        id: r.locked ? null : r.id,
+        name: r.locked ? null : local({ name: r.name }).name,
+        birth: r.locked ? null : r.birth,
+        death: r.locked ? null : r.death,
+      };
+    const out = [];
+    for (const [id, m] of byMission) {
+      const meta = info.get(id) ?? {};
+      const agents = JSON.stringify(m.agents);
+      const last = m.seq
+        ? sql(
+            `SELECT l.action,l.at,p.id,p.name,p.birth,p.death,${locked} locked
+             FROM local_log l LEFT JOIN people p ON p.id=l.id WHERE l.seq=?`,
+          ).get(m.seq)
+        : null;
+      const lot = has("local_lots")
+        ? sql(
+            "SELECT at,action,summary FROM local_lots WHERE mission=? ORDER BY seq DESC LIMIT 1",
+          ).get(id)
+        : null;
+      const lots = has("local_lots")
+        ? sql("SELECT count(*) n FROM local_lots WHERE mission=?").get(id).n
+        : 0;
+      const proven = `FROM people p WHERE p.id IN (SELECT id FROM local_log WHERE agent IN (SELECT value FROM json_each(?))) AND p.facts LIKE '%"confidence":"proven"%'`;
+      const counts = sql(
+        `SELECT count(*) n, sum(${locked}) hidden ${proven}`,
+      ).get(agents);
+      const findings = sql(
+        `SELECT p.id,p.name,p.birth,p.death,0 locked ${proven} AND NOT ${locked}
+         ORDER BY (SELECT max(seq) FROM local_log WHERE id=p.id) DESC LIMIT 8`,
+      ).all(agents);
+      const cards = sql(
+        "SELECT count(DISTINCT id) n FROM local_log WHERE agent IN (SELECT value FROM json_each(?))",
+      ).get(agents).n;
+      out.push({
+        id,
+        label: meta.label || "Agent " + title(id),
+        filiation: meta.filiation || "Branche " + title(id),
+        task: meta.action || null,
+        active: m.at > Date.now() / 1000 - 900,
+        at: m.at || null,
+        last: last
+          ? {
+              action: last.action,
+              at: last.at,
+              person: last.id ? named(last) : null,
+            }
+          : null,
+        lot: lot
+          ? {
+              at: lot.at,
+              action: lot.action,
+              ...JSON.parse(lot.summary),
+            }
+          : null,
+        lots,
+        cards,
+        proven: counts.n,
+        provenLocked: counts.hidden || 0,
+        findings: findings.map(named),
+      });
+    }
+    out.sort((a, b) => b.active - a.active || (b.at ?? 0) - (a.at ?? 0));
+    return { missions: out };
+  }
   function graph(id, depth, limit) {
     const seen = new Map(),
       links = [];
@@ -1029,6 +1136,8 @@ function reader(db, wasm, addresses, module) {
         return discovery(db, id);
       case "/api/stats":
         return stats();
+      case "/api/agents":
+        return missions();
       case "/api/contributors":
         return contributors(db);
       case "/api/date-reviews":
