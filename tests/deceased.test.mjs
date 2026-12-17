@@ -209,3 +209,39 @@ test("L'édition publique reprend les défunts locaux sans exposer les vivants",
       !dump.includes("fille de"),
   );
 });
+
+test("Le fichier famille rejoint la base commune", async () => {
+  const { familyToLot } = await import("../live/migrate-family.mjs");
+  const db = init(":memory:");
+  const rows = [
+    {
+      name: "Paul Lorme",
+      birth: "1850",
+      death: "1920",
+      research: [{ ref: "Source primaire · Acte fictif", title: "x" }],
+    },
+    {
+      name: "Jeanne Lorme",
+      birth: "1880",
+      role: "mother",
+      research: [
+        { ref: "Indice · Arbre de Quelqu’un", url: "https://example.org/a" },
+      ],
+    },
+    { name: "Alex Fictif", birth: "1995" },
+  ];
+  const links = [
+    [0, 1, 0],
+    [1, 2, 0],
+  ];
+  const r = importLot(db, familyToLot({ rows, links }), { apply: true, now });
+  assert.equal(r.public.length, 2);
+  assert.equal(r.locked.length, 1);
+  assert.equal(r.links, 1);
+  assert.equal(r.lockedLinks, 1);
+  assert.ok(
+    !JSON.stringify(db.prepare("select * from people").all()).includes(
+      "Quelqu",
+    ),
+  );
+});

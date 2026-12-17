@@ -67,6 +67,28 @@ export function publicCitation(s) {
   if (s.url && s.type !== "photo") c.url = s.url;
   return c;
 }
+// A source already checked by the family protocol, carried over as written.
+const LEVEL = {
+  primaire: "acte",
+  secondaire: "base",
+  indice: "arbre",
+  témoignage: "temoignage",
+};
+function migratedSource(raw) {
+  if (!LEVEL[raw.level]) throw Error("Niveau de source inconnu · " + raw.level);
+  const label = String(raw.label ?? "")
+    .slice(0, 300)
+    .trim();
+  if (!label || /[\u0000-\u001f]/.test(label))
+    throw Error("Source sans libellé");
+  const url = raw.url && /^https:\/\/\S+$/.test(raw.url) ? raw.url : undefined;
+  return {
+    type: LEVEL[raw.level],
+    level: raw.level,
+    label,
+    ...(url ? { url } : {}),
+  };
+}
 // Indices and testimonies never prove a fact alone.
 function cap(confidence, sources) {
   if (!CONFIDENCE.includes(confidence))
@@ -213,7 +235,7 @@ export function importLot(db, lot, { apply = false, now = Date.now() } = {}) {
     if (!/^[\w-]{1,40}$/.test(id))
       throw Error("Identifiant de source invalide");
     sources.set(id, {
-      ...protocolSource(raw, now),
+      ...(raw?.migrated ? migratedSource(raw) : protocolSource(raw, now)),
       key: hash(JSON.stringify(raw)),
     });
   }
