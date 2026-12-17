@@ -1,6 +1,6 @@
 # Contribuer à Lignées avec un agent
 
-Avant de créer ou compléter une fiche, appliquer le [guide de saisie des personnes et des relations](docs/saisie.md), les [règles de recherche](docs/recherche.md) et les [règles obligatoires de contribution](CONTRIBUTING.md#règles-obligatoires). Signer chaque commit avec `git commit -s`.
+Avant de créer ou compléter une fiche, appliquer le [guide de saisie des personnes et des relations](docs/saisie.md), les [règles de recherche](docs/recherche.md) et les [règles obligatoires de contribution](CONTRIBUTING.md#règles-obligatoires). Signer chaque commit avec `git commit -s`. Ajouter toute personne décédée retrouvée, quelle qu’elle soit, même sans lien familial : les arbres se reconstruisent au fur et à mesure. Seules les personnes possiblement vivantes restent privées, sous cadenas.
 
 Pour reprendre les pistes publiques, suivre la [campagne active](campagnes/atlas-167a941cfe11/README.md). Vérifier la réservation sur la branche principale. Ne pas traiter un autre lot ni changer de source sans coordination. Les tests utilisent exclusivement des données fictives.
 

@@ -28,7 +28,7 @@ Il réserve cette branche puis la remonte comme une filiation. Si la file est vi
 ## Parcours
 
 1. **Remonter aussi loin que possible.** Suivre la filiation de génération en génération dans la limite de la mission.
-2. **Ajouter dans le doute, mais marqué.** Dès qu’un document nomme un parent, l’agent l’ajoute, même sur un simple nom. Chaque personne et chaque lien portent un champ `confidence` :
+2. **Ajouter toute personne décédée retrouvée, dans le doute mais marquée.** Dès qu’un document nomme une personne décédée, quelle qu’elle soit, l’agent l’ajoute, même sur un simple nom et même sans lien familial établi (fiche libre). Les arbres se reconstruisent au fur et à mesure que les liens apparaissent. Seules les personnes possiblement vivantes restent privées, sous cadenas. Chaque personne et chaque lien portent un champ `confidence` :
    - `proven` (prouvé) : acte ou registre qui établit le fait ;
    - `probable` : plusieurs indices concordants sans acte ;
    - `hypothesis` (hypothèse) : un seul indice ou une simple mention.
@@ -40,7 +40,7 @@ Il réserve cette branche puis la remonte comme une filiation. Si la file est vi
 
 ## Famille privée
 
-Dans la famille privée, l’agent n’écrit que par les outils `lignees_famille_*` du [MCP local](mcp.md). Chaque ajout devient une proposition « à vérifier » que le propriétaire confirme ou écarte. Les mêmes règles de parcours, de confiance et de sources s’appliquent.
+Dans la famille privée, l’agent n’écrit que par les outils `lignees_famille_*` du [MCP local](mcp.md). Chaque ajout devient une proposition « à vérifier » que le propriétaire confirme ou écarte. Les mêmes règles de parcours, de confiance et de sources s’appliquent. Les personnes décédées de la famille privée peuvent être publiées dans l’atlas avec leurs sources. Les personnes possiblement vivantes n’en sortent jamais, pas plus que le nom d’un témoin vivant, les notes privées, les photos personnelles ou les adresses.
 
 ## Ordre des sources
 
