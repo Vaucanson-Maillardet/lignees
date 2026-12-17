@@ -714,3 +714,81 @@ test("Anti-doublon : tirets, accents, dates « avant » et parents en trop", asy
   assert.ok(row.facts.includes("Anne Guyon"));
   assert.equal(visibility(db, excluded(db)).has(id), true);
 });
+
+test("Un lien probable devient prouvé quand un acte arrive ensuite", async () => {
+  const { mergeEvidence } = await import("../live/deceased.mjs");
+  const db = init(":memory:");
+  const first = lot();
+  first.links[0] = {
+    ...first.links[0],
+    confidence: "probable",
+    sources: ["t1"],
+  };
+  importLot(db, first, { apply: true, now });
+  const link = () =>
+    JSON.parse(
+      db.prepare("select evidence from links where kind='parent'").get()
+        .evidence,
+    );
+  assert.equal(link()[0].confidence, "probable");
+  // A dry run lists the link to raise and writes nothing.
+  const dry = importLot(db, lot(), { now });
+  assert.equal(dry.raised.length, 1);
+  assert.deepEqual(
+    { from: dry.raised[0].from, to: dry.raised[0].to },
+    { from: "probable", to: "proven" },
+  );
+  assert.equal(link()[0].confidence, "probable");
+  const r = importLot(db, lot(), { apply: true, now });
+  assert.equal(r.raised.length, 1);
+  const proof = link();
+  assert.equal(proof.length, 1);
+  assert.equal(proof[0].confidence, "proven");
+  // Both documents stay cited: the testimony and the act.
+  assert.deepEqual(proof[0].citations.map((c) => c.type).sort(), [
+    "acte",
+    "temoignage",
+  ]);
+  // A weaker reading later never lowers the level, and nothing doubles.
+  importLot(db, first, { apply: true, now });
+  assert.equal(link()[0].confidence, "proven");
+  assert.equal(link()[0].citations.length, 2);
+  assert.equal(importLot(db, lot(), { now }).raised.length, 0);
+  // Pure helper: unknown proofs are appended, known ones merged.
+  const m = mergeEvidence(
+    JSON.stringify([{ source: "x", confidence: "probable", citations: [] }]),
+    [{ source: "x", confidence: "proven", citations: [{ label: "a" }] }],
+  );
+  assert.deepEqual(m.raised, { from: "probable", to: "proven" });
+});
+
+test("Un lien en attente garde ses preuves et les apporte au raccord", async () => {
+  const { settle } = await import("../live/deceased.mjs");
+  const db = init(":memory:");
+  const first = lot();
+  // Q999 is not in the base yet: the link waits among the pending edges.
+  first.links = [
+    {
+      kind: "sibling",
+      a: "paul",
+      b: "Q999",
+      confidence: "probable",
+      sources: ["t1"],
+    },
+  ];
+  importLot(db, first, { apply: true, now });
+  const again = lot();
+  again.links = [{ ...first.links[0], confidence: "proven", sources: ["a1"] }];
+  const r = importLot(db, again, { apply: true, now });
+  assert.equal(r.raised.length, 1);
+  const e = JSON.parse(db.prepare("select evidence from edges").get().evidence);
+  assert.equal(e.confidence, "proven");
+  assert.equal(e.citations.length, 2);
+  db.prepare(
+    "insert into people(id,name,normalized,source,facts) values('Q999','Q','q','https://www.wikidata.org/wiki/Q999','[]')",
+  ).run();
+  settle(db);
+  const l = JSON.parse(db.prepare("select evidence from links").get().evidence);
+  assert.equal(l[0].confidence, "proven");
+  assert.equal(db.prepare("select count(*) n from edges").get().n, 0);
+});
