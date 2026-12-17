@@ -20,7 +20,6 @@ test(
     const dir = fs.mkdtempSync(join(tmpdir(), "lignees-mcp-")),
       file = join(dir, "base.db"),
       key = crypto.randomBytes(32);
-    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const db = new DatabaseSync(file);
     db.exec(fs.readFileSync("live/schema.sql", "utf8"));
     db.close();
@@ -44,7 +43,26 @@ test(
     fs.writeFileSync(join(dir, "Acces-Lignees.cle"), key);
     const server = await liveServer(file, 900, { accountDir: dir });
     await new Promise((r) => server.listen(0, "127.0.0.1", r));
-    t.after(() => server.close());
+    let child;
+    // One ordered cleanup: Windows refuses to delete files that the MCP
+    // process or the server's SQLite handles still hold open.
+    t.after(async () => {
+      if (child && child.exitCode === null) {
+        const exited = once(child, "exit");
+        child.kill();
+        await exited;
+      }
+      const closed = once(server, "close");
+      server.close();
+      server.closeAllConnections();
+      await closed;
+      fs.rmSync(dir, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 100,
+      });
+    });
     const port = server.address().port;
     assert.ok(fs.existsSync(join(dir, "agent.jeton")));
     // Without the token, the edit route stays closed.
@@ -53,7 +71,7 @@ test(
     );
     assert.equal(anonymous.status, 403);
 
-    const child = spawn(
+    child = spawn(
       process.execPath,
       [fileURLToPath(new URL("../live/mcp.mjs", import.meta.url))],
       {
@@ -65,7 +83,6 @@ test(
         },
       },
     );
-    t.after(() => child.kill());
     child.stdout.setEncoding("utf8");
     const pending = new Map();
     let buffer = "";
