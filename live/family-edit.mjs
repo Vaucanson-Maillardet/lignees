@@ -1,7 +1,8 @@
 // Private family graph · agent writes and owner verdicts. Pure functions: the
 // caller decrypts the rows, applies one change and seals the result again.
-// Writing follows docs/saisie.md: only an agent proposes, every proposal
-// carries its source and stays « à vérifier » until the owner confirms or
+// Writing follows docs/saisie.md: only an agent writes, every write carries a
+// typed source. A personal testimony is written at once and flagged « pièce à
+// trouver »; any other source stays « à vérifier » until the owner confirms or
 // dismisses it. The owner never types data, he only decides.
 export const KINDS = ["parent", "sibling", "partner", "spouse", "twin"];
 const TEXT = {
@@ -38,30 +39,145 @@ const index = (rows, i, field = "fiche") => {
     throw Error("Fiche introuvable · " + field);
   return i;
 };
-// Protocol source: reference, cote or view, useful passage, consultation day.
+// Source types of docs/saisie.md. Each has its own minimal fields and a
+// reliability level shown with it. No type is refused for lacking a document:
+// a personal testimony is written at once and flagged « pièce à trouver ».
+export const SOURCE_TYPES = {
+  acte: {
+    label: "Acte ou archive",
+    level: "primaire",
+    fields: { commune: 200, acte: 160, cote: 200, consulted: 10 },
+  },
+  wikidata: {
+    label: "Wikidata",
+    level: "secondaire",
+    fields: { qid: 20, revision: 20, consulted: 10 },
+  },
+  presse: {
+    label: "Presse",
+    level: "secondaire",
+    fields: { journal: 200, parution: 10 },
+    oneOf: ["page", "url"],
+  },
+  web: {
+    label: "Page web ou annuaire",
+    level: "secondaire",
+    fields: { url: 600, consulted: 10 },
+  },
+  base: {
+    label: "Base de données publique",
+    level: "secondaire",
+    fields: { base: 120, record: 200, consulted: 10 },
+  },
+  arbre: {
+    label: "Arbre en ligne",
+    level: "indice",
+    fields: { url: 600, author: 160, consulted: 10 },
+  },
+  photo: {
+    label: "Photo ou publication",
+    level: "indice",
+    fields: { date: 10, caption: 600 },
+    oneOf: ["url", "file"],
+  },
+  temoignage: {
+    label: "Témoignage",
+    level: "témoignage",
+    fields: { declarant: 120, date: 10 },
+  },
+};
+export const LEVELS = {
+  primaire: "Source primaire",
+  secondaire: "Source secondaire",
+  indice: "Indice",
+  "témoignage": "Témoignage",
+};
+const NAMES = {
+  commune: "commune", acte: "type d’acte", cote: "cote ou vue",
+  consulted: "date de consultation", qid: "identifiant Wikidata",
+  revision: "révision", journal: "titre du journal", parution: "date de parution",
+  page: "page", url: "lien", base: "nom de la base", record: "identifiant de l’enregistrement",
+  author: "auteur de l’arbre", date: "date", caption: "légende", file: "fichier",
+  declarant: "personne qui déclare",
+};
+const today = (now) => new Date(now).toISOString().slice(0, 10);
+export function sourceLabel(s) {
+  const at = s.consulted ? " · consulté le " + s.consulted : "";
+  switch (s.type) {
+    case "acte": return s.acte + " · " + s.commune + " · " + s.cote + at;
+    case "wikidata": return "Wikidata " + s.qid + " · révision " + s.revision + at;
+    case "presse": return s.journal + " · " + s.parution + (s.page ? " · p. " + s.page : "");
+    case "web": return (s.ref ? s.ref + " · " : "") + s.url + at;
+    case "base": return s.base + " · " + s.record + at;
+    case "arbre": return "Arbre de " + s.author + " · " + s.url + at;
+    case "photo": return "Photo du " + s.date + " · " + s.caption;
+    case "temoignage": return "Témoignage de " + s.declarant + " · " + s.date;
+  }
+  return "";
+}
+// Normalise one source. Required: the fields of its type. Advised, never
+// required: the useful passage. Returns type, level and a readable label.
 export function protocolSource(s, now = Date.now()) {
   if (!s || typeof s !== "object" || Array.isArray(s))
     throw Error(
-      "Source requise · référence, cote ou vue, passage utile et date de consultation",
+      "Source requise · type : " + Object.keys(SOURCE_TYPES).join(", "),
     );
-  const out = {
-    ref: need(s.ref, 200, "référence de la source"),
-    cote: need(s.cote, 200, "cote ou vue"),
-    passage: need(s.passage, 1000, "passage utile"),
-    consulted: need(s.consulted, 10, "date de consultation"),
-  };
-  if (!DAY.test(out.consulted))
-    throw Error("Date de consultation attendue AAAA-MM-JJ");
-  if (out.consulted > new Date(now).toISOString().slice(0, 10))
-    throw Error("La date de consultation est dans le futur");
-  const url = clean(s.url, 600, "lien");
-  if (url) {
-    if (!/^https:\/\/\S+$/.test(url)) throw Error("Lien HTTPS attendu");
-    out.url = url;
+  const type = s.type === "témoignage" ? "temoignage" : s.type;
+  const spec = SOURCE_TYPES[type];
+  if (!spec)
+    throw Error(
+      "Type de source attendu : " + Object.keys(SOURCE_TYPES).join(", "),
+    );
+  const out = { type, level: spec.level };
+  const input = { ...s };
+  if (type === "temoignage") {
+    input.declarant ??= "Victor";
+    input.date ??= today(now);
   }
+  for (const [key, max] of Object.entries(spec.fields))
+    out[key] = need(input[key], max, NAMES[key] || key);
+  for (const key of ["page", "file", "ref", "url"])
+    if (!(key in spec.fields)) {
+      const v = clean(input[key], key === "url" ? 600 : 200, NAMES[key] || key);
+      if (v) out[key] = v;
+    }
+  if (spec.oneOf && !spec.oneOf.some((k) => out[k]))
+    throw Error(
+      "Champ requis · " + spec.oneOf.map((k) => NAMES[k]).join(" ou "),
+    );
+  const passage = clean(input.passage, 1000, "passage utile");
+  if (passage) out.passage = passage;
+  if (out.url && !/^https:\/\/\S+$/.test(out.url))
+    throw Error("Lien HTTPS attendu");
+  if (out.qid && !/^Q[1-9]\d*$/.test(out.qid))
+    throw Error("Identifiant Wikidata attendu, par exemple Q42");
+  if (out.revision && !/^\d+$/.test(out.revision))
+    throw Error("Révision Wikidata attendue en chiffres");
+  for (const key of ["consulted"])
+    if (out[key]) {
+      if (!DAY.test(out[key])) throw Error("Date de consultation attendue AAAA-MM-JJ");
+      if (out[key] > today(now)) throw Error("La date de consultation est dans le futur");
+    }
+  for (const key of ["parution", "date"])
+    if (out[key]) {
+      if (!DATE.test(out[key]))
+        throw Error("Date attendue AAAA, AAAA-MM ou AAAA-MM-JJ · " + NAMES[key]);
+      if (out[key] > today(now).slice(0, out[key].length))
+        throw Error("Date dans le futur · " + NAMES[key]);
+    }
+  out.label = sourceLabel(out);
   return out;
 }
-const sourceText = (s) => s.ref + " · " + s.cote + " · consulté le " + s.consulted;
+const sourceText = (s) => s.label;
+const research = (title, source) => ({
+  title,
+  ...(source.passage ? { detail: source.passage } : {}),
+  ref:
+    source.level === "témoignage"
+      ? source.label + " · pièce à trouver"
+      : LEVELS[source.level] + " · " + source.label,
+  ...(source.url ? { url: source.url } : {}),
+});
 const fold = (s) =>
   (s || "")
     .normalize("NFD")
@@ -145,9 +261,26 @@ const proposalId = (now) =>
 const propose = (row, entry) => {
   row.proposals = [...(row.proposals || []), entry];
 };
+const declare = (row, entry, task) => {
+  row.testimonies = [...(row.testimonies || []), { ...entry, task }];
+  row.tasks = [...(row.tasks || []), task];
+};
 const agentName = (a) => clean(a, 60, "agent") || "agent";
+export const FIELD_LABELS = {
+  name: "Nom affiché", given: "Prénoms", family: "Nom de famille",
+  maiden: "Nom de naissance", birth: "Naissance", place: "Lieu de naissance",
+  death: "Décès", deathPlace: "Lieu de décès", occupation: "Profession",
+  role: "Rôle de parent", label: "Place dans la famille", note: "Note",
+};
+const LINK_LABELS = {
+  parent: "le lien de parent avec", sibling: "la fratrie avec",
+  partner: "l’union avec", spouse: "le mariage avec", twin: "la gémellité avec",
+};
+// Wording of a declared link: always « selon », never « attesté ».
+export const declared = (s) => "Selon " + s.declarant + " · pièce à trouver";
 
-// An agent proposes. Nothing it writes is ever confirmed here.
+// An agent writes. A testimony goes in at once and asks for a document; any
+// other source stays a proposal « à vérifier » until the owner decides.
 export function applyAgentEdit(state, change, now = Date.now(), agent = "agent") {
   const rows = structuredClone(state.rows),
     links = state.links.map((e) => [...e]);
@@ -155,30 +288,51 @@ export function applyAgentEdit(state, change, now = Date.now(), agent = "agent")
     throw Error("Modification invalide");
   const by = agentName(agent);
   const source = protocolSource(change.source, now);
+  const testimony = source.type === "temoignage";
+  const warnings = [];
   const base = () => ({ id: proposalId(now), at: now, agent: by, source });
+  const done = (index) => ({ rows, links, index, warnings, source, testimony });
   if (change.op === "person") {
     if (change.index === undefined || change.index === null) {
       if (rows.length >= 10000) throw Error("Limite de fiches atteinte");
       const added = person(change.fields);
       const identifier = clean(change.identifier, 200, "identifiant");
       const twins = homonyms(rows, added);
-      if (twins.length && !identifier)
-        throw Error(
+      if (twins.length && !identifier) {
+        const message =
           "Homonyme probable · fiche " +
-            twins.join(", ") +
-            ". Compléter cette fiche ou fournir un identifiant qui distingue les deux personnes.",
-        );
+          twins.join(", ") +
+          ". Vérifier qu’il ne s’agit pas de la même personne.";
+        // A testimony is never blocked: the homonym becomes a warning.
+        if (!testimony)
+          throw Error(
+            message.replace(
+              ". Vérifier",
+              ". Compléter cette fiche ou fournir un identifiant qui distingue les deux personnes. Vérifier",
+            ),
+          );
+        warnings.push(message);
+      }
       added.addedAt = now;
-      added.addedByAgent = true;
       if (identifier) added.identifier = identifier;
-      added.tasks = [...added.tasks, VERIFY];
       added.research = [
         ...(added.research || []),
-        { title: "Source de la fiche", detail: source.passage, ref: sourceText(source), ...(source.url ? { url: source.url } : {}) },
+        research(testimony ? "Témoignage" : "Source de la fiche", source),
       ];
-      propose(added, { ...base(), type: "person" });
+      if (testimony) {
+        added.declaredBy = source.declarant;
+        declare(
+          added,
+          { ...base(), target: { type: "person" } },
+          "Trouver une pièce pour la fiche de " + added.name,
+        );
+      } else {
+        added.addedByAgent = true;
+        added.tasks = [...added.tasks, VERIFY];
+        propose(added, { ...base(), type: "person" });
+      }
       rows.push(added);
-      return { rows, links, index: rows.length - 1 };
+      return done(rows.length - 1);
     }
     const i = index(rows, change.index);
     const before = rows[i];
@@ -187,14 +341,29 @@ export function applyAgentEdit(state, change, now = Date.now(), agent = "agent")
     if (!changed.length) throw Error("Aucun fait nouveau");
     rows[i] = after;
     for (const field of changed)
-      propose(rows[i], {
-        ...base(),
-        type: "fact",
-        field,
-        value: after[field],
-        previous: before[field],
-      });
-    return { rows, links, index: i };
+      if (testimony)
+        declare(
+          rows[i],
+          {
+            ...base(),
+            target: { type: "fact", field },
+            value: after[field],
+            previous: before[field],
+          },
+          "Trouver une pièce pour " +
+            (FIELD_LABELS[field] || field).toLowerCase() +
+            " de " + after.name +
+            (after[field] === undefined ? "" : " (" + after[field] + ")"),
+        );
+      else
+        propose(rows[i], {
+          ...base(),
+          type: "fact",
+          field,
+          value: after[field],
+          previous: before[field],
+        });
+    return done(i);
   }
   if (change.op === "link") {
     if (change.action && change.action !== "add")
@@ -212,30 +381,61 @@ export function applyAgentEdit(state, change, now = Date.now(), agent = "agent")
       throw Error("Ce lien créerait une boucle d’ascendance");
     if (k === 0 && links.filter((e) => e[2] === 0 && e[1] === b).length >= 2)
       throw Error("Cette fiche a déjà deux parents");
-    rows[b].proofByPerson = {
-      ...rows[b].proofByPerson,
-      [a]: "À vérifier · " + sourceText(source) + " · " + source.passage,
-    };
-    propose(rows[b], { ...base(), type: "link", from: a, kind: KINDS[k] });
+    if (testimony) {
+      rows[b].proofByPerson = { ...rows[b].proofByPerson, [a]: declared(source) };
+      declare(
+        rows[b],
+        { ...base(), target: { type: "link", from: a, kind: KINDS[k] } },
+        "Trouver une pièce pour " + LINK_LABELS[KINDS[k]] + " " + rows[a].name,
+      );
+    } else {
+      rows[b].proofByPerson = {
+        ...rows[b].proofByPerson,
+        [a]:
+          "À vérifier · " + LEVELS[source.level] + " · " + sourceText(source) +
+          (source.passage ? " · " + source.passage : ""),
+      };
+      propose(rows[b], { ...base(), type: "link", from: a, kind: KINDS[k] });
+    }
     links.push([a, b, k]);
-    return { rows, links, index: b };
+    return done(b);
   }
   if (change.op === "source") {
     const i = index(rows, change.index);
     const title = need(change.title, 160, "titre");
     const id = proposalId(now);
-    rows[i].research = [
-      ...(rows[i].research || []),
-      {
-        id,
-        title,
-        detail: source.passage,
-        ref: sourceText(source),
-        ...(source.url ? { url: source.url } : {}),
-      },
-    ];
-    propose(rows[i], { ...base(), id, type: "source", title });
-    return { rows, links, index: i };
+    const supports = clean(change.supports, 40, "témoignage appuyé");
+    const t = supports && (rows[i].testimonies || []).find((x) => x.id === supports);
+    if (supports && !t) throw Error("Témoignage introuvable sur cette fiche");
+    if (t && testimony)
+      throw Error("Un témoignage s’appuie sur une pièce, pas sur un autre témoignage");
+    rows[i].research = [...(rows[i].research || []), { id, ...research(title, source) }];
+    if (testimony) {
+      declare(
+        rows[i],
+        { ...base(), id, target: { type: "source" }, title },
+        "Trouver une pièce pour « " + title + " »",
+      );
+      return done(i);
+    }
+    const entry = { ...base(), id, type: "source", title };
+    if (t) {
+      // The document replaces the « pièce à trouver » badge, pending review.
+      entry.supports = t.id;
+      entry.previousProof =
+        t.target.type === "link" ? rows[i].proofByPerson?.[t.target.from] : undefined;
+      t.document = { id, level: source.level, label: source.label };
+      rows[i].tasks = (rows[i].tasks || []).filter((x) => x !== t.task);
+      if (t.target.type === "link")
+        rows[i].proofByPerson = {
+          ...rows[i].proofByPerson,
+          [t.target.from]:
+            "Selon " + t.source.declarant + " · pièce proposée · " +
+            LEVELS[source.level] + " · " + source.label,
+        };
+    }
+    propose(rows[i], entry);
+    return done(i);
   }
   throw Error("Modification inconnue");
 }
@@ -258,6 +458,14 @@ function dropRow(rows, links, i) {
       r.proposals = r.proposals
         .filter((p) => !(p.type === "link" && p.from === i))
         .map((p) => (p.type === "link" ? { ...p, from: shift(p.from) } : p));
+    if (r.testimonies)
+      r.testimonies = r.testimonies
+        .filter((t) => !(t.target.type === "link" && t.target.from === i))
+        .map((t) =>
+          t.target.type === "link"
+            ? { ...t, target: { ...t.target, from: shift(t.target.from) } }
+            : t,
+        );
     for (const key of ["adoptiveFrom", "godfathers"])
       if (Array.isArray(r[key]))
         r[key] = r[key].filter((x) => x !== i).map(shift);
@@ -283,6 +491,16 @@ export function applyVerdict(state, verdict) {
     if (p.type === "person") {
       rows[i].tasks = (rows[i].tasks || []).filter((t) => t !== VERIFY);
       delete rows[i].addedByAgent;
+    }
+    if (p.type === "source" && p.supports) {
+      const t = (rows[i].testimonies || []).find((x) => x.id === p.supports);
+      if (t?.document) t.document.confirmed = true;
+      if (t?.target.type === "link")
+        rows[i].proofByPerson = {
+          ...rows[i].proofByPerson,
+          [t.target.from]:
+            "Selon " + t.source.declarant + " · " + LEVELS[p.source.level] + " · " + p.source.label,
+        };
     }
     if (p.type === "link" && rows[i].proofByPerson?.[p.from])
       rows[i].proofByPerson[p.from] = rows[i].proofByPerson[p.from].replace(
@@ -311,7 +529,16 @@ export function applyVerdict(state, verdict) {
     if (p.previous === undefined) delete rows[i][p.field];
     else rows[i][p.field] = p.previous;
   }
-  if (p.type === "source")
+  if (p.type === "source") {
     rows[i].research = (rows[i].research || []).filter((r) => r.id !== p.id);
+    const t = p.supports && (rows[i].testimonies || []).find((x) => x.id === p.supports);
+    if (t) {
+      // Back to the plain testimony: the document is still to be found.
+      delete t.document;
+      rows[i].tasks = [...(rows[i].tasks || []), t.task];
+      if (t.target.type === "link" && p.previousProof)
+        rows[i].proofByPerson = { ...rows[i].proofByPerson, [t.target.from]: p.previousProof };
+    }
+  }
   return { rows, links, index: i };
 }

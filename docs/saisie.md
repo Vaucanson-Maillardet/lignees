@@ -82,7 +82,11 @@ Une publication sociale avec photo peut corroborer un fait explicite. Relever en
 
 ### Famille privée : seuls les agents écrivent
 
-Dans la famille privée, personne ne saisit de données à la main. Un agent propose chaque fiche, fait, lien ou source par les outils `lignees_famille_*` du [MCP local](mcp.md), avec la référence, la cote ou la vue, le passage utile et la date de consultation. Le serveur refuse une écriture sans ces éléments, un homonyme probable sans identifiant distinctif et toute validation de filiation. Chaque proposition reste « à vérifier » jusqu’à la décision du propriétaire, qui la confirme ou l’écarte sans rien modifier. Chaque écriture et chaque décision sont journalisées sur le poste.
+Dans la famille privée, personne ne saisit de données à la main. Un agent écrit chaque fiche, fait, lien ou source par les outils `lignees_famille_*` du [MCP local](mcp.md), avec une source typée. Il faut diversifier les sources : acte d’état civil ou archive (source primaire), Wikidata, presse, page web ou annuaire, base publique comme l’Insee/MatchID, la BnF ou le GND (sources secondaires), arbre en ligne ou photo (indices, jamais preuves), témoignage. Chaque type a ses champs minimaux, détaillés dans le [guide du MCP](mcp.md). Le passage recopié est conseillé, pas obligatoire. Aucune écriture n’est refusée faute de pièce.
+
+Le témoignage personnel est admis. Ce que Victor ou un proche nommé déclare est écrit tout de suite, affiché « Témoignage de … · pièce à trouver », et ouvre une tâche de recherche pour qu’un agent trouve ensuite la pièce. Une filiation déclarée se lit « selon Victor », jamais « attestée ». Un homonyme probable ne bloque pas un témoignage, il est signalé.
+
+Tout ce qu’un agent trouve et appuie sur une autre source reste une proposition « à vérifier » jusqu’à la décision du propriétaire, qui la confirme ou l’écarte sans rien modifier. Le serveur refuse un homonyme probable sans identifiant distinctif et toute validation automatique de filiation. Chaque écriture et chaque décision sont journalisées sur le poste.
 
 ## Exemple fictif
 

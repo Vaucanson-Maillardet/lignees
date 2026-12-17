@@ -359,8 +359,9 @@ export function localAccounts(dir, file, preview = false) {
         busy = false;
       }
     }
-    // Writes follow docs/saisie.md: only a local agent proposes, the owner
-    // confirms or dismisses. No human session can type data into the tree.
+    // Writes follow docs/saisie.md: only a local agent writes, with a typed
+    // source. Testimonies go in at once, other sources wait for the owner,
+    // who only confirms or dismisses. No human session types data in.
     const journal = (entry) =>
       appendFile(
         file + ".journal",
@@ -381,8 +382,24 @@ export function localAccounts(dir, file, preview = false) {
           return fail(e.message, 400);
         }
         const rev = await saveFamily(next.rows, next.links);
-        await journal({ ...entry, index: next.index });
-        return ok({ rev, index: next.index, count: next.rows.length });
+        const extra = {
+          ...(next.source
+            ? {
+                source: next.source.label,
+                fiabilite: next.source.level,
+                mode: next.testimony ? "témoignage" : "proposition",
+              }
+            : {}),
+          ...(next.warnings?.length ? { avertissements: next.warnings } : {}),
+        };
+        await journal({ ...entry, ...extra, index: next.index });
+        return ok({
+          rev,
+          index: next.index,
+          count: next.rows.length,
+          ...(next.testimony ? { temoignage: true } : {}),
+          ...(next.warnings?.length ? { warnings: next.warnings } : {}),
+        });
       } finally {
         editing = false;
       }
@@ -398,11 +415,6 @@ export function localAccounts(dir, file, preview = false) {
           by: "agent",
           agent: name,
           tool: String(b.tool || b.change?.op || "").slice(0, 60),
-          source: b.change?.source
-            ? [b.change.source.ref, b.change.source.cote, b.change.source.consulted]
-                .map((v) => String(v || "").slice(0, 200))
-                .join(" · ")
-            : "",
         },
       );
     }

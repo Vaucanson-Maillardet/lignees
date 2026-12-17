@@ -17,12 +17,15 @@ import { localAccounts } from "../live/accounts.mjs";
 // Synthetic family only.
 const NOW = Date.UTC(2026, 11, 17);
 const src = (extra = {}) => ({
-  ref: "Registre fictif de Val-des-Pins",
+  type: "acte",
+  commune: "Val-des-Pins",
+  acte: "Acte de naissance fictif",
   cote: "Cote fictive 1 E 2, vue 3",
   passage: "Le registre fictif cite Gamma Test.",
   consulted: "2026-12-16",
   ...extra,
 });
+const said = (extra = {}) => ({ type: "temoignage", ...extra });
 const base = () => ({
   rows: [
     { name: "Alpha Test", label: "", note: "", tasks: [] },
@@ -33,14 +36,20 @@ const base = () => ({
 const agent = (state, change) =>
   applyAgentEdit(state, { source: src(), ...change }, NOW, "agent-test");
 
-test("the protocol source is mandatory and complete", () => {
-  for (const missing of ["ref", "cote", "passage", "consulted"])
+test("each source type has its own minimal fields, the passage is advised", () => {
+  for (const missing of ["commune", "acte", "cote", "consulted"])
     assert.throws(
       () => protocolSource(src({ [missing]: "" }), NOW),
       /requis/,
       missing,
     );
+  // The passage is advised, never required.
+  assert.equal(protocolSource(src({ passage: "" }), NOW).passage, undefined);
   assert.throws(() => protocolSource(undefined, NOW), /Source requise/);
+  assert.throws(
+    () => protocolSource({ type: "rumeur" }, NOW),
+    /Type de source/,
+  );
   assert.throws(
     () => protocolSource(src({ consulted: "2026-12" }), NOW),
     /AAAA-MM-JJ/,
@@ -52,6 +61,93 @@ test("the protocol source is mandatory and complete", () => {
   assert.throws(
     () => protocolSource(src({ url: "http://exemple.test" }), NOW),
     /HTTPS/,
+  );
+  const ok = (s, level, label) => {
+    const out = protocolSource(s, NOW);
+    assert.equal(out.level, level, s.type);
+    assert.match(out.label, label, s.type);
+  };
+  ok(src(), "primaire", /Acte de naissance fictif · Val-des-Pins/);
+  ok(
+    { type: "wikidata", qid: "Q42", revision: "123", consulted: "2026-12-16" },
+    "secondaire",
+    /Wikidata Q42 · révision 123/,
+  );
+  assert.throws(
+    () =>
+      protocolSource(
+        { type: "wikidata", qid: "42", revision: "1", consulted: "2026-12-16" },
+        NOW,
+      ),
+    /Wikidata/,
+  );
+  ok(
+    {
+      type: "presse",
+      journal: "Gazette fictive",
+      parution: "1953-04",
+      page: "4",
+    },
+    "secondaire",
+    /Gazette fictive · 1953-04 · p. 4/,
+  );
+  assert.throws(
+    () =>
+      protocolSource(
+        { type: "presse", journal: "Gazette fictive", parution: "1953" },
+        NOW,
+      ),
+    /page ou lien/,
+  );
+  ok(
+    {
+      type: "web",
+      url: "https://exemple.test/annuaire",
+      consulted: "2026-12-16",
+    },
+    "secondaire",
+    /exemple\.test/,
+  );
+  ok(
+    {
+      type: "base",
+      base: "Base fictive des décès",
+      record: "2003-0001",
+      consulted: "2026-12-16",
+    },
+    "secondaire",
+    /Base fictive des décès · 2003-0001/,
+  );
+  ok(
+    {
+      type: "arbre",
+      url: "https://exemple.test/arbre",
+      author: "Auteur fictif",
+      consulted: "2026-12-16",
+    },
+    "indice",
+    /Arbre de Auteur fictif/,
+  );
+  ok(
+    {
+      type: "photo",
+      date: "2019-08",
+      caption: "Réunion fictive",
+      file: "photo-fictive.jpg",
+    },
+    "indice",
+    /Photo du 2019-08 · Réunion fictive/,
+  );
+  assert.throws(
+    () => protocolSource({ type: "photo", date: "2019", caption: "x" }, NOW),
+    /lien ou fichier/,
+  );
+  // A testimony needs nobody but its declarant, Victor by default, and a date.
+  ok(said(), "témoignage", /Témoignage de Victor · 2026-12-17/);
+  ok(
+    said({ declarant: "Proche fictif", date: "2026-12-01" }),
+    "témoignage",
+    /Témoignage de Proche fictif/,
   );
   assert.throws(
     () =>
@@ -84,7 +180,10 @@ test("an agent proposes a person with its source, partial dates kept", () => {
   assert.equal(row.proposals[0].type, "person");
   assert.equal(row.proposals[0].agent, "agent-test");
   assert.equal(row.proposals[0].source.cote, "Cote fictive 1 E 2, vue 3");
-  assert.match(row.research[0].ref, /consulté le 2026-12-16/);
+  assert.match(
+    row.research[0].ref,
+    /^Source primaire · .*consulté le 2026-12-16/,
+  );
   assert.equal(state.rows.length, 2);
 });
 
@@ -228,6 +327,112 @@ test("a dismissed fiche is removed and every index shifts", () => {
   ]);
   assert.equal(r.rows[0].proposals[0].from, 2);
   assert.ok(r.rows[0].proofByPerson[2]);
+});
+
+test("a testimony is written at once, flagged « pièce à trouver »", () => {
+  const t = (state, change) =>
+    applyAgentEdit(state, { source: said(), ...change }, NOW, "agent-test");
+  // A sibling declared by Victor: written, no proposal, a research task opens.
+  let r = t(base(), {
+    op: "person",
+    fields: { given: "Gamma", family: "Test" },
+  });
+  let row = r.rows[2];
+  assert.equal(r.testimony, true);
+  assert.equal(row.proposals, undefined);
+  assert.equal(row.addedByAgent, undefined);
+  assert.equal(row.declaredBy, "Victor");
+  assert.equal(row.testimonies[0].source.level, "témoignage");
+  assert.deepEqual(row.tasks, [
+    "Trouver une pièce pour la fiche de Gamma Test",
+  ]);
+  assert.match(
+    row.research[0].ref,
+    /Témoignage de Victor · 2026-12-17 · pièce à trouver/,
+  );
+  // A declared link reads « selon Victor », never « attesté ».
+  r = t(r, { op: "link", from: 0, to: 2, kind: "sibling" });
+  assert.deepEqual(r.links.at(-1), [0, 2, 1]);
+  assert.equal(r.rows[2].proofByPerson[0], "Selon Victor · pièce à trouver");
+  assert.doesNotMatch(JSON.stringify(r.rows[2]), /attest/i);
+  assert.equal(r.rows[2].proposals, undefined);
+  // A declared fact: written, one task per fact.
+  r = t(r, { op: "person", index: 2, fields: { birth: "1995" } });
+  assert.equal(r.rows[2].birth, "1995");
+  assert.ok(
+    r.rows[2].tasks.includes(
+      "Trouver une pièce pour naissance de Gamma Test (1995)",
+    ),
+  );
+  // A probable homonym does not block a testimony: it becomes a warning.
+  const twin = t(r, { op: "person", fields: { name: "Alpha Test" } });
+  assert.equal(twin.rows.length, 4);
+  assert.match(twin.warnings[0], /Homonyme probable · fiche 0/);
+  // But it still blocks a documented proposal.
+  assert.throws(
+    () => agent(r, { op: "person", fields: { name: "Alpha Test" } }),
+    /Homonyme/,
+  );
+});
+
+test("a document found later replaces the badge, pending the owner", () => {
+  let r = applyAgentEdit(
+    base(),
+    { op: "link", from: 1, to: 0, kind: "sibling", source: said() },
+    NOW,
+  );
+  const tid = r.rows[0].testimonies[0].id;
+  const task = r.rows[0].testimonies[0].task;
+  assert.ok(r.rows[0].tasks.includes(task));
+  // A testimony cannot back another testimony.
+  assert.throws(
+    () =>
+      applyAgentEdit(
+        r,
+        { op: "source", index: 0, title: "x", supports: tid, source: said() },
+        NOW,
+      ),
+    /pièce/,
+  );
+  assert.throws(
+    () => agent(r, { op: "source", index: 0, title: "x", supports: "nope" }),
+    /introuvable/,
+  );
+  const doc = agent(r, {
+    op: "source",
+    index: 0,
+    title: "Recensement fictif",
+    supports: tid,
+  });
+  const t = doc.rows[0].testimonies[0];
+  assert.equal(t.document.level, "primaire");
+  assert.ok(!doc.rows[0].tasks.includes(task));
+  assert.match(
+    doc.rows[0].proofByPerson[1],
+    /^Selon Victor · pièce proposée · Source primaire/,
+  );
+  const p = doc.rows[0].proposals[0];
+  assert.equal(p.supports, tid);
+  // The owner confirms: the document becomes the link's source.
+  const yes = applyVerdict(doc, {
+    index: 0,
+    proposal: p.id,
+    decision: "confirm",
+  });
+  assert.equal(yes.rows[0].testimonies[0].document.confirmed, true);
+  assert.match(
+    yes.rows[0].proofByPerson[1],
+    /^Selon Victor · Source primaire · Acte de naissance fictif/,
+  );
+  // The owner dismisses: back to « pièce à trouver », the task reopens.
+  const no = applyVerdict(doc, {
+    index: 0,
+    proposal: p.id,
+    decision: "reject",
+  });
+  assert.equal(no.rows[0].testimonies[0].document, undefined);
+  assert.ok(no.rows[0].tasks.includes(task));
+  assert.equal(no.rows[0].proofByPerson[1], "Selon Victor · pièce à trouver");
 });
 
 test("sources need a title and the protocol fields", () => {
@@ -393,6 +598,8 @@ test("only the local agent writes; the owner only confirms or dismisses", async 
     assert.equal(log[0].agent, "agent-test");
     assert.equal(log[0].tool, "famille_add");
     assert.match(log[0].source, /Cote fictive/);
+    assert.equal(log[0].fiabilite, "primaire");
+    assert.equal(log[0].mode, "proposition");
     // The agent cannot decide; the owner can.
     const state = await call("family");
     const proposal = state.data.rows[1].proposals[0].id;

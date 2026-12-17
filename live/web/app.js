@@ -157,6 +157,7 @@ function installFamily(rows) {
       familyNote: row?.note,
       research: row?.research,
       proposals: row?.proposals || [],
+      testimonies: row?.testimonies || [],
       tasks: row?.tasks || [],
       addedAt: row?.addedAt,
       facts: [...(row?.place
@@ -658,6 +659,45 @@ function reviewTitle(x) {
   const label = REVIEW_FIELDS[x.field] || x.field;
   return label + " · " + (x.value === undefined ? "effacer" : x.value);
 }
+const LEVEL_NAMES = {
+  primaire: "Source primaire", secondaire: "Source secondaire",
+  indice: "Indice", "témoignage": "Témoignage",
+};
+const sourceBadge = (level) =>
+  '<span class="sourceLevel" data-level="' + esc(level) + '">' +
+  esc(LEVEL_NAMES[level] || level) + "</span>";
+function testimonyTitle(t) {
+  if (t.target.type === "person") return "Fiche déclarée";
+  if (t.target.type === "source") return "Source · " + t.title;
+  if (t.target.type === "link") {
+    const other = familyPeople[t.target.from];
+    return (REVIEW_KINDS[t.target.kind] || "Lien") + (other ? " · " + other.name : "");
+  }
+  const label = REVIEW_FIELDS[t.target.field] || t.target.field;
+  return label + " · " + (t.value === undefined ? "effacé" : t.value);
+}
+// Personal testimonies: written at once, a document is still to be found.
+function testimonyPanel(p) {
+  if (!p.testimonies?.length) return "";
+  return (
+    '<section class="testimonies" aria-labelledby="testimonyTitle"><h3 id="testimonyTitle">Témoignages</h3>' +
+    p.testimonies.map((t) => {
+      const who = "Témoignage de " + t.source.declarant;
+      const badge = !t.document
+        ? '<span class="testimonyBadge">' + esc(who) + " · pièce à trouver</span>"
+        : sourceBadge(t.document.level) +
+          (t.document.confirmed ? "" : '<span class="testimonyPending">à vérifier</span>');
+      return (
+        '<article class="testimonyItem"><p class="testimonyWhat">' + esc(testimonyTitle(t)) + "</p>" +
+        '<p class="testimonyBadges">' + badge + "</p>" +
+        '<p class="testimonyMeta">' +
+        (t.document ? esc(t.document.label) + " · " + esc(who) : "Déclaré le " + esc(t.source.date) + " · une recherche est ouverte") +
+        "</p></article>"
+      );
+    }).join("") +
+    "</section>"
+  );
+}
 function reviewPanel(p) {
   if (!account.owner || !p.proposals?.length) return "";
   return (
@@ -666,10 +706,11 @@ function reviewPanel(p) {
     " d’agent</h3>" +
     p.proposals.map((x) =>
       '<article class="reviewItem"><p class="reviewWhat">' + esc(reviewTitle(x)) + "</p>" +
-      '<p class="reviewSource">' + esc(x.source.ref) + " · " + esc(x.source.cote) +
+      '<p class="reviewSource">' + sourceBadge(x.source.level) + esc(x.source.label) +
       (x.source.url ? ' · <a href="' + esc(x.source.url) + '" target="_blank" rel="noopener noreferrer">document</a>' : "") +
-      "</p><blockquote>" + esc(x.source.passage) + "</blockquote>" +
-      '<p class="reviewMeta">Proposé par ' + esc(x.agent) + " · consulté le " + esc(x.source.consulted) + "</p>" +
+      "</p>" + (x.source.passage ? "<blockquote>" + esc(x.source.passage) + "</blockquote>" : "") +
+      '<p class="reviewMeta">Proposé par ' + esc(x.agent) +
+      (x.supports ? " · appuie un témoignage" : "") + "</p>" +
       '<div class="reviewButtons"><button type="button" class="reviewReject" data-verdict="reject" data-id="' + p.id + '" data-proposal="' + esc(x.id) + '">Écarter</button>' +
       '<button type="button" class="reviewConfirm" data-verdict="confirm" data-id="' + p.id + '" data-proposal="' + esc(x.id) + '">Confirmer</button></div></article>'
     ).join("") +
@@ -2336,7 +2377,9 @@ function profile(p) {
         ? source("https://www.wikidata.org/wiki/" + p.id, "Wikidata")
         : "") +
     "</div>" +
-    (familyMember(p.id) ? reviewPanel(familyMember(p.id)) : "") +
+    (familyMember(p.id)
+      ? reviewPanel(familyMember(p.id)) + testimonyPanel(familyMember(p.id))
+      : "") +
     '<button id="discovery">Réseau Wikidata ↗</button>' +
     (identity ? '<div class="identityList">' + identity + "</div>" : "") +
     (lives || resting

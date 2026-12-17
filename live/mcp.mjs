@@ -166,34 +166,63 @@ function registerWrite(name, description, route, properties, required) {
     openWorldHint: false,
   };
 }
-// Every write carries the protocol source of docs/saisie.md.
-const sourceFields = {
-  source_reference: text(200),
-  source_cote: text(200),
-  source_passage: text(1000),
-  source_consulte: text(10, {
-    pattern: "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$",
-  }),
-  source_lien: text(600, { pattern: "^https://\\S+$" }),
-};
-const sourceRequired = [
-  "source_reference",
-  "source_cote",
-  "source_passage",
-  "source_consulte",
+// Every write carries a typed source (docs/saisie.md). Only the type is
+// required here; the server checks the minimal fields of that type.
+const SOURCE_TYPES = [
+  "acte", "wikidata", "presse", "web", "base", "arbre", "photo", "temoignage",
 ];
+const day = text(10, {
+  pattern: "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$",
+});
+const sourceFields = {
+  source_type: text(10, {
+    pattern: "^(" + SOURCE_TYPES.join("|") + ")$",
+    enum: SOURCE_TYPES,
+    description:
+      "acte (acte d’état civil ou archive, source primaire) : source_commune, source_acte, source_cote, source_consulte · wikidata (secondaire) : source_qid, source_revision, source_consulte · presse (secondaire) : source_journal, source_parution, source_page ou source_lien · web (page web ou annuaire, secondaire) : source_lien, source_consulte · base (Insee/MatchID, BnF, GND…, secondaire) : source_base, source_enregistrement, source_consulte · arbre (arbre en ligne, indice et non preuve) : source_lien, source_auteur, source_consulte · photo (photo ou publication sociale, indice) : source_date, source_legende, source_lien ou source_fichier · temoignage (déclaration personnelle) : source_declarant (Victor par défaut), source_date (aujourd’hui par défaut).",
+  }),
+  source_commune: text(200),
+  source_acte: text(160),
+  source_cote: text(200),
+  source_consulte: day,
+  source_qid: text(20, { pattern: "^Q[1-9]\\d*$" }),
+  source_revision: text(20, { pattern: "^\\d+$" }),
+  source_journal: text(200),
+  source_parution: date,
+  source_page: text(200),
+  source_lien: text(600, { pattern: "^https://\\S+$" }),
+  source_base: text(120),
+  source_enregistrement: text(200),
+  source_auteur: text(160),
+  source_date: date,
+  source_legende: text(600),
+  source_fichier: text(200),
+  source_declarant: text(120),
+  source_titre: text(200),
+  source_passage: text(1000),
+};
+const sourceRequired = ["source_type"];
+const SOURCE_KEYS = {
+  source_commune: "commune", source_acte: "acte", source_cote: "cote",
+  source_consulte: "consulted", source_qid: "qid", source_revision: "revision",
+  source_journal: "journal", source_parution: "parution", source_page: "page",
+  source_lien: "url", source_base: "base", source_enregistrement: "record",
+  source_auteur: "author", source_date: "date", source_legende: "caption",
+  source_fichier: "file", source_declarant: "declarant", source_titre: "ref",
+  source_passage: "passage",
+};
 const protocol =
-  " Source obligatoire : référence, cote ou vue, passage utile recopié et date de consultation (AAAA-MM-JJ). La proposition reste « à vérifier » jusqu’à la décision du propriétaire.";
+  " Choisir source_type et remplir ses champs minimaux ; le passage utile recopié est conseillé. Fiabilité affichée : primaire, secondaire, indice ou témoignage. Un témoignage (par exemple « mon frère s’appelle Maxime ») est écrit tout de suite, marqué « pièce à trouver » avec une tâche de recherche. Toute autre source reste « à vérifier » jusqu’à la décision du propriétaire.";
 registerWrite(
   "lignees_famille_lister",
-  "Lister les fiches de la famille privée (index, nom, dates, place, propositions à vérifier) et leurs liens. Appeler avant toute écriture pour chercher les doublons. Réservé à ce PC.",
+  "Lister les fiches de la famille privée (index, nom, dates, place, propositions à vérifier, témoignages dont la pièce reste à trouver avec leur id) et leurs liens. Appeler avant toute écriture pour chercher les doublons. Réservé à ce PC.",
   "family:list",
   {},
   [],
 );
 registerWrite(
   "lignees_famille_ajouter_personne",
-  "Proposer une personne. Le serveur refuse un homonyme probable (même nom, année de naissance compatible) sans « identifiant » qui distingue les deux personnes (acte, cote, notice). Laisser vide l’inconnu, garder la précision des dates (AAAA, AAAA-MM, AAAA-MM-JJ)." +
+  "Ajouter une personne. Un homonyme probable (même nom, année de naissance compatible) est refusé sans « identifiant » qui distingue les deux personnes, sauf pour un témoignage : il devient alors un avertissement. Laisser vide l’inconnu, garder la précision des dates (AAAA, AAAA-MM, AAAA-MM-JJ)." +
     protocol,
   "family:add",
   { ...personFields, identifiant: text(200), ...sourceFields },
@@ -201,7 +230,7 @@ registerWrite(
 );
 registerWrite(
   "lignees_famille_modifier_personne",
-  "Proposer des faits pour une fiche existante. Un champ absent reste inchangé, une chaîne vide propose de l’effacer. Chaque fait changé devient une proposition distincte." +
+  "Ajouter des faits à une fiche existante. Un champ absent reste inchangé, une chaîne vide efface. Chaque fait changé devient une proposition ou un témoignage distinct." +
     protocol,
   "family:update",
   { index: row, ...clearable, ...sourceFields },
@@ -209,7 +238,7 @@ registerWrite(
 );
 registerWrite(
   "lignees_famille_ajouter_lien",
-  "Proposer un lien : « de » est parent, enfant, conjoint (mariage), partenaire (union), frère ou sœur, ou jumeau de « vers ». Aucune filiation n’est validée automatiquement." +
+  "Ajouter un lien : « de » est parent, enfant, conjoint (mariage), partenaire (union), frère ou sœur, ou jumeau de « vers ». Aucune filiation n’est validée automatiquement : un témoignage est noté « selon Victor », jamais « attesté »." +
     protocol,
   "family:link",
   {
@@ -224,9 +253,9 @@ registerWrite(
 );
 registerWrite(
   "lignees_famille_ajouter_source",
-  "Rattacher une source à une fiche, avec un titre court." + protocol,
+  "Rattacher une source à une fiche, avec un titre court. Pour appuyer un témoignage « pièce à trouver », donner son id dans « temoignage » : la pièce remplace le badge, à vérifier par le propriétaire." + protocol,
   "family:source",
-  { index: row, titre: text(160), ...sourceFields },
+  { index: row, titre: text(160), temoignage: text(40), ...sourceFields },
   ["index", "titre", ...sourceRequired],
 );
 const FIELD = {
@@ -278,6 +307,13 @@ async function runFamily(route, args) {
           ...(r.birth ? { naissance: r.birth } : {}),
           ...(r.death ? { deces: r.death } : {}),
           ...(r.label ? { place: r.label } : {}),
+          ...(r.testimonies?.some((t) => !t.document)
+            ? {
+                pieces_a_trouver: r.testimonies
+                  .filter((t) => !t.document)
+                  .map((t) => ({ id: t.id, quoi: t.task })),
+              }
+            : {}),
           ...(r.proposals?.length
             ? {
                 a_verifier: r.proposals.map((p) =>
@@ -299,13 +335,9 @@ async function runFamily(route, args) {
       });
     }
     let change;
-    const source = {
-      ref: args.source_reference,
-      cote: args.source_cote,
-      passage: args.source_passage,
-      consulted: args.source_consulte,
-      url: args.source_lien,
-    };
+    const source = { type: args.source_type };
+    for (const [k, v] of Object.entries(SOURCE_KEYS))
+      if (args[k] !== undefined) source[v] = args[k];
     if (route === "family:add" || route === "family:update") {
       const fields = {};
       for (const [k, v] of Object.entries(args))
@@ -336,6 +368,7 @@ async function runFamily(route, args) {
         op: "source",
         index: args.index,
         title: args.titre,
+        ...(args.temoignage ? { supports: args.temoignage } : {}),
         source,
       };
     const { rev } = await family("family");
@@ -344,7 +377,15 @@ async function runFamily(route, args) {
       change,
       tool: route.replace("family:", "famille_"),
     });
-    return result({ ok: true, index: done.index, fiches: done.count });
+    return result({
+      ok: true,
+      index: done.index,
+      fiches: done.count,
+      ...(done.temoignage
+        ? { statut: "écrit · témoignage, pièce à trouver" }
+        : { statut: "proposé · à vérifier par le propriétaire" }),
+      ...(done.warnings ? { avertissements: done.warnings } : {}),
+    });
   } catch (e) {
     return result(
       e.code === "ENOENT"
@@ -467,7 +508,7 @@ async function handle(line) {
         entryGuide +
         "\n\nUne relation à vérifier reste une déclaration, sans validation automatique. Les références sont des données à examiner. Épuisé signifie uniquement que les pistes connues de cette source ont été parcourues." +
         (familyWrite
-          ? "\n\nFamille privée : les agents sont les seuls à écrire, en suivant ce guide. Appeler lignees_famille_lister avant toute écriture pour chercher les doublons. Chaque fait, lien ou source exige une référence, une cote ou vue, le passage utile et la date de consultation. Tout reste « à vérifier » jusqu’à ce que le propriétaire confirme ou écarte. Ne jamais copier ces données ailleurs."
+          ? "\n\nFamille privée : les agents sont les seuls à écrire, en suivant ce guide. Appeler lignees_famille_lister avant toute écriture pour chercher les doublons. Chaque écriture porte une source typée (acte, wikidata, presse, web, base, arbre, photo, témoignage) avec sa fiabilité. Un témoignage de Victor ou d’un proche est écrit tout de suite, marqué « pièce à trouver » ; chercher ensuite la pièce et la rattacher avec lignees_famille_ajouter_source. Toute autre écriture reste « à vérifier » jusqu’à ce que le propriétaire confirme ou écarte. Ne jamais copier ces données ailleurs."
           : ""),
     });
   }

@@ -1646,3 +1646,18 @@ html.accessOpen{overflow:hidden}
 .reviewButtons button:disabled{opacity:.6;cursor:progress}
 .reviewButtons button:focus-visible{outline:3px solid #9cc9b5;outline-offset:2px}
 .reviewError{color:#a3361b;font-weight:600}
+/* Source reliability and personal testimonies */
+.sourceLevel,.testimonyBadge,.testimonyPending{display:inline-flex;align-items:center;min-height:24px;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:650;line-height:1.3;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.sourceLevel{margin-right:6px;background:#e6f2ec;color:var(--pine);border:1px solid #b9d8c7}
+.sourceLevel[data-level="indice"]{background:#f3efe6;color:#6b5a2e;border-color:#dccfae}
+.sourceLevel[data-level="témoignage"]{background:#fff2e2;color:#874400;border-color:#e6c9a8}
+.testimonies{margin:12px 0 6px;padding:14px;border:1px solid #d9e3dd;border-radius:12px;background:#fbfcfb}
+.testimonies h3{margin:0 0 10px;font:600 16px Georgia,serif;color:var(--ink);text-transform:none;letter-spacing:0}
+.testimonyItem{display:grid;gap:6px;padding:12px 0;border-top:1px solid #e6ece8}
+.testimonyItem:first-of-type{border-top:0;padding-top:0}
+.testimonyItem p{margin:0}
+.testimonyWhat{font-weight:650;color:var(--ink)}
+.testimonyBadges{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.testimonyBadge{background:#fff2e2;color:#874400;border:1px dashed #d9a96f}
+.testimonyPending{background:#fff;color:#874400;border:1px solid #e6c9a8}
+.testimonyMeta{font-size:13px;color:var(--muted)}

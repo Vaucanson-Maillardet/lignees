@@ -115,7 +115,9 @@ test(
       };
     };
     const source = {
-      source_reference: "Registre fictif de Val-des-Pins",
+      source_type: "acte",
+      source_commune: "Val-des-Pins",
+      source_acte: "Acte de naissance fictif",
       source_cote: "Cote fictive 1 E 2, vue 3",
       source_passage: "Le registre fictif cite Gamma Fictif.",
       source_consulte: "2026-12-16",
@@ -147,9 +149,17 @@ test(
       vers: 1,
       relation: "parent",
       ...source,
-      source_passage: " ",
+      source_cote: " ",
     });
     assert.ok(noSource.raw.error || noSource.error);
+    const badType = await call("lignees_famille_ajouter_lien", {
+      de: 2,
+      vers: 1,
+      relation: "parent",
+      ...source,
+      source_type: "rumeur",
+    });
+    assert.ok(badType.raw.error || badType.error);
     const link = await call("lignees_famille_ajouter_lien", {
       de: 2,
       vers: 1,
@@ -171,8 +181,36 @@ test(
       ...source,
     });
     assert.equal(edit.error, false, edit.data);
+    // A personal testimony: written at once, a document still to be found,
+    // and a probable homonym only warns.
+    const said = await call("lignees_famille_ajouter_personne", {
+      prenoms: "Gamma",
+      nom: "Fictif",
+      source_type: "temoignage",
+    });
+    assert.equal(said.error, false, said.data);
+    const saidOut = JSON.parse(said.data);
+    assert.match(saidOut.statut, /témoignage, pièce à trouver/);
+    assert.match(saidOut.avertissements[0], /Homonyme probable/);
     const list = JSON.parse((await call("lignees_famille_lister", {})).data);
-    assert.equal(list.personnes.length, 3);
+    assert.equal(list.personnes.length, 4);
+    const toFind = list.personnes[3].pieces_a_trouver;
+    assert.equal(toFind.length, 1);
+    const backed = await call("lignees_famille_ajouter_source", {
+      index: 3,
+      titre: "Notice fictive",
+      temoignage: toFind[0].id,
+      source_type: "wikidata",
+      source_qid: "Q42",
+      source_revision: "123",
+      source_consulte: "2026-12-16",
+    });
+    assert.equal(backed.error, false, backed.data);
+    assert.equal(
+      JSON.parse((await call("lignees_famille_lister", {})).data).personnes[3]
+        .pieces_a_trouver,
+      undefined,
+    );
     assert.deepEqual(list.personnes[2].a_verifier, [
       "person",
       "source",
@@ -197,10 +235,13 @@ test(
       .readFileSync(file + ".family.enc.journal", "utf8")
       .trim()
       .split("\n");
-    assert.equal(journal.length, 4);
+    assert.equal(journal.length, 6);
     assert.equal(JSON.parse(journal[0]).agent, "test");
+    const declared = JSON.parse(journal[4]);
+    assert.equal(declared.mode, "témoignage");
+    assert.match(declared.avertissements[0], /Homonyme probable/);
     const sealed = fs.readFileSync(file + ".family.enc", "utf8");
     assert.ok(!sealed.includes("Gamma"));
-    assert.equal(JSON.parse(sealed).count, 3);
+    assert.equal(JSON.parse(sealed).count, 4);
   },
 );
