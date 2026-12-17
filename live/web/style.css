@@ -1420,8 +1420,8 @@ dialog:has(#queuePlot) {
 dialog:has(#wikinet) {
   width: 96vw;
   max-width: none;
-  background: #15151c;
-  color: #eee9dc;
+  background: var(--paper);
+  color: var(--ink);
   padding: 18px;
 }
 dialog:has(#wikinet) :is(h2, button, select) {
@@ -1429,7 +1429,7 @@ dialog:has(#wikinet) :is(h2, button, select) {
   background: transparent;
 }
 #wikinet select option {
-  background: #15151c;
+  background: var(--paper);
 }
 #wikinet > div,
 #wikinet footer {
@@ -1438,7 +1438,7 @@ dialog:has(#wikinet) :is(h2, button, select) {
   gap: 14px;
   flex-wrap: wrap;
   font-size: 13px;
-  color: #c9ccd7;
+  color: var(--muted);
 }
 #wikinet span {
   margin-left: auto;
@@ -1447,7 +1447,9 @@ dialog:has(#wikinet) :is(h2, button, select) {
   position: relative;
   height: clamp(200px, 68vh, calc(90dvh - 165px));
   margin: 8px 0;
-  background: radial-gradient(ellipse, #20212a, #101017);
+  background: radial-gradient(ellipse, #ffffff, var(--bg));
+  border: 1px solid var(--line);
+  border-radius: 14px;
 }
 #wikinet canvas {
   display: block;
@@ -1466,13 +1468,17 @@ dialog:has(#wikinet) :is(h2, button, select) {
 }
 #wikinet button,
 #wikinet select {
-  border: 1px solid #444651;
+  border: 1px solid var(--line);
   padding: 6px 12px;
   border-radius: 8px;
 }
 #wikinet button[aria-pressed="true"],
 #wikinet a {
-  color: #ffcb86;
+  color: var(--pine);
+}
+#wikinet button[aria-pressed="true"] {
+  background: var(--green);
+  border-color: var(--pine);
 }
 #branchPicks:not(:empty) {
   display: flex;
@@ -2236,4 +2242,21 @@ html.accessOpen{overflow:hidden}
   border-radius: 50%;
   background: white;
   border: 1.5px solid var(--ink);
+}
+/* Bascule Constellation / Foyers du réseau. */
+#wikinet .netStyle {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+#wikinet .netStyle button {
+  border: 0;
+  border-radius: 999px;
+  padding: 5px 12px;
+}
+#wikinet .netStyle button[aria-pressed="true"] {
+  background: var(--pine);
+  color: white;
 }

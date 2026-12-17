@@ -42,10 +42,10 @@ globalThis.networkRenderer = async function (host, schedule) {
         let index=e[i%2u];
         let p=points[index].xy*view.zoom+view.pan;
         let hot=f32(e.x)==view.focus || f32(e.y)==view.focus;
-        var color=select(vec4f(.96,.81,.52,.085),vec4f(.64,.82,1.,.055),e.z==1u);
+        var color=select(vec4f(.48,.44,.42,.08),vec4f(.54,.16,.28,.07),e.z==1u);
         if(e.w==2u){color.a=.45;}
-        if(view.bridges>0.){color=select(vec4f(1.,1.,1.,.02),vec4f(1.,.55,.38,.9),e.w>0u);}
-        if(hot){color=vec4f(1.,.84,.5,1.);}
+        if(view.bridges>0.){color=select(vec4f(.17,.15,.14,.03),vec4f(.63,.32,.18,.9),e.w>0u);}
+        if(hot){color=vec4f(.54,.16,.28,1.);}
         return Output(position(p),color,vec2f(0.));
       }
       @vertex fn dot(@builtin(vertex_index) i:u32,@builtin(instance_index) index:u32)->Output{
@@ -58,9 +58,9 @@ globalThis.networkRenderer = async function (host, schedule) {
         let unit=a.z/max(1.,a.w);
         let sampleRadius=min(max(r,0.65/view.density),r+min(.4,unit*1.6)*sqrt(view.zoom));
         let p=a.xy*view.zoom+view.pan+uv*sampleRadius;
-        var color=select(vec3f(.93,.91,.85),vec3f(1.,.94,.72),a.w>12.);
-        if(a.w==0.){color=vec3f(.52,.58,.63);}
-        if(f32(index)==view.focus){color=vec3f(1.,.79,.44);}
+        var color=select(vec3f(.77,.56,.62),vec3f(.62,.27,.38),a.w>12.);
+        if(a.w==0.){color=vec3f(.74,.71,.69);}
+        if(f32(index)==view.focus){color=vec3f(.54,.16,.28);}
         return Output(position(p),vec4f(color,(r*r)/(sampleRadius*sampleRadius)),uv);
       }
       @fragment fn paint(o:Output)->@location(0) vec4f{

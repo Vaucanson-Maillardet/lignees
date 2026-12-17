@@ -4691,7 +4691,7 @@ function mergeNetwork(old, patch) {
 async function openWeb(id) {
   modal(
     "Réseau",
-    '<section id="wikinet"><div><select aria-label="Liens affichés"><option value="all">Famille et mentions</option><option value="mention">Mentions Wikidata</option><option value="family">Famille</option><option value="review">À vérifier</option></select><button id="netWatch" aria-pressed="false">Spectateur</button><button id="bridges">Ponts</button><button id="resetNet">Vue globale</button><span></span></div><section class="networkPlot"><canvas></canvas></section><footer>Chargement…</footer></section>',
+    '<section id="wikinet"><div><select aria-label="Liens affichés"><option value="all">Famille et mentions</option><option value="mention">Mentions Wikidata</option><option value="family">Famille</option><option value="review">À vérifier</option></select><button id="netWatch" aria-pressed="false">Spectateur</button><button id="bridges">Ponts</button><button id="resetNet">Vue globale</button><div class="netStyle" role="group" aria-label="Style du réseau"><button type="button" data-net="families">Constellation</button><button type="button" data-net="households">Foyers</button></div><span></span></div><section class="networkPlot"><canvas></canvas></section><footer>Chargement…</footer></section>',
   );
   const el = $("#wikinet"),
     canvas = el.querySelector("canvas"),
@@ -4727,6 +4727,307 @@ async function openWeb(id) {
   const trace = new Set();
   let start;
   let packed;
+  // Deux styles : la constellation calculée par le moteur, ou les foyers
+  // rangés par génération (un couple = un nœud, les enfants en dessous).
+  let netStyle = "families",
+    households = null,
+    familiesStats = "";
+  try {
+    if (localStorage.getItem("lignees.style.network") === "households")
+      netStyle = "households";
+  } catch {}
+  const styleButtons = el.querySelectorAll("[data-net]");
+  function showStyle() {
+    for (const b of styleButtons)
+      b.setAttribute("aria-pressed", String(b.dataset.net === netStyle));
+  }
+  showStyle();
+  for (const b of styleButtons)
+    b.onclick = () => {
+      if (b.dataset.net === netStyle) return;
+      netStyle = b.dataset.net;
+      try {
+        localStorage.setItem("lignees.style.network", netStyle);
+      } catch {}
+      showStyle();
+      if (netStyle === "families" && familiesStats)
+        el.querySelector("span").textContent = familiesStats;
+      snapshot = null;
+      hover = null;
+      reset();
+    };
+  function buildHouseholds() {
+    if (households?.source === data) return households;
+    const parentKinds = new Set(["parent", "adoptive"]),
+      partnerKinds = new Set(["spouse", "divorce", "partner"]);
+    const parents = new Map(),
+      children = new Map(),
+      partners = [];
+    const linked = new Set();
+    for (const { a, b, kind, review } of data.links) {
+      if (review || a === b) continue;
+      if (parentKinds.has(kind)) {
+        if (!parents.has(b)) parents.set(b, []);
+        parents.get(b).push(a);
+        if (!children.has(a)) children.set(a, []);
+        children.get(a).push(b);
+      } else if (partnerKinds.has(kind)) partners.push([a, b]);
+      else continue;
+      linked.add(a);
+      linked.add(b);
+    }
+    // Génération : la plus longue chaîne de parents connue. Les époux
+    // partagent la plus basse des deux générations.
+    const gen = new Map();
+    for (let pass = 0; pass < 2; pass++) {
+      const waiting = new Map();
+      for (const id of linked) waiting.set(id, (parents.get(id) || []).length);
+      const queue = [...linked].filter((id) => !waiting.get(id));
+      for (let i = 0; i < queue.length; i++) {
+        const id = queue[i],
+          g = gen.get(id) || 0;
+        for (const c of children.get(id) || []) {
+          gen.set(c, Math.max(gen.get(c) || 0, g + 1));
+          waiting.set(c, waiting.get(c) - 1);
+          if (!waiting.get(c)) queue.push(c);
+        }
+      }
+      for (const [a, b] of partners) {
+        const g = Math.max(gen.get(a) || 0, gen.get(b) || 0);
+        gen.set(a, g);
+        gen.set(b, g);
+      }
+    }
+    const root = new Map();
+    const find = (id) => {
+      while (root.has(id) && root.get(id) !== id) id = root.get(id);
+      return id;
+    };
+    for (const [a, b] of partners) {
+      const x = find(a),
+        y = find(b);
+      if (x !== y) root.set(y, x);
+    }
+    const names = new Map(data.people.map((p) => [p.id, p.name]));
+    const byRoot = new Map(),
+      foyerOf = new Map();
+    for (const p of data.people) {
+      if (!linked.has(p.id)) continue;
+      const r = find(p.id);
+      if (!byRoot.has(r))
+        byRoot.set(r, { members: [], gen: 0, parents: new Set(), kids: new Set() });
+      const f = byRoot.get(r);
+      f.members.push(p.id);
+      f.gen = Math.max(f.gen, gen.get(p.id) || 0);
+      foyerOf.set(p.id, f);
+    }
+    const foyers = [...byRoot.values()];
+    for (const f of foyers) {
+      f.name = f.members.map((id) => names.get(id)).join(" et ");
+      for (const id of f.members)
+        for (const q of parents.get(id) || []) {
+          const pf = foyerOf.get(q);
+          if (pf && pf !== f) {
+            f.parents.add(pf);
+            pf.kids.add(f);
+          }
+        }
+    }
+    const rows = [];
+    for (const f of foyers) (rows[f.gen] ??= []).push(f);
+    for (let g = 0; g < rows.length; g++) rows[g] ??= [];
+    const place = (row) => {
+      row.forEach((f, i) => (f.x = (i - (row.length - 1) / 2) * 18));
+    };
+    const mean = (set, fallback) => {
+      let sum = 0,
+        n = 0;
+      for (const f of set)
+        if (f.x !== undefined) {
+          sum += f.x;
+          n++;
+        }
+      return n ? sum / n : fallback;
+    };
+    rows.forEach((row, g) => {
+      if (g) row.sort((a, b) => mean(a.parents, 0) - mean(b.parents, 0));
+      place(row);
+    });
+    for (let g = rows.length - 1; g >= 0; g--) {
+      rows[g].sort((a, b) => mean(a.kids, a.x) - mean(b.kids, b.x));
+      place(rows[g]);
+    }
+    for (let g = 1; g < rows.length; g++) {
+      rows[g].sort((a, b) => mean(a.parents, a.x) - mean(b.parents, b.x));
+      place(rows[g]);
+    }
+    const links = [];
+    for (const f of foyers) for (const k of f.kids) links.push([f, k]);
+    const width = Math.max(18, ...rows.map((r) => r.length * 18));
+    // Les rangées s'écartent pour remplir la hauteur de la vue globale.
+    const aspect = canvas.clientHeight / Math.max(1, canvas.clientWidth);
+    const gap = Math.max(70, (width * aspect) / Math.max(1, rows.length));
+    for (const f of foyers) f.y = f.gen * gap;
+    const height = Math.max(gap, rows.length * gap);
+    households = { source: data, foyers, foyerOf, rows, links, width, height, gap };
+    return households;
+  }
+  function label(node, below, color, w = canvas.clientWidth, h = canvas.clientHeight) {
+    if (!node || node.sx < 0 || node.sx > w || node.sy < 0 || node.sy > h)
+      return;
+    ctx.font = "600 13px 'Source Sans 3', system-ui";
+    const available = Math.max(1, w - 28);
+    const width = Math.min(available, ctx.measureText(node.name).width);
+    const x = Math.max(14, Math.min(w - width - 14, node.sx + 8));
+    const y = Math.max(19, Math.min(h - 11, node.sy + (below ? 25 : -14)));
+    ctx.fillStyle = "#fffffff2";
+    ctx.strokeStyle = "#ebe6e2";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x - 7, y - 15, width + 14, 21, 5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.fillText(node.name, x, y, available);
+  }
+  function drawHouseholds(w, h) {
+    const hh = buildHouseholds();
+    const base = Math.min((w - 60) / hh.width, (h - 60) / hh.height);
+    const focusNode = hover || nodes.get(selected);
+    const focus = focusNode && hh.foyerOf.get(focusNode.id);
+    if (watching && focus) {
+      dx = -focus.x * base * zoom;
+      dy = -(focus.y - hh.height / 2) * base * zoom;
+    }
+    const k = base * zoom,
+      ox = w / 2 + dx,
+      oy = h / 2 + dy - (hh.height / 2 - hh.gap / 2) * k;
+    hh.view = { ox, oy, k };
+    const X = (f) => ox + f.x * k,
+      Y = (f) => oy + f.y * k;
+    const r = Math.max(0.8, Math.min(7, k * 4.5));
+    ctx.font = "12px 'Source Sans 3', sans-serif";
+    ctx.fillStyle = "#7a706b";
+    hh.rows.forEach((row, g) => {
+      const y = oy + g * hh.gap * k;
+      if (row.length && y > -10 && y < h + 10 && k * hh.gap > 22)
+        ctx.fillText("Génération " + (g + 1), 10, y - Math.max(6, r + 4));
+    });
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "#8a2a4826";
+    ctx.beginPath();
+    const hot = [];
+    for (const [a, b] of hh.links) {
+      const x1 = X(a),
+        y1 = Y(a),
+        x2 = X(b),
+        y2 = Y(b);
+      if (
+        Math.max(x1, x2) < 0 ||
+        Math.min(x1, x2) > w ||
+        y2 < 0 ||
+        y1 > h
+      )
+        continue;
+      if (a === focus || b === focus) {
+        hot.push([x1, y1, x2, y2]);
+        continue;
+      }
+      const m = (y1 + y2) / 2;
+      ctx.moveTo(x1, y1 + r);
+      ctx.bezierCurveTo(x1, m, x2, m, x2, y2 - r);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = "#8a2a48";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    for (const [x1, y1, x2, y2] of hot) {
+      const m = (y1 + y2) / 2;
+      ctx.moveTo(x1, y1 + r);
+      ctx.bezierCurveTo(x1, m, x2, m, x2, y2 - r);
+    }
+    ctx.stroke();
+    // Un foyer : un rond par personne, une bague entre les époux.
+    const couples = new Path2D(),
+      singles = new Path2D(),
+      rings = new Path2D();
+    for (const f of hh.foyers) {
+      const x = X(f),
+        y = Y(f);
+      if (x < -20 || x > w + 20 || y < -20 || y > h + 20 || f === focus)
+        continue;
+      if (f.members.length > 1 && r > 2) {
+        couples.moveTo(x - r * 0.9 + r * 0.75, y);
+        couples.arc(x - r * 0.9, y, r * 0.75, 0, 7);
+        couples.moveTo(x + r * 0.9 + r * 0.75, y);
+        couples.arc(x + r * 0.9, y, r * 0.75, 0, 7);
+        rings.moveTo(x + r * 0.35, y - r * 0.9);
+        rings.arc(x, y - r * 0.9, r * 0.35, 0, 7);
+      } else {
+        (f.members.length > 1 ? couples : singles).moveTo(x + r * 0.8, y);
+        (f.members.length > 1 ? couples : singles).arc(x, y, r * 0.8, 0, 7);
+      }
+    }
+    ctx.fillStyle = "#ffffff";
+    ctx.fill(couples);
+    ctx.fill(singles);
+    ctx.strokeStyle = "#7a706b";
+    ctx.lineWidth = r > 2 ? 1.2 : 0.8;
+    ctx.stroke(couples);
+    ctx.stroke(singles);
+    ctx.strokeStyle = "#8a2a48";
+    ctx.stroke(rings);
+    if (focus) {
+      const x = X(focus),
+        y = Y(focus),
+        R = Math.max(r, 5);
+      ctx.fillStyle = "#8a2a4826";
+      ctx.beginPath();
+      ctx.arc(x, y, R * 2.4, 0, 7);
+      ctx.fill();
+      ctx.fillStyle = "#8a2a48";
+      ctx.beginPath();
+      ctx.arc(x, y, R, 0, 7);
+      ctx.fill();
+      label({ sx: x, sy: y, name: focus.name }, false, "#2b2523", w, h);
+    }
+    const stats = el.querySelector("span");
+    if (!stats.textContent.includes(" foyers sur "))
+      familiesStats = stats.textContent;
+    stats.textContent =
+      hh.foyers.length.toLocaleString("fr-FR") +
+      " foyers sur " +
+      hh.rows.length +
+      " générations";
+  }
+  function pickHousehold(e) {
+    const hh = households?.view && households;
+    if (!hh) return;
+    const { ox, oy, k } = hh.view;
+    const g = Math.round((e.offsetY - oy) / (hh.gap * k));
+    const row = hh.rows[g];
+    if (!row?.length) return;
+    const x = (e.offsetX - ox) / k;
+    let lo = 0,
+      hi = row.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (row[mid].x < x) lo = mid + 1;
+      else hi = mid;
+    }
+    let best = null,
+      d = Infinity;
+    for (const f of [row[lo - 1], row[lo]])
+      if (f) {
+        const v = Math.hypot((f.x - x) * k, oy + f.y * k - e.offsetY);
+        if (v < d) {
+          d = v;
+          best = f;
+        }
+      }
+    if (!best || d > Math.max(10, k * 6)) return;
+    return nodes.get(best.members.find((id) => id === selected) || best.members[0]);
+  }
   function restoreTrace() {
     packed = null;
     for (const n of nodes.values())
@@ -5234,6 +5535,19 @@ async function openWeb(id) {
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, w, h);
     if (!w || !h) return;
+    if (netStyle === "households" && filter.value !== "review") {
+      gpu?.hide();
+      el.dataset.renderer = "canvas";
+      drawHouseholds(w, h);
+      keep(w, h, ratio, false, {
+        nodes,
+        originX: w / 2 + dx,
+        originY: h / 2 + dy,
+        zoom,
+        households: { ...households.view },
+      });
+      return;
+    }
     pack(w, h);
     const focus = (watching ? null : hover) || nodes.get(selected);
     if (watching && focus) {
@@ -5288,29 +5602,29 @@ async function openWeb(id) {
         const trailEdge = watching && trace.has(e);
         ctx.strokeStyle = e.reasons
           ? hot
-            ? "#ffd9af"
-            : "#ff926bc0"
+            ? "#a0522d"
+            : "#a0522dc0"
           : trailEdge
-            ? "#72ffe0"
+            ? "#8a2a48"
             : hot
-              ? "#ffda88"
+              ? "#8a2a48"
               : highlight && e.bridge
-                ? "#ff926b"
+                ? "#a0522d"
                 : highlight
-                  ? "#ffffff06"
+                  ? "#2b252308"
                   : e.cut
                     ? e.family
-                      ? "#aad6ff88"
-                      : "#f5d39988"
+                      ? "#8a2a4866"
+                      : "#7a706b66"
                     : e.family
-                      ? "#aad6ff0b"
-                      : "#f5d39912";
+                      ? "#8a2a4814"
+                      : "#7a706b14";
         if (
           watching &&
           !trailEdge &&
           (recent.has(e.u.id) || recent.has(e.v.id))
         )
-          ctx.strokeStyle = "#b7cddd25";
+          ctx.strokeStyle = "#a0522d30";
         ctx.lineWidth = trailEdge ? 2.6 : hot ? 1.6 : 0.7;
         ctx.beginPath();
         ctx.moveTo(e.u.sx, e.u.sy);
@@ -5332,14 +5646,14 @@ async function openWeb(id) {
           r = n.screenRadius;
         ctx.fillStyle =
           watching && n !== focus && recent.has(n.id)
-            ? "#72ffe0"
+            ? "#a0522d"
             : hot
-              ? "#ffcf76"
+              ? "#8a2a48"
               : n.free
-                ? "#86929e"
+                ? "#bcb5b1"
                 : n.weight > 3.6
-                  ? "#fff0b9"
-                  : "#ede7d7";
+                  ? "#9d4560"
+                  : "#c4909f";
         ctx.globalAlpha = 0.12;
         ctx.beginPath();
         ctx.arc(x, y, n.padding * radiusScale, 0, 7);
@@ -5350,31 +5664,19 @@ async function openWeb(id) {
         ctx.fill();
       }
     }
-    function label(node, below, color) {
-      if (!node || node.sx < 0 || node.sx > w || node.sy < 0 || node.sy > h)
-        return;
-      ctx.font = "600 13px system-ui";
-      const available = Math.max(1, w - 28);
-      const width = Math.min(available, ctx.measureText(node.name).width);
-      const x = Math.max(14, Math.min(w - width - 14, node.sx + 8));
-      const y = Math.max(19, Math.min(h - 11, node.sy + (below ? 25 : -14)));
-      ctx.fillStyle = "rgba(13,18,28,.94)";
-      ctx.beginPath();
-      ctx.roundRect(x - 7, y - 15, width + 14, 21, 5);
-      ctx.fill();
-      ctx.fillStyle = color;
-      ctx.fillText(node.name, x, y, available);
-    }
-    if (watching && previous?.adj.has(focus)) label(previous, true, "#72ffe0");
-    label(focus, false, "#fff");
-    // Keep the last full Canvas 2D frame. Panning and zooming move this
-    // picture, then a single full frame follows once the gesture stops.
+    if (watching && previous?.adj.has(focus)) label(previous, true, "#a0522d");
+    label(focus, false, "#2b2523");
+    keep(w, h, ratio, accelerated, packed);
+  }
+  // Keep the last full Canvas 2D frame. Panning and zooming move this
+  // picture, then a single full frame follows once the gesture stops.
+  function keep(w, h, ratio, accelerated, view) {
     if (!accelerated && nodes.size >= 2000) {
       snapshot ??= document.createElement("canvas");
       snapshot.width = canvas.width;
       snapshot.height = canvas.height;
       snapshot.getContext("2d").drawImage(canvas, 0, 0);
-      snapshot.view = { ...packed, w, h, ratio };
+      snapshot.view = { ...view, w, h, ratio };
     } else snapshot = null;
   }
   function moveCamera() {
@@ -5410,11 +5712,22 @@ async function openWeb(id) {
       r * (originY - view.originY * s),
     );
     ctx.drawImage(snapshot, 0, 0, view.w, view.h);
-    packed.originX = originX;
-    packed.originY = originY;
-    packed.zoom = zoom;
+    if (packed) {
+      packed.originX = originX;
+      packed.originY = originY;
+      packed.zoom = zoom;
+    }
+    const b = view.households;
+    if (b && households)
+      households.view = {
+        ox: originX + (b.ox - view.originX) * s,
+        oy: originY + (b.oy - view.originY) * s,
+        k: b.k * s,
+      };
   }
   function pick(e) {
+    if (netStyle === "households" && filter.value !== "review")
+      return pickHousehold(e);
     if (!packed?.zoom) return;
     // Query the last drawn frame even during a pending zoom.
     const { grid, originX, originY, zoom: k } = packed;
@@ -5527,7 +5840,7 @@ async function openWeb(id) {
       review: nodes.size
         ? "Sélectionner un point pour voir le motif"
         : "Aucune relation à vérifier",
-      all: "Bleu · famille     Or · première mention Wikidata",
+      all: "Bordeaux · famille     Gris · première mention Wikidata",
       family: "Liens retenus pour le calcul de parenté",
       mention: "Première mention Wikidata",
     }[filter.value];
