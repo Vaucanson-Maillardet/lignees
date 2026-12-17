@@ -841,6 +841,53 @@ export function demoteFact(
     throw e;
   }
 }
+// Remove one relation on the owner's decision, for instance a parent taken
+// from an online tree when a record names another father. A relation that
+// rests on a record (primary source) is kept unless force is given.
+export function removeRelation(
+  db,
+  a,
+  b,
+  kind,
+  { apply = false, force = false } = {},
+) {
+  if (!localId.test(a) || !localId.test(b))
+    throw Error("Identifiants locaux attendus");
+  if (!["parent", "spouse", "divorce", "sibling"].includes(kind))
+    throw Error("Lien attendu : parent, spouse, divorce ou sibling");
+  if (kind !== "parent") [a, b] = [a, b].sort();
+  initLocal(db);
+  db.exec("begin immediate");
+  try {
+    const row = db
+      .prepare("select role,evidence from links where a=? and b=? and kind=?")
+      .get(a, b, kind);
+    if (!row) throw Error("Lien introuvable · " + a + " " + kind + " " + b);
+    const raw = JSON.parse(row.evidence);
+    const primary = (Array.isArray(raw) ? raw : [raw]).some((e) =>
+      (e.citations ?? []).some((c) => c.level === "primaire"),
+    );
+    if (primary && !force)
+      throw Error("Lien appuyé sur un acte : ajouter --force pour le retirer");
+    db.prepare("delete from links where a=? and b=? and kind=?").run(
+      a,
+      b,
+      kind,
+    );
+    for (const id of [a, b])
+      db.prepare("insert into changes(id) values(?)").run(id);
+    db.prepare("insert into local_log(agent,id,action) values(?,?,?)").run(
+      "proprietaire",
+      a,
+      "lien retiré · " + kind + " " + b,
+    );
+    db.exec(apply ? "commit" : "rollback");
+    return { removed: 1, role: row.role, primary, applied: apply };
+  } catch (e) {
+    db.exec("rollback");
+    throw e;
+  }
+}
 // Correct the name of a card (a misread surname). The former reading stays
 // on the card as « Autre graphie ».
 export function renameCard(db, id, name, { apply = false } = {}) {
@@ -1121,6 +1168,25 @@ if (
       for (const l of r.raised)
         console.log(`  ${l.a} ${l.kind} ${l.b} : ${l.from} → ${l.to}`);
     }
+  } finally {
+    db.close();
+  }
+} else if (
+  process.argv[1] &&
+  pathToFileURL(process.argv[1]).href === import.meta.url &&
+  process.argv[3] === "--retirer-relation"
+) {
+  // node live/deceased.mjs BASE --retirer-relation A B parent|spouse|… [--force] [--apply]
+  const [, , file, , a, b, kind, ...rest] = process.argv;
+  const db = new DatabaseSync(file);
+  try {
+    db.exec("pragma busy_timeout=10000;pragma foreign_keys=on");
+    console.log(
+      removeRelation(db, a, b, kind, {
+        apply: rest.includes("--apply"),
+        force: rest.includes("--force"),
+      }),
+    );
   } finally {
     db.close();
   }
