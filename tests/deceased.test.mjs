@@ -418,3 +418,71 @@ test("Une note de recherche n'est jamais citée, un lien se retire partout", asy
   );
   assert.deepEqual(testimonyLinks(db), ["https://example.org/t"]);
 });
+
+test("Une nouvelle migration retrouve les fiches de la première", async () => {
+  const { familyToLot } = await import("../live/migrate-family.mjs");
+  const db = init(":memory:");
+  const rows = [
+    {
+      name: "Alex Fictif",
+      birth: "1990",
+      research: [
+        { ref: "Piste · identité à vérifier", url: "https://example.org/p" },
+        { ref: "Témoignage de Quelqu’un · pièce à trouver" },
+      ],
+    },
+  ];
+  // As the first migration wrote it: every entry cited, notes included.
+  const first = importLot(
+    db,
+    {
+      agent: "agent:migration-famille",
+      sources: {
+        r0_0: {
+          migrated: true,
+          level: "témoignage",
+          label: "identité à vérifier",
+          url: "https://example.org/p",
+        },
+      },
+      people: [
+        {
+          key: "f0",
+          name: "Alex Fictif",
+          birth: { date: "1990", confidence: "probable", sources: ["r0_0"] },
+        },
+      ],
+    },
+    { apply: true, now },
+  );
+  const again = importLot(db, familyToLot({ rows, links: [] }), {
+    apply: true,
+    now,
+  });
+  assert.deepEqual(again.enriched, first.locked);
+  assert.equal(again.review.length, 0);
+  assert.equal(db.prepare("select count(*) n from people").get().n, 1);
+});
+
+test("Retirer un lien d'une seule fiche", async () => {
+  const { withdrawLink } = await import("../live/deceased.mjs");
+  const db = init(":memory:");
+  const l = lot();
+  l.sources.w = {
+    type: "web",
+    url: "https://example.org/w",
+    consulted: "2026-12-01",
+  };
+  l.people[0].birth.sources.push("w");
+  l.people[1].mentions[0].sources.push("w");
+  const r = importLot(db, l, { apply: true, now });
+  const jeanne = db
+    .prepare("select id from people where name='Jeanne Lorme'")
+    .get().id;
+  withdrawLink(db, "https://example.org/w", { apply: true, now, only: jeanne });
+  const facts = (name) =>
+    db.prepare("select facts from people where name=?").get(name).facts;
+  assert.ok(!facts("Jeanne Lorme").includes("example.org/w"));
+  assert.ok(facts("Paul Lorme").includes("example.org/w"));
+  assert.ok(r.public.length);
+});
