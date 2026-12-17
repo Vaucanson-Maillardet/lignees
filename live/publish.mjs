@@ -114,7 +114,12 @@ export function snapshot(src, out, current = src) {
           !/@|file:/i.test(label) &&
           (url === undefined || /^https:\/\/\S+$/.test(url)),
       );
-      return { type, level, label, url };
+      return {
+        type,
+        level,
+        label,
+        url: ["photo", "temoignage"].includes(type) ? undefined : url,
+      };
     });
   const place = (p) =>
     typeof p?.label === "string" && !/@|https?:|file:/i.test(p.label)
