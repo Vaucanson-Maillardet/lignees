@@ -764,11 +764,23 @@ function familyGeometry({
     for (const u of allUnits)
       for (const id of u.ids) points.get(id)[0] = Math.round(x(id) * 4) / 4;
     if (anchorFamily) {
+      // Cards indexed by row and by slots of one gap: a neighbour closer
+      // than the gap is always in the same slot or an adjacent one.
       const byHeight = new Map();
-      for (const [id, point] of points) {
-        if (!byHeight.has(point[1])) byHeight.set(point[1], []);
-        byHeight.get(point[1]).push(id);
-      }
+      const slotOf = (id) => Math.floor(position(id) / gap);
+      const slots = (id) => {
+        const y = points.get(id)[1];
+        if (!byHeight.has(y)) byHeight.set(y, new Map());
+        return byHeight.get(y);
+      };
+      const enter = (id) => {
+        const row = slots(id),
+          k = slotOf(id);
+        if (row.has(k)) row.get(k).add(id);
+        else row.set(k, new Set([id]));
+      };
+      const leave = (id) => slots(id).get(slotOf(id)).delete(id);
+      for (const id of points.keys()) enter(id);
       for (const { ps, kids } of groups
         .slice()
         .sort(
@@ -782,18 +794,20 @@ function familyGeometry({
           [ps, -delta],
         ]) {
           const moving = new Set(ids.flatMap((i) => unitOf.get(i).ids));
-          const movable = [...moving].every(
-            (id) =>
-              !byHeight
-                .get(points.get(id)[1])
-                .some(
-                  (j) =>
-                    !moving.has(j) &&
-                    Math.abs(position(id) + move - position(j)) < gap,
-                ),
-          );
+          const movable = [...moving].every((id) => {
+            const row = slots(id),
+              target = position(id) + move,
+              k = Math.floor(target / gap);
+            for (let i = k - 1; i <= k + 1; i++)
+              for (const j of row.get(i) || [])
+                if (!moving.has(j) && Math.abs(target - position(j)) < gap)
+                  return false;
+            return true;
+          });
           if (movable) {
+            for (const id of moving) leave(id);
             for (const id of moving) points.get(id)[0] += move;
+            for (const id of moving) enter(id);
             break;
           }
         }
