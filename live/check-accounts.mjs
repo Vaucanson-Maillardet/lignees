@@ -104,8 +104,9 @@ try {
         await page.locator("h1").textContent(),
         preview ? "Exemple" + i : "Fiche privée",
       );
+      // Les notes de recherche sont des lignes de la fiche normalisée.
       assert.equal(
-        await page.locator('[data-fold="familySources"]').count(),
+        await page.locator("#detail [data-event]", { hasText: "Preuve synthétique" }).count(),
         preview ? 1 : 0,
       );
     };

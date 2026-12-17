@@ -47,13 +47,17 @@ async function world() {
       ),
     ),
   );
-  return JSON.stringify(
-    feature(data, data.objects.countries).features.flatMap(
-      ({ geometry: { coordinates: c, type } }) =>
-        type === "Polygon" ? c : c.flat(),
-    ),
-    (_, x) => (typeof x === "number" ? Math.round(x * 100) / 100 : x),
+  const round = (_, x) =>
+    typeof x === "number" ? Math.round(x * 100) / 100 : x;
+  // Un tableau d’anneaux par pays : la fiche colore les pays où la personne a vécu.
+  const countries = feature(data, data.objects.countries).features.map(
+    ({ geometry: { coordinates: c, type } }) =>
+      type === "Polygon" ? c : c.flat(),
   );
+  return [
+    JSON.stringify(countries.flat(), round),
+    JSON.stringify(countries, round),
+  ];
 }
 
 const fields = "id,name,birth,death,description";
@@ -524,6 +528,10 @@ function reader(db, wasm, addresses, module) {
           ? "Pause · collecte arrêtée"
           : meta.status || "En attente",
       target: Number(meta.target || 10000),
+      // Active collection leases only. No owner or source name leaves the server.
+      agents: sql("SELECT 1 FROM sqlite_master WHERE name='leases'").get()
+        ? count("leases WHERE expires>unixepoch()")
+        : 0,
     };
   }
   function graph(id, depth, limit) {
@@ -585,6 +593,8 @@ function reader(db, wasm, addresses, module) {
             "cause",
             "education",
             "workPlace",
+            "religion",
+            "title",
           ].includes(f.kind)
         )
           f.valueFr = frenchText(f.value);
@@ -1241,7 +1251,11 @@ function editionKey(route, q, stamp) {
   }
   if (route === "/api/forest")
     return route + (q.get("masked") === "1" ? "/masked" : "");
-  if ((route === "/api/network" && !q.has("since")) || route === "/world.json")
+  if (
+    (route === "/api/network" && !q.has("since")) ||
+    route === "/world.json" ||
+    route === "/countries.json"
+  )
     return route;
   if ((route === "/api/map" || route === "/api/history") && !q.has("id"))
     return route;
@@ -1266,7 +1280,7 @@ export async function liveServer(
   let stamp;
   let bytes = 0;
   const maxBytes = 24 * 1024 * 1024;
-  const [wasm, atlas, notice, layout] = await Promise.all([
+  const [wasm, [atlas, countries], notice, layout] = await Promise.all([
     compile(),
     world(),
     readFile(
@@ -1332,6 +1346,14 @@ export async function liveServer(
     ["/app.js", "text/javascript"],
     ["/style.css", "text/css"],
   ]);
+  const fonts = new Set(
+    [
+      "literata-latin",
+      "literata-latin-ext",
+      "source-sans-3-latin",
+      "source-sans-3-latin-ext",
+    ].map((name) => "/fonts/" + name + "-wght-normal.woff2"),
+  );
   const accounts = !edition && accountDir && localAccounts(accountDir, filename+".family.enc", localPreview);
   const server = createServer(async (req, res) => {
     const send = (code, data = "", type = "application/json") => {
@@ -1360,6 +1382,15 @@ export async function liveServer(
         "http://" + host,
       );
       const key = edition && editionKey(route, q, stamp);
+      if (fonts.has(route)) {
+        const bytes = await readFile(new URL("./web" + route, import.meta.url));
+        res.writeHead(200, {
+          "Content-Type": "font/woff2",
+          "Content-Length": bytes.length,
+          "Cache-Control": "public, max-age=604800",
+        });
+        return res.end(bytes);
+      }
       if (route === "/api/family") {
         if (edition) return send(200, "null");
         const family = await readFile(filename + ".family.enc", "utf8")
@@ -1385,15 +1416,18 @@ export async function liveServer(
       if (key) {
         let item = saved.get(key);
         if (!item) {
-          const result =
-            route === "/world.json" ? atlas : snapshot(() => api(route, q));
+          const fixed =
+            route === "/world.json"
+              ? atlas
+              : route === "/countries.json"
+                ? countries
+                : null;
+          const result = fixed ?? snapshot(() => api(route, q));
           if (route === "/api/sync" && result.reset) {
             const { epoch, revision, locks } = result;
             stamp = { epoch, revision, locks };
           }
-          const plain = Buffer.from(
-            route === "/world.json" ? result : JSON.stringify(result),
-          );
+          const plain = Buffer.from(fixed ? result : JSON.stringify(result));
           const zipped = gzipSync(plain, { level: 2 });
           item = { plain, zipped };
           const size = plain.length + zipped.length;
@@ -1468,6 +1502,7 @@ export async function liveServer(
         );
       }
       if (route === "/world.json") return send(200, atlas);
+      if (route === "/countries.json") return send(200, countries);
       if (route === "/api/events") {
         const since = Number(req.headers["last-event-id"]);
         const event = snapshot(() =>

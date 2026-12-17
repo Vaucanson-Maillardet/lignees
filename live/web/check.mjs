@@ -328,23 +328,19 @@ try {
       await expect($("#detail h1")).toHaveText(people[0].name);
       await expect($("#detail .traditionNotice")).toContainText("Figure mythique");
       await expect($("#stage [data-id='iris'] .traditionBadge")).toBeVisible();
-      const field = (key) => $('#detail [data-fold="' + key + '"]');
-      await expect(field("given").locator("summary .inlineValues")).toHaveText(
-        "Iris",
-      );
-      await expect(
-        field("familyName").locator("summary .inlineValues"),
-      ).toHaveText("Delmas");
+      const field = (key) => $('#detail [data-event="' + key + '"]');
+      await expect(field("given").locator("summary")).toContainText("Iris");
+      await expect($("#detail [data-event=familyName]")).toHaveCount(0);
       await expect(field("maiden").locator("summary")).toContainText(
         "Nom de jeune fille",
       );
-      await expect(field("maiden").locator("summary .inlineValues")).toHaveText(
+      await expect(field("maiden").locator("summary")).toContainText(
         "Des Castels",
       );
       const religion = $(
-        '#detail [data-fold="language"] + [data-fold="religion"]',
+        '#detail [data-event="language"] + [data-event="religion"]',
       );
-      await expect(religion.locator(".inlineValues svg")).toBeVisible();
+      await expect(religion.locator(".belief svg")).toBeVisible();
       await expect(religion.locator("summary")).toContainText(
         "Conviction fictive",
       );
@@ -647,7 +643,8 @@ try {
         }),
       ).toBe(true);
       await $("[data-tab=tree]").click();
-      await $("#compare").click();
+      // La comparaison n’a plus de bouton dans la fiche normalisée.
+      await page.evaluate(() => search(true));
       await $("dialog input").fill("iris");
       await $("dialog [data-id=iris]").click();
       await expect($("dialog h2")).toHaveText("Lien de parenté");

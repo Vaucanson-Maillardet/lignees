@@ -25,7 +25,9 @@
       <button data-tab="map" aria-pressed="false">Carte</button>
       <button id="network">Réseau</button>
     </nav>
-    <div id="state" role="status">Connexion…</div>
+    <div class="headEnd">
+      <button id="state" role="status" title="Voir les agents en recherche">Connexion…</button>
+    </div>
   </header>
   <div class="stats" aria-label="Exploration en direct">
     <dl>
@@ -54,7 +56,7 @@
       <section id="workspace" aria-label="Graphe de parenté">
         <svg id="stage" xmlns="http://www.w3.org/2000/svg" aria-label="Visualisation interactive"></svg>
         <div id="events" hidden></div>
-        <div id="empty">Chargement du graphe…</div>
+        <div id="empty" class="loading">Chargement du graphe…</div>
         <div id="caption"></div>
         <button id="action" hidden></button>
       </section>

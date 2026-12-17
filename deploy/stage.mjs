@@ -46,6 +46,12 @@ for (const name of [
   "live/web/forest.js",
   "live/web/index.html",
   "live/web/style.css",
+  "live/web/fonts/literata-latin-wght-normal.woff2",
+  "live/web/fonts/literata-latin-ext-wght-normal.woff2",
+  "live/web/fonts/source-sans-3-latin-wght-normal.woff2",
+  "live/web/fonts/source-sans-3-latin-ext-wght-normal.woff2",
+  "live/web/fonts/LICENSE-literata.txt",
+  "live/web/fonts/LICENSE-source-sans-3.txt",
 ]) {
   await mkdir(dirname(join(dest, name)), { recursive: true });
   await copyFile(join(root, name), join(dest, name));

@@ -119,7 +119,7 @@ function radial({ components, loose }) {
         '<path d="' +
         d +
         '" stroke="' +
-        ["#e3eee6", "#f5eade", "#e6edf2", "#eee6f0"][i % 4] +
+        ["#eee3e6", "#f5eade", "#e6edf2", "#eee6f0"][i % 4] +
         '" stroke-width="' +
         spacing * 0.86 * scale +
         '" fill="none"/>';
@@ -216,12 +216,12 @@ function radial({ components, loose }) {
         ? p.pendingIdentity ? 'role="img" aria-label="Identité à vérifier"' : 'data-locked="true" role="img" aria-label="Fiche privée"'
         : `role="button" tabindex="0" data-id="${esc(p.id)}" aria-label="${esc(p.name)}" ${p.isolated ? 'data-free="true"' : ""}`;
       const color = p.masked
-        ? "#83948c"
+        ? "#908a87"
         : active
           ? "#ba5625"
           : p.isolated
             ? "#bb7539"
-            : "#246952";
+            : "#72273f";
       html += `<circle ${attr} cx="${u}" cy="${v}" r="${Math.max(0.55, dot)}" fill="${color}"/>`;
       if (active)
         html += `<circle cx="${u}" cy="${v}" r="6" stroke="#ba5625" stroke-width="2" fill="none" pointer-events="none"/>`;
@@ -313,7 +313,7 @@ function routeOverview(nodes, links, focus = null, ranges = null) {
     branches.get(key).push(child);
   }
   const path = (d, dashed = false) =>
-    '<path fill="none" stroke="#709585" stroke-width="1.8" ' +
+    '<path fill="none" stroke="#8d7e78" stroke-width="1.8" ' +
     (dashed ? 'stroke-dasharray="5 5" ' : "") +
     'd="' +
     d +
@@ -877,7 +877,7 @@ function descentPaths(c, visible, window) {
   const strong = (i) => c.direct?.[i];
   const path = (d, bold, dash = false) =>
     '<path fill="none" stroke="' +
-    (bold ? "#155746" : "#709585") +
+    (bold ? "#701b36" : "#8d7e78") +
     '" stroke-width="' +
     (bold ? "4.4" : "1.8") +
     '" ' +
@@ -1269,7 +1269,7 @@ function lockedCard(p, x, y, k, angle = 0, height = 96) {
       y +
       '" r="' +
       Math.max(1, k * 35) +
-      '" fill="white" stroke="#718a80" stroke-width=".8"/>'
+      '" fill="white" stroke="#847b77" stroke-width=".8"/>'
     );
   return (
     "<g " +
@@ -1286,7 +1286,7 @@ function lockedCard(p, x, y, k, angle = 0, height = 96) {
     -height / 2 +
     '" width="170" height="' +
     height +
-    '" rx="12" fill="#fff" stroke="#b6c9bf"/><g stroke="#45685d" stroke-width="2.4" stroke-linecap="round" fill="none"><path d="M-7 -3v-5a7 7 0 0 1 14 0v5"/><rect x="-11" y="-3" width="22" height="17" rx="3"/><path d="M0 4v4"/></g></g>'
+    '" rx="12" fill="#fff" stroke="#c5bdba"/><g stroke="#60534d" stroke-width="2.4" stroke-linecap="round" fill="none"><path d="M-7 -3v-5a7 7 0 0 1 14 0v5"/><rect x="-11" y="-3" width="22" height="17" rx="3"/><path d="M0 4v4"/></g></g>'
   );
 }
 function traditionBadge(p, y = -24) {
@@ -1295,7 +1295,7 @@ function traditionBadge(p, y = -24) {
 }
 function forestCard(p, x, y, k, active, angle = 0, forceCompact = false) {
   if (p.masked) return lockedCard(p, x, y, k, angle);
-  const color = p.tradition ? "#b35a08" : active ? "#ba5625" : p.isolated ? "#bb7539" : "#246952";
+  const color = p.tradition ? "#b35a08" : active ? "#ba5625" : p.isolated ? "#bb7539" : "#72273f";
   const label = p.name + (p.tradition ? " · Figure " + p.tradition : "");
   const title = esc(label + " · " + life(p));
   const compact =
@@ -1304,24 +1304,24 @@ function forestCard(p, x, y, k, active, angle = 0, forceCompact = false) {
     return `<circle role="button" aria-label="${esc(p.name)}" tabindex="0" data-id="${esc(p.id)}" ${p.isolated ? 'data-free="true"' : ""} cx="${x}" cy="${y}" r="${Math.max(0.7, Math.min(11, k * (active ? 69 : 47)))}" fill="${color}"/>`;
   const symbol =
     '<rect x="-85" y="-48" width="170" height="96" rx="12" fill="' +
-    (active ? "#165849" : p.isolated ? "#fff4e6" : "#fffefa") +
+    (active ? "#701c37" : p.isolated ? "#fff4e6" : "#fffefa") +
     '" stroke="' +
-    (p.isolated ? "#cf9357" : "#aac5b6") +
+    (p.isolated ? "#cf9357" : "#bfb5b0") +
     '"/>' +
     '<circle cy="-23" r="15" fill="' +
-    (active ? "#46796d" : "#e1ede7") +
+    (active ? "#8a3550" : "#ede1e5") +
     '"/><text fill="' +
-    (active ? "white" : "#165849") +
+    (active ? "white" : "#701c37") +
     '" y="-19" font-size="12" font-weight="650">' +
     initials(p) +
     "</text>" +
     '<text fill="' +
-    (active ? "white" : "#193f36") +
+    (active ? "white" : "#562132") +
     '" font-size="14" font-weight="650" y="12">' +
     esc(cardLabel(p.name)) +
     "</text>" +
     '<text fill="' +
-    (active ? "#d9ece2" : "#546f62") +
+    (active ? "#ecd9df" : "#695f5a") +
     '" font-size="13" y="32">' +
     esc(cardYears(p)) +
     "</text>";
@@ -1353,7 +1353,7 @@ function forestCard(p, x, y, k, active, angle = 0, forceCompact = false) {
     symbol +
     traditionBadge(p) +
     (!compact && p.separateFamily
-      ? '<g data-family-detail="true" tabindex="0" role="button" aria-label="Voir le lien familial"><title>Voir le lien familial séparément</title><rect x="47" y="-43" width="32" height="27" rx="9" fill="#e0eee8"/><path d="M63 -37V-29M55 -22V-29H71V-22" fill="none" stroke="#165849" stroke-width="2"/></g>'
+      ? '<g data-family-detail="true" tabindex="0" role="button" aria-label="Voir le lien familial"><title>Voir le lien familial séparément</title><rect x="47" y="-43" width="32" height="27" rx="9" fill="#eee0e4"/><path d="M63 -37V-29M55 -22V-29H71V-22" fill="none" stroke="#701c37" stroke-width="2"/></g>'
       : "") +
     (!compact && p.continued
       ? '<g class="moreKin" data-hidden="' +
@@ -2008,7 +2008,7 @@ function emphasizePaths(svg, at) {
       const strong = (path) =>
         path
           .replace('stroke-width="1.8"', 'stroke-width="4.4"')
-          .replace("#709585", "#155746");
+          .replace("#8d7e78", "#701b36");
       if (group.includes("Gémellité")) {
         group = group.replace(
           /<path fill="none" [^>]+?d="M([-\d.]+) [-\d.]+ L([-\d.]+) ([-\d.]+)"\/>/g,
