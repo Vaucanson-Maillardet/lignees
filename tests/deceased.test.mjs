@@ -526,3 +526,110 @@ test("Fusionner deux fiches sur décision du propriétaire", async () => {
   );
   assert.equal(visibility(db, excluded(db)).has(keep), true);
 });
+
+test("Le spectateur suit une fiche écrite par un agent", async (t) => {
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { liveServer } = await import("../live/server.mjs");
+  const dir = fs.mkdtempSync(join(tmpdir(), "lignees-"));
+  t.after(() =>
+    fs.rmSync(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    }),
+  );
+  const file = join(dir, "atlas.sqlite");
+  const db = init(file);
+  const { traversal } = await import("../live/traversal.mjs");
+  traversal(db, "wikidata", "x").release();
+  db.exec("insert into meta values('orderedSource','wikidata')");
+  importLot(db, lot(), { apply: true, now });
+  const newest = db
+    .prepare(
+      "select c.id from changes c join people p using(id) order by seq desc limit 1",
+    )
+    .get().id;
+  db.close();
+  const server = await liveServer(file, 900, {});
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const stats = await (
+    await fetch("http://127.0.0.1:" + server.address().port + "/api/stats")
+  ).json();
+  await new Promise((r) => {
+    server.close(r);
+    server.closeAllConnections();
+  });
+  assert.equal(stats.last.id, newest);
+});
+
+test("Rétrograder une date lue dans un acte de mariage", async () => {
+  const { demoteFact } = await import("../live/deceased.mjs");
+  const db = init(":memory:");
+  const l = lot();
+  l.people[0].birth.date = "1842-03-07";
+  l.people[0].facts = [
+    {
+      kind: "birth",
+      date: "1842-03-06",
+      confidence: "proven",
+      sources: ["a1"],
+    },
+  ];
+  importLot(db, l, { apply: true, now });
+  const id = db
+    .prepare("select id from people where name='Jeanne Lorme'")
+    .get().id;
+  const r = demoteFact(db, id, "birth", "1842-03-07", "probable", {
+    apply: true,
+    now,
+  });
+  assert.equal(r.birth, "1842-03-06");
+  assert.equal(
+    db.prepare("select birth from people where id=?").get(id).birth,
+    "1842-03-06",
+  );
+  assert.equal(visibility(db, excluded(db)).has(id), true);
+});
+
+test("À confiance égale, la date la plus précise alimente la fiche", async () => {
+  const { mergeCards } = await import("../live/deceased.mjs");
+  const db = init(":memory:");
+  const l = lot();
+  l.sources.i = {
+    type: "base",
+    base: "Insee",
+    record: "fictif-3",
+    consulted: "2026-12-02",
+  };
+  l.people = [
+    {
+      key: "a",
+      name: "Maur Fictif",
+      birth: { date: "1926", confidence: "probable", sources: ["t1"] },
+      death: { date: "2011", confidence: "probable", sources: ["t1"] },
+    },
+    {
+      key: "b",
+      name: "Maur Joseph Fictif",
+      birth: { date: "1926-09-25", confidence: "probable", sources: ["i"] },
+      death: { date: "2011-04-08", confidence: "probable", sources: ["i"] },
+    },
+  ];
+  l.links = [];
+  importLot(db, l, { apply: true, now });
+  const id = (n) => db.prepare("select id from people where name=?").get(n).id;
+  const keep = id("Maur Fictif");
+  mergeCards(db, keep, id("Maur Joseph Fictif"), { apply: true, now });
+  const row = db.prepare("select birth,death from people where id=?").get(keep);
+  assert.deepEqual([row.birth, row.death], ["1926-09-25", "2011-04-08"]);
+  // An earlier card with stale columns is repaired by the next lot.
+  db.prepare("update people set birth='1926' where id=?").run(keep);
+  importLot(db, { agent: "agent:test", people: [] }, { apply: true, now });
+  assert.equal(
+    db.prepare("select birth from people where id=?").get(keep).birth,
+    "1926-09-25",
+  );
+});

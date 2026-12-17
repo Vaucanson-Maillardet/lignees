@@ -180,9 +180,13 @@ export const localPlacesAllowed = (facts) =>
 
 function best(facts, kind) {
   const order = (f) => CONFIDENCE.indexOf(f.confidence);
-  return facts
-    .filter((f) => f.kind === kind && trusted(f) && f.date && !f.approx)
-    .sort((a, b) => order(a) - order(b))[0]?.date;
+  return (
+    facts
+      .filter((f) => f.kind === kind && trusted(f) && f.date && !f.approx)
+      // At equal confidence, the most precise date wins (1926-09-25 over 1926).
+      .sort((a, b) => order(a) - order(b) || b.date.length - a.date.length)[0]
+      ?.date
+  );
 }
 
 // Identifier given by importLot to a new card: exported so a converter can
@@ -516,16 +520,17 @@ export function ownerView(db) {
     );
     db.prepare("delete from locked_people where id=?").run(row.id);
   }
-  // Cards brought back from the lock lost their date columns: rebuild them.
+  // Keep the date columns of every local card in step with its facts
+  // (cards brought back from the lock, older choices of the best date).
   for (const row of db
     .prepare(
-      "select id,normalized,facts from people where id like 'L%' and birth is null and death is null",
+      "select id,normalized,birth,death,facts from people where id like 'L%'",
     )
     .all()) {
     const facts = JSON.parse(row.facts);
     const birth = best(facts, "birth") ?? null,
       death = best(facts, "death") ?? null;
-    if (birth || death)
+    if (birth !== row.birth || death !== row.death)
       db.prepare(
         "update people set birth=?,death=?,fingerprint=? where id=?",
       ).run(
@@ -633,6 +638,71 @@ export function withdrawLink(
 // Merge two local cards of the same person, only on the owner's decision
 // (never automatically). The kept card receives the facts, the relations
 // and an alias for the removed identifier.
+// Lower the confidence of one fact, for instance a birth date read in a
+// marriage record when the birth record itself gives another day. Both
+// stay on the card; the date columns follow the strongest one.
+export function demoteFact(
+  db,
+  id,
+  kind,
+  date,
+  confidence = "probable",
+  { apply = false, now = Date.now() } = {},
+) {
+  if (!localId.test(id)) throw Error("Identifiant local attendu");
+  if (!CONFIDENCE.includes(confidence))
+    throw Error("Confiance attendue : " + CONFIDENCE.join(", "));
+  initLocal(db);
+  db.exec("begin immediate");
+  try {
+    const p = db.prepare("select name,facts from people where id=?").get(id);
+    if (!p) throw Error("Fiche introuvable");
+    let changed = 0;
+    const facts = JSON.parse(p.facts).map((f) => {
+      if (f.kind !== kind || f.date !== date) return f;
+      changed++;
+      return { ...f, confidence };
+    });
+    if (!changed) throw Error("Fait introuvable · " + kind + " " + date);
+    const facts$ = JSON.stringify(facts);
+    const source = "lignees:" + id + "@" + hash(p.name + facts$);
+    const birth = best(facts, "birth") ?? null,
+      death = best(facts, "death") ?? null;
+    const normalized = normalize(p.name);
+    db.prepare(
+      "update people set facts=?,source=?,birth=?,death=?,fingerprint=? where id=?",
+    ).run(
+      facts$,
+      source,
+      birth,
+      death,
+      normalized + "|" + (birth || death || ""),
+      id,
+    );
+    db.prepare("delete from visibility_proofs where id=?").run(id);
+    const basis = localBasis(facts, new Date(now));
+    if (basis) {
+      db.prepare(
+        "insert into visibility_proofs(id,source,basis) values(?,?,?)",
+      ).run(id, source, basis);
+      db.prepare("delete from protected_people where id=?").run(id);
+    } else
+      db.prepare(
+        "insert or replace into protected_people(id,source) values(?,?)",
+      ).run(id, source);
+    db.prepare("insert into changes(id) values(?)").run(id);
+    db.prepare("insert into local_log(agent,id,action) values(?,?,?)").run(
+      "proprietaire",
+      id,
+      kind + " " + date + " → " + confidence,
+    );
+    db.exec(apply ? "commit" : "rollback");
+    return { changed, birth, death, applied: apply };
+  } catch (e) {
+    db.exec("rollback");
+    throw e;
+  }
+}
 export function mergeCards(
   db,
   keep,
@@ -750,6 +820,24 @@ export function testimonyLinks(db) {
 }
 
 if (
+  process.argv[1] &&
+  pathToFileURL(process.argv[1]).href === import.meta.url &&
+  process.argv[3] === "--retrograder-fait"
+) {
+  const [, , file, , id, kind, date, ...rest] = process.argv;
+  const level = rest.find((x) => CONFIDENCE.includes(x)) ?? "probable";
+  const db = new DatabaseSync(file);
+  try {
+    db.exec("pragma busy_timeout=10000;pragma foreign_keys=on");
+    console.log(
+      demoteFact(db, id, kind, date, level, {
+        apply: rest.includes("--apply"),
+      }),
+    );
+  } finally {
+    db.close();
+  }
+} else if (
   process.argv[1] &&
   pathToFileURL(process.argv[1]).href === import.meta.url &&
   process.argv[3] === "--fusionner"
