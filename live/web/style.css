@@ -2260,3 +2260,81 @@ html.accessOpen{overflow:hidden}
   background: var(--pine);
   color: white;
 }
+/* Une carte par mission d’agent : filiation, dernière action, dernier lot */
+.missionCards {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+.missionCard {
+  display: grid;
+  gap: 7px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+.missionCard.active {
+  border-color: #2c886a;
+}
+.missionHead {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.missionHead div {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.missionHead div span,
+.missionRow {
+  font-size: 13px;
+  color: var(--muted);
+}
+.missionCard .pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #2c886a;
+  box-shadow: 0 0 0 4px #e0efe3;
+  flex: none;
+}
+.missionRow {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  line-height: 1.4;
+}
+.missionRow svg {
+  flex: none;
+  margin-top: 2px;
+}
+.missionRow b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.missionFinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: 23px;
+}
+.missionName {
+  font: inherit;
+  font-size: 13px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  padding: 2px 9px;
+  cursor: pointer;
+  color: inherit;
+}
+.missionName:hover {
+  border-color: currentColor;
+}
+.missionRow .missionName {
+  border: 0;
+  padding: 0;
+  text-decoration: underline;
+}

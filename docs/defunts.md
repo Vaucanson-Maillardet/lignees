@@ -31,6 +31,8 @@ Une relation appuyée sur un acte n’est retirée qu’avec `--force`.
 ```json
 {
   "agent": "agent:recherche-lorme",
+  "mission": { "id": "lorme", "label": "Agent Lorme", "filiation": "Lorme, avec Brune", "action": "Registres de Val-des-Pins" },
+  "action": "Baptêmes 1842",
   "sources": {
     "a1": { "type": "acte", "commune": "Val-des-Pins", "acte": "Naissance n° 4", "cote": "AD99 1E 2 vue 3", "consulted": "2026-12-01", "passage": "…" },
     "g1": { "type": "arbre", "url": "https://…", "author": "…", "consulted": "2026-12-01" }
@@ -53,6 +55,25 @@ Une relation appuyée sur un acte n’est retirée qu’avec `--force`.
 - Confiance par fait et par lien : `proven` (prouvé), `probable`, `hypothesis` (hypothèse). Un arbre en ligne, une photo ou un témoignage seuls plafonnent à `probable`. Une hypothèse est gardée sur la fiche mais ne lève jamais un cadenas et n’est jamais tracée comme lien.
 - Dates : `AAAA`, `AAAA-MM` ou `AAAA-MM-JJ`, avec `approx` = `vers`, `avant` ou `après` si besoin.
 - Un lien peut viser une clé du lot, un identifiant local `L…` ou un identifiant Wikidata `Q…`.
+
+## Quel agent suit quelle filiation
+
+Chaque lot dit de quel agent et de quelle filiation il vient :
+
+- `agent` : le nom de l’agent, par exemple `agent:recherche-magaud-doranges`.
+- `mission` (facultatif) : la filiation suivie. `id` en minuscules ; `label`, `filiation` et `action` (ce que l’agent fait en ce moment) remplacent les valeurs enregistrées, un champ absent garde l’ancienne. Sans `mission`, l’identifiant vient du nom de l’agent : `agent:recherche-magaud-doranges` travaille pour la mission `magaud`.
+- `action` (facultatif) : ce que ce lot contient, par exemple « Doranges, baptêmes 1740-1760 ».
+
+Chaque lot écrit est noté avec son agent, sa mission et son bilan (fiches publiques, sous cadenas, enrichies, liens, faits et liens prouvés). La fenêtre « Agents en recherche » du site montre, par mission : la filiation, la mission en cours, la dernière action, le dernier lot, et les personnes prouvées. Une fiche sous cadenas est comptée, jamais nommée.
+
+Pour décrire une mission sans verser de lot, ou rattacher d’anciens noms d’agent :
+
+```sh
+node live/deceased.mjs BASE_LOCALE --mission magaud --nom "Agent Magaud" \
+  --filiation "Magaud, avec Moings, Sibaud, Haon et Cartier" \
+  --action "Registres de Saint-Bonnet-le-Chastel et de Doranges" \
+  [--agents agent:ancien-nom,agent:autre] --apply
+```
 
 ## Identifiants et doublons
 

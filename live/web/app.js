@@ -1056,10 +1056,146 @@ document.addEventListener(
   },
   { signal: lifecycle.signal },
 );
-// Panneau des agents : combien cherchent, à quel rythme, ce qu’il reste à explorer.
-function agentsPanel() {
-  const c = stats || {},
-    n = $("#state").classList.contains("online") ? Number(c.agents) || 0 : 0;
+// Panneau des agents : quel agent suit quelle filiation, ce qu’il a fait,
+// son dernier lot et ses trouvailles prouvées, puis le rythme d’ensemble.
+const plural = (n, one, many) => format.format(n) + " " + (n > 1 ? many : one);
+function since(at) {
+  if (!at) return "";
+  const s = Date.now() / 1000 - at;
+  if (s < 90) return "à l’instant";
+  if (s < 3600) return "il y a " + Math.round(s / 60) + " min";
+  if (s < 86400) return "il y a " + Math.round(s / 3600) + " h";
+  return new Date(at * 1000).toLocaleString("fr-FR", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+function lotSummary(lot) {
+  const parts = [];
+  if (lot.public)
+    parts.push(plural(lot.public, "fiche publique", "fiches publiques"));
+  if (lot.locked)
+    parts.push(plural(lot.locked, "sous cadenas", "sous cadenas"));
+  if (lot.enriched) parts.push(plural(lot.enriched, "enrichie", "enrichies"));
+  if (lot.links) parts.push(plural(lot.links, "lien", "liens"));
+  if (lot.proven || lot.provenLinks)
+    parts.push(
+      format.format((lot.proven || 0) + (lot.provenLinks || 0)) + " prouvés",
+    );
+  return parts.join(" · ") || "rien de nouveau";
+}
+const lifeYears = (p) =>
+  p.birth || p.death
+    ? " (" +
+      String(p.birth ?? "").slice(0, 4) +
+      "–" +
+      String(p.death ?? "").slice(0, 4) +
+      ")"
+    : "";
+function missionCard(m) {
+  const row = (key, label, text) =>
+    text
+      ? '<div class="missionRow">' +
+        icon(key, 15) +
+        "<span><b>" +
+        esc(label) +
+        "</b> " +
+        text +
+        "</span></div>"
+      : "";
+  // The journal says « publique », « cadenas » or « enrichie +2 »: say it
+  // as a sentence, with the person's name when it may be shown.
+  const person = m.last?.person?.name
+    ? '<button class="missionName" data-id="' +
+      esc(m.last.person.id) +
+      '">' +
+      esc(m.last.person.name) +
+      "</button>"
+    : "";
+  const what = !m.last
+    ? ""
+    : /^cadenas/.test(m.last.action) || (m.last.person && !person)
+      ? "a ajouté une fiche sous cadenas"
+      : /^enrichie/.test(m.last.action)
+        ? "a complété la fiche de " + (person || "une personne")
+        : /^publique/.test(m.last.action)
+          ? "a ajouté " + (person || "une fiche")
+          : esc(m.last.action) + (person ? " · " + person : "");
+  const findings = m.findings.length
+    ? '<div class="missionFinds">' +
+      m.findings
+        .map(
+          (p) =>
+            '<button class="missionName" data-id="' +
+            esc(p.id) +
+            '">' +
+            esc(p.name) +
+            esc(lifeYears(p)) +
+            "</button>",
+        )
+        .join("") +
+      "</div>"
+    : "";
+  return (
+    '<article class="missionCard' +
+    (m.active ? " active" : "") +
+    '"><div class="missionHead"><span class="agentIcon">' +
+    icon("agent", 18) +
+    "</span><div><b>" +
+    esc(m.label) +
+    "</b><span>" +
+    esc(
+      m.active
+        ? "En recherche"
+        : m.at
+          ? "Au repos · " + since(m.at)
+          : "Pas encore commencé",
+    ) +
+    "</span></div>" +
+    (m.active ? '<i class="pulse"></i>' : "") +
+    "</div>" +
+    row("spouse", "Filiation", esc(m.filiation)) +
+    row("find", "Mission", esc(m.task)) +
+    row(
+      "time",
+      "Dernière action",
+      m.last ? esc(since(m.last.at)) + ", " + what : "",
+    ) +
+    row(
+      "book",
+      "Dernier lot",
+      m.lot
+        ? esc(
+            since(m.lot.at) +
+              (m.lot.action ? " · " + m.lot.action : "") +
+              " · " +
+              lotSummary(m.lot) +
+              " (" +
+              plural(m.lots, "lot", "lots") +
+              " en tout)",
+          )
+        : "",
+    ) +
+    row(
+      "archive",
+      "Trouvailles prouvées",
+      esc(
+        plural(m.proven, "personne", "personnes") +
+          " sur " +
+          plural(m.cards, "fiche", "fiches") +
+          (m.provenLocked
+            ? " · dont " + format.format(m.provenLocked) + " sous cadenas"
+            : ""),
+      ),
+    ) +
+    findings +
+    "</article>"
+  );
+}
+async function agentsPanel() {
+  const c = stats || {};
   const card = (key, title, text) =>
     '<div class="agentCard"><span class="agentIcon">' +
     icon(key, 18) +
@@ -1067,34 +1203,55 @@ function agentsPanel() {
     esc(title) +
     "</b><span>" +
     esc(text) +
-    "</span></div>" +
-    (key === "agent" ? '<i class="pulse"></i>' : "") +
+    "</span></div></div>";
+  const overall =
+    '<div class="agentCards">' +
+    card("time", "État", $("#state").dataset.label || "En attente") +
+    card("book", "Rythme", (c.rate ?? 0) + " fiches par minute") +
+    card(
+      "find",
+      "Pistes à explorer",
+      format.format(c.queue ?? 0) + " références en attente",
+    ) +
     "</div>";
-  modal(
-    "Agents en recherche",
-    '<p class="sub">' +
-      esc(
-        n
-          ? "Ils enrichissent l’atlas en ce moment, une filiation chacun."
-          : "Aucun agent ne cherche en ce moment.",
-      ) +
-      '</p><div class="agentCards">' +
-      Array.from({ length: Math.min(n, 12) }, (_, i) =>
-        card("agent", "Agent " + (i + 1), "Suit une filiation"),
-      ).join("") +
-      (n > 12
-        ? card("agent", "+ " + (n - 12) + " autres", "En recherche")
-        : "") +
-      card("time", "État", $("#state").dataset.label || "En attente") +
-      card("book", "Rythme", (c.rate ?? 0) + " fiches par minute") +
-      card(
-        "find",
-        "Pistes à explorer",
-        format.format(c.queue ?? 0) + " références en attente",
-      ) +
-      "</div>",
-  );
-  dialog.dataset.passive = "1";
+  const show = (missions, failed) => {
+    const active = (missions ?? []).filter((m) => m.active).length;
+    modal(
+      "Agents en recherche",
+      '<p class="sub">' +
+        esc(
+          failed
+            ? "La liste des agents n’a pas pu être lue."
+            : !missions
+              ? "Lecture des agents…"
+              : !missions.length
+                ? "Aucun agent n’a encore versé de lot."
+                : active
+                  ? plural(active, "agent cherche", "agents cherchent") +
+                    " en ce moment, une filiation chacun."
+                  : "Aucun agent ne cherche en ce moment. Voici ce que chacun a fait.",
+        ) +
+        "</p>" +
+        (missions?.length
+          ? '<div class="missionCards">' +
+            missions.map(missionCard).join("") +
+            "</div>"
+          : "") +
+        overall,
+    );
+    dialog.dataset.passive = "1";
+  };
+  show(null, false);
+  const opened = dialog.innerHTML;
+  let missions,
+    failed = false;
+  try {
+    missions = (await api("agents")).missions || [];
+  } catch {
+    failed = true;
+  }
+  // The window may have been closed or replaced while the list was read.
+  if (dialog.open && dialog.innerHTML === opened) show(missions, failed);
 }
 $("#state").onclick = agentsPanel;
 function progressDetails(p, fmt) {
