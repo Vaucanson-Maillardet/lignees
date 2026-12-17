@@ -4481,6 +4481,9 @@ async function openWeb(id) {
     hover,
     drag,
     frame,
+    cameraFrame,
+    settle,
+    snapshot,
     highlight = false,
     selected = id;
   let pending,
@@ -4553,8 +4556,9 @@ async function openWeb(id) {
     inspect(key);
   }
   function setWatch(on) {
+    const changed = watching !== on;
     watching = on;
-    if (!on) schedule();
+    if (!on && changed) schedule();
     watch.setAttribute("aria-pressed", String(on));
     if (on) {
       trackLatest();
@@ -5130,6 +5134,52 @@ async function openWeb(id) {
     }
     if (watching && previous?.adj.has(focus)) label(previous, true, "#72ffe0");
     label(focus, false, "#fff");
+    // Keep the last full Canvas 2D frame. Panning and zooming move this
+    // picture, then a single full frame follows once the gesture stops.
+    if (!accelerated && nodes.size >= 2000) {
+      snapshot ??= document.createElement("canvas");
+      snapshot.width = canvas.width;
+      snapshot.height = canvas.height;
+      snapshot.getContext("2d").drawImage(canvas, 0, 0);
+      snapshot.view = { ...packed, w, h, ratio };
+    } else snapshot = null;
+  }
+  function moveCamera() {
+    if (!snapshot || watching || snapshot.view.nodes !== nodes)
+      return schedule();
+    if (!cameraFrame) cameraFrame = requestAnimationFrame(drawMoved);
+    clearTimeout(settle);
+    settle = setTimeout(schedule, 110);
+  }
+  function drawMoved() {
+    cameraFrame = 0;
+    const view = snapshot?.view;
+    if (
+      frame ||
+      !view ||
+      !dialog.open ||
+      canvas.clientWidth !== view.w ||
+      canvas.clientHeight !== view.h
+    )
+      return schedule();
+    const s = zoom / view.zoom,
+      originX = view.w / 2 + dx,
+      originY = view.h / 2 + dy,
+      r = view.ratio;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(
+      r * s,
+      0,
+      0,
+      r * s,
+      r * (originX - view.originX * s),
+      r * (originY - view.originY * s),
+    );
+    ctx.drawImage(snapshot, 0, 0, view.w, view.h);
+    packed.originX = originX;
+    packed.originY = originY;
+    packed.zoom = zoom;
   }
   function pick(e) {
     if (!packed?.zoom) return;
@@ -5164,7 +5214,7 @@ async function openWeb(id) {
     zoom = Math.max(1, Math.min(100, zoom * Math.exp(-e.deltaY * 0.002)));
     dx += (e.offsetX - canvas.clientWidth / 2 - dx) * (1 - zoom / prev);
     dy += (e.offsetY - canvas.clientHeight / 2 - dy) * (1 - zoom / prev);
-    schedule();
+    moveCamera();
   };
   canvas.onpointerdown = (e) => {
     setWatch(false);
@@ -5176,7 +5226,7 @@ async function openWeb(id) {
       dx = drag.dx + e.clientX - drag.x;
       dy = drag.dy + e.clientY - drag.y;
       hover = null;
-      schedule();
+      moveCamera();
     } else {
       const n = pick(e);
       if (n !== hover) {
@@ -5275,6 +5325,8 @@ async function openWeb(id) {
       cancelLayout?.();
       gpu?.dispose();
       cancelAnimationFrame(frame);
+      cancelAnimationFrame(cameraFrame);
+      clearTimeout(settle);
     },
     { once: true },
   );
