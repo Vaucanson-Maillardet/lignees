@@ -819,10 +819,20 @@ function familyControls() {
     const next = await fetch("/api/family", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null);
-    if (!next || !vault || next.rev === vault.rev) return;
+    // After a reader restart with new code, the hot swap below skips an open
+    // family: reload instead, so the page switches to the new version alone.
+    const ui = await fetch("/api/ui", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+    familyUI ??= ui?.version;
+    const changed =
+      (next && vault && next.rev !== vault.rev) ||
+      (ui?.version && familyUI && ui.version !== familyUI);
+    if (!changed) return;
     if (selected) sessionStorage.setItem("lignees-reselect", selected);
     location.reload();
   };
+  let familyUI;
   const familyPoll = setInterval(watchFamily, 5000);
   lifecycle.signal.addEventListener("abort", () => clearInterval(familyPoll));
   const rateTimer=setInterval(()=>{if(stats && familyMember(selected)) familyRate()},3000);
