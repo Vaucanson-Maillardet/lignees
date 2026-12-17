@@ -564,3 +564,32 @@ test("Le spectateur suit une fiche écrite par un agent", async (t) => {
   });
   assert.equal(stats.last.id, newest);
 });
+
+test("Rétrograder une date lue dans un acte de mariage", async () => {
+  const { demoteFact } = await import("../live/deceased.mjs");
+  const db = init(":memory:");
+  const l = lot();
+  l.people[0].birth.date = "1842-03-07";
+  l.people[0].facts = [
+    {
+      kind: "birth",
+      date: "1842-03-06",
+      confidence: "proven",
+      sources: ["a1"],
+    },
+  ];
+  importLot(db, l, { apply: true, now });
+  const id = db
+    .prepare("select id from people where name='Jeanne Lorme'")
+    .get().id;
+  const r = demoteFact(db, id, "birth", "1842-03-07", "probable", {
+    apply: true,
+    now,
+  });
+  assert.equal(r.birth, "1842-03-06");
+  assert.equal(
+    db.prepare("select birth from people where id=?").get(id).birth,
+    "1842-03-06",
+  );
+  assert.equal(visibility(db, excluded(db)).has(id), true);
+});
