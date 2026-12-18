@@ -543,7 +543,7 @@ function reader(db, wasm, addresses, module) {
         sql(
           "SELECT p.id,p.name FROM (SELECT seq,id FROM changes ORDER BY seq DESC LIMIT 200) c JOIN people p ON p.id=c.id WHERE p.id LIKE 'L%'" +
             unlocked +
-            " ORDER BY c.seq DESC LIMIT 1",
+            " AND (SELECT id FROM changes ORDER BY seq DESC LIMIT 1) LIKE 'L%' ORDER BY c.seq DESC LIMIT 1",
         ).get() ||
         (meta.orderedSource &&
           sql(
