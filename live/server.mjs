@@ -493,6 +493,11 @@ function reader(db, wasm, addresses, module) {
         .map((row) => [row.key, row.value]),
     );
     const people = count("people");
+    const unlocked = sql(
+      "SELECT 1 FROM sqlite_master WHERE name='protected_people'",
+    ).get()
+      ? " AND NOT EXISTS(SELECT 1 FROM protected_people h WHERE h.id=p.id)"
+      : "";
     // Research agents write through deceased.mjs, not through a Wikidata
     // lease: their recent writes are the activity of an agent-fed base.
     const hasLocalLog = sql(
@@ -533,14 +538,24 @@ function reader(db, wasm, addresses, module) {
       last:
         // A card written by a research agent is the newest arrival, even
         // while an ordered Wikidata walk is running.
+        // A locked card (living person) is never announced, even to the
+        // owner's spectator: the newest public card is shown instead.
         sql(
-          "SELECT p.id,p.name FROM (SELECT id FROM changes ORDER BY seq DESC LIMIT 1) c JOIN people p ON p.id=c.id WHERE p.id LIKE 'L%'",
+          "SELECT p.id,p.name FROM (SELECT seq,id FROM changes ORDER BY seq DESC LIMIT 200) c JOIN people p ON p.id=c.id WHERE p.id LIKE 'L%'" +
+            unlocked +
+            " AND (SELECT id FROM changes ORDER BY seq DESC LIMIT 1) LIKE 'L%' ORDER BY c.seq DESC LIMIT 1",
         ).get() ||
         (meta.orderedSource &&
           sql(
-            "SELECT p.id,p.name FROM visited v JOIN people p ON p.id=v.id WHERE v.source=? ORDER BY v.rowid DESC LIMIT 1",
+            "SELECT p.id,p.name FROM visited v JOIN people p ON p.id=v.id WHERE v.source=?" +
+              unlocked +
+              " ORDER BY v.rowid DESC LIMIT 1",
           ).get(meta.orderedSource)) ||
-        (sql("SELECT id,name FROM people ORDER BY rowid DESC LIMIT 1").get() ??
+        (sql(
+          "SELECT p.id,p.name FROM people p WHERE 1" +
+            unlocked +
+            " ORDER BY p.rowid DESC LIMIT 1",
+        ).get() ??
           null),
       rate: count("people WHERE created>unixepoch()-60"),
       queueRevision: sql(
