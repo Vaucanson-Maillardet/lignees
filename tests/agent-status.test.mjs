@@ -51,4 +51,12 @@ test("les versements des agents s'affichent comme une activité, pas comme une p
   assert.equal(stats.status, "Ajouts des agents de recherche");
   assert.equal(stats.agents, 1);
   assert.equal(stats.last.id, "L0123456789ab");
+  // A living person's card, written last, is never announced.
+  db.exec(
+    "insert into people(id,name,normalized,birth,source,facts) values('L0123456789ac','Camille Vivante','camille vivante','1990','lignees:L0123456789ac@000000000000','[]');" +
+      "insert into protected_people(id,source) values('L0123456789ac','lignees:L0123456789ac@000000000000');" +
+      "insert into changes(id) values('L0123456789ac')",
+  );
+  stats = await get();
+  assert.equal(stats.last.id, "L0123456789ab");
 });

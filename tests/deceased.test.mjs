@@ -549,7 +549,7 @@ test("Le spectateur suit une fiche écrite par un agent", async (t) => {
   importLot(db, lot(), { apply: true, now });
   const newest = db
     .prepare(
-      "select c.id from changes c join people p using(id) order by seq desc limit 1",
+      "select c.id from changes c join people p using(id) where c.id not in (select id from protected_people) order by seq desc limit 1",
     )
     .get().id;
   db.close();
